@@ -190,6 +190,16 @@ def _answer(question: str, current_context, use_llm: bool):
                 pass
     # Tags HTML de subscrito não fazem parte do texto conversacional do assistente.
     res["report_markdown"] = _chat_text(res.get("report_markdown"))
+    # rodada 27m: redação escolhida pelo NOSSO modelo de linguagem (mesmos números; varia cabeçalhos/conectores)
+    if "IA DO LABORATÓRIO" in str(res.get("engine_used", "")) and st.session_state.get("lab_voice_on", True):
+        try:
+            from src.intelligence.lab_ai import voice as VOICE
+
+            v = VOICE.realize(res["report_markdown"])
+            res["report_markdown"] = v["texto"]
+            res["voz"] = {"trocas": v["trocas"], "nota_original": v["nota_original"], "nota_escolhida": v["nota_escolhida"]}
+        except Exception:
+            pass
     return res, loc, switched
 
 

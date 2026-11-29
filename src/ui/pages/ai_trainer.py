@@ -147,7 +147,12 @@ def render_trainer() -> None:
         nxt = TR.suggest_next(sel.meta.get("versions") or [], n_q, n_rated)       # rodada 27e: muda a cada treino
         sug = {**sug, "sugerido": {**sug.get("sugerido", {}), **nxt["sugerido"]},
                "porque": nxt["porque"] + [p_ for p_ in sug.get("porque", []) if p_ not in nxt["porque"]][:1]}
-        simple, technical = st.tabs(["🙂 Em palavras simples", "🔧 Parte técnica (ajuste fino)"])
+        simple, technical, lmtab = st.tabs(["🙂 Em palavras simples", "🔧 Parte técnica (ajuste fino)",
+                                            "✍️ Modelo de linguagem"])
+        with lmtab:
+            from src.ui.pages import lm_view
+
+            lm_view.render("trainer_lm")
         with simple:
             st.markdown(
                 "**Como a IA aprende, sem matemática:** cada resposta mostra alguns números do jogo. A IA dá uma "

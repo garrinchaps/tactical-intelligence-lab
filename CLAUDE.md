@@ -945,6 +945,35 @@ sintético de 67 mil jogadores × 202 colunas e base de 300 mil jogos):
 - ✅ Índice `idx_matches_synced` (atualização do catálogo varria todos os jogos; passo 4 do script `indices_r27l`).
 - ✅ `use_container_width` → `width` (139 chamadas; os avisos enchiam o terminal a cada tela).
 
+Rodada 27m (29/11/2026, 620 testes verdes) — diagnóstico do PC, Otávio, fontes táticas, IA generativa:
+- ✅ Lentidão (diagnóstico real): a consulta de 199 s era a MONTAGEM do mercado do Scout dentro do clique (sem
+  fotografia legível) — agora a tela usa a anterior ou monta em segundo plano; a migração de versão da fotografia
+  também não roda mais na tela (`snapshot._in_ui`). `team_version` com duas buscas por índice (2,2 s → 0,001 s).
+  Diagnóstico mostra só os últimos 2 dias.
+- ✅ Notas (Otávio 58 com 3.555 min, 7,19, convocado): reputação (valor de mercado) dominava. `overall.zscore`:
+  NÚMEROS CONTRA FAMA — quem joga muito e tem números acima do que o valor indica, a reputação perde peso na proporção
+  da diferença (só para cima); `components`: convocado para a seleção principal nos últimos 18 meses tem reputação
+  mínima (elite 0,8 desvio). Simulação (15 mil jogadores): top 100 igual, 187 sobem (até +14), goleiro no perfil do
+  Otávio 60 → 74. Fotografia v24 (`scout_v24`). Não verificável daqui: a nota real do Otávio no PC.
+- ✅ Aba Jogos do jogador: mesma partida de duas fontes = uma linha (`players_search.dedupe_same_match`: times
+  normalizados + placar + data ±1 dia); "Jogos (em campo)" conta só quem jogou.
+- Fontes táticas (Instagram prancheta.ec, ge Painel Tático, TacticUp, Categoria, Catapult, Futebol Interativo): NÃO
+  foi possível ler daqui (bloqueio de rede da ferramenta). Nada foi copiado; a base tática foi escrita por nós.
+- ✅ Base tática estrutural (`src/intelligence/lab_ai/tactical_kb.py`): 19 desenhos; achados por momento do jogo
+  (saída com sobra/pressão encaixada, superioridade no meio, entrelinhas da dupla de volantes, lados do volante único,
+  costas dos alas, ala 2×1, desenho estreito, dupla prende a zaga, atacante isolado contra 3, bloco de 5, transições
+  com alas altos/volante único, espelho) com porquê, como explorar, como se proteger e o que conferir nos números.
+  No Assistente (pergunta de formação/esquema/defeito/"como explorar o 3-5-2") e no pré-jogo ("♟️ Desenho contra
+  desenho").
+- ✅ IA generativa própria: `lab_ai/lm.py` — modelo de linguagem de trigramas com Kneser-Ney interpolado, do zero;
+  corpus tático escrito por nós (`corpus_tatico.txt`) + respostas com 👍 (answers.jsonl × feedback); números viram
+  `<num>`; treino 80/20 sem vazamento, grade do desconto D, curva de aprendizado, promoção só se a perplexidade de
+  validação cair; geração palavra a palavra. `lab_ai/voice.py` — a mesma resposta em várias redações (cabeçalhos,
+  conectores), escolhida pelo modelo com temperatura e penalidade de repetição; nunca muda número. Leitura de cenário
+  (`reasoning.scenario`/tema "cenario": venceu sendo melhor nas chances ou não, posse, tempo na frente, expulsão,
+  ponto estrutural do desenho) abre as respostas com vários temas. Painel ✍️ nos Bastidores (treino guiado) e etapa
+  no "Treinar tudo".
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

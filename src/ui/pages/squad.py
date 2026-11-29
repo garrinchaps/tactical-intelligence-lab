@@ -794,6 +794,7 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
             with cols[(i - 1) % 2]:
                 st.markdown(MV.finding_card(i, x, "proteger" if x.get("tipo") == "duelo" else "evitar"),
                             unsafe_allow_html=True)
+    _structural_reading(team, rival, str(fm or ""), str(fr or ""))     # rodada 27m: desenho × desenho
     tabs = st.tabs(["🧭 Onde atacar", "👥 Escalações e porquês", "🔍 Leitura do rival", "🩹 Onde sofremos",
                     "✏️ Editar o campinho"] + (["📰 Notícias"] if pv.get("noticias") else []) + ["🧠 Modelo de jogo do rival",
                                                                                                     "📋 Relatório do olheiro"],
@@ -956,6 +957,33 @@ def _brain_buttons(module: str, kind: str, key: str, ctx_info: Dict[str, Any]) -
 
 @_perf_timed("squad._matchups")
 @st.cache_data(show_spinner=False, max_entries=48, persist="disk")  # rodada 14: sobrevive ao fechar o app
+def _structural_reading(team: str, rival: str, fm: str, fr: str) -> None:
+    """Rodada 27m — confronto ESTRUTURAL dos dois desenhos (base tática do laboratório): onde sobra gente, onde falta,
+    o que explorar e o que proteger, por momento do jogo. É hipótese do desenho, não número medido."""
+    from src.intelligence.lab_ai import tactical_kb as K
+
+    m = K.matchup(fm, fr, team, rival)
+    if not m.get("ok"):
+        return
+    with st.expander(f"♟️ Desenho contra desenho — {team} ({fm}) × {rival} ({fr})", expanded=False):
+        ours = [f for f in m["achados"] if f["quem_ganha"] in ("A", "-")]
+        theirs = [f for f in m["achados"] if f["quem_ganha"] == "B"]
+        c1, c2 = st.columns(2)
+        with c1:
+            st.markdown("##### ✅ O que o nosso desenho provoca neles")
+            for f in ours[:5]:
+                st.markdown(f"**{f['titulo']}** · _{f['momento']}_  \n{f['porque']}  \n**Como explorar:** {f['explorar']}")
+            if not ours:
+                st.caption("Nenhuma vantagem estrutural clara entre os dois desenhos.")
+        with c2:
+            st.markdown("##### ⚠️ O que o desenho deles provoca em nós")
+            for f in theirs[:5]:
+                st.markdown(f"**{f['titulo']}** · _{f['momento']}_  \n{f['porque']}  \n**Como se proteger:** {f['proteger']}")
+            if not theirs:
+                st.caption("Nenhuma desvantagem estrutural clara.")
+        st.caption(m["limite"])
+
+
 def _matchups(team, rival, my_names, rv_names, version, my_xi, rv_xi, formation="", rival_formation=""):
     from src.squad import matchups as MU
     from src.ui.context import get_service

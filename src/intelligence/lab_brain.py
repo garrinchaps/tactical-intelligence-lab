@@ -137,6 +137,15 @@ def train_all(db, progress: Optional[Callable[[str], None]] = None) -> List[Dict
         PS.save_player_index(df)
         return f"índice de busca: {len(df)} jogadores"
 
+    def language_model() -> str:
+        from src.intelligence.lab_ai import lm as LM
+
+        r = LM.train()
+        return (f"{'PROMOVIDO' if r['promovido'] else 'mantido'} v{r['versao']:03d} · D {r['D']} · perplexidade de "
+                f"validação {r['ppl_validacao']:.1f} ({r['frases_treino'] + r['frases_validacao']} frases, "
+                f"{r['respostas_aprovadas']} aprovadas)")
+
+    step("Assistente — modelo de linguagem (redação)", language_model)
     step("Assistente — seletor de fatos (👍/👎)", selector)
     step("Rede de perigo (parâmetros sugeridos pela própria IA)", danger)
     step("Réguas da base (jogos e confrontos)", rulers)

@@ -882,6 +882,21 @@ def r_formation(g: Game, q: str, focus: str) -> Answer:
             if tot:
                 reading.append(f"Como {g.pt(t)} atacou de fato (FotMob): esquerda {tot.get('left')}% · meio {tot.get('center')}% · "
                                f"direita {tot.get('right')}%.")
+    # rodada 27m: base tática estrutural (superioridade por setor, entrelinhas, meia-espaços, costas dos alas, bloco
+    # de 5, transições) — cada achado com o momento do jogo, como explorar e como se proteger
+    try:
+        from src.intelligence.lab_ai import tactical_kb as K
+
+        want = None
+        fq = _fold(q)
+        if re.search(r"explor|atacar|bater|vencer|defeito|fraquez|ponto fraco|brecha|falha", fq):
+            for t, side in ((a, "A"), (b, "B")):
+                if _fold(g.pt(t))[:5] in fq or _fold(t)[:5] in fq:
+                    want = "B" if side == "A" else "A"        # explorar o time citado = o que favorece o outro
+                    break
+        reading += K.text(pair[a], pair[b], g.pt(a), g.pt(b), n=5, side=want)
+    except Exception:
+        pass
     direct = (f"{g.pt(a)} no {pair[a]} contra {g.pt(b)} no {pair[b]}. Pela teoria do desenho, as zonas que decidem são o "
               f"meio (quantos jogam por dentro) e os lados (quem fica 2 contra 1).")
     return _block(direct, nums, reading, "o desenho é o de saída informado pela fonte; durante o jogo ele muda (ataque × "
@@ -1364,7 +1379,80 @@ def r_advice(g: Game, q: str, focus: str) -> Answer:
 
 
 # ------------------------------------------------------------------------------------------------- detecção
+def scenario(g: Game) -> Optional[str]:
+    """Rodada 27m — LEITURA DO CENÁRIO em uma ou duas frases: quem venceu e COMO (sendo melhor nas chances ou não),
+    quem teve a bola, quanto tempo cada um passou na frente, expulsões e o que os desenhos provocaram."""
+    if not g.teams:
+        return None
+    a, b = g.teams
+    bits = []
+    w = g.winner
+    ck = "xg" if g.has("xg") else ("shots_on_target" if g.has("shots_on_target") else None)
+    lab = "xG" if ck == "xg" else "chutes no gol"
+    if ck:
+        best = a if g.v(ck, a) > g.v(ck, b) else (b if g.v(ck, b) > g.v(ck, a) else None)
+        va, vb = fmt(g.v(ck, a)), fmt(g.v(ck, b))
+        if w and best and w == best:
+            bits.append(f"{g.n(w)} venceu e foi melhor nas chances ({lab} {va} × {vb}): vitória com controle do que decide jogo.")
+        elif w and best:
+            bits.append(f"{g.n(w)} venceu SEM ser melhor nas chances ({lab} {va} × {vb}): eficiência, goleiro ou bola parada "
+                        f"pesaram mais que o volume de {g.pt(best)}.")
+        elif not w and best:
+            bits.append(f"Empate em que {g.n(best)} criou mais ({lab} {va} × {vb}) e deixou pontos pelo caminho.")
+        elif w:
+            bits.append(f"{g.n(w)} venceu um jogo equilibrado nas chances ({lab} {va} × {vb}).")
+    if g.has("possession_pct"):
+        pa = g.v("possession_pct", a)
+        if pa is not None and abs(pa - 50) >= 8:
+            more = a if pa > 50 else b
+            bits.append(f"{g.pt(more)} teve a bola ({fmt(g.v('possession_pct', more), 0)}%) e o outro escolheu esperar.")
+    try:
+        st = game_state(g)
+        lead = {t: v for t, v in st["lead"].items() if v >= 25}
+        for t, v in lead.items():
+            bits.append(f"{g.pt(t)} passou cerca de {v:.0f} minutos na frente — o placar mudou o comportamento dos dois.")
+        if st["reds"]:
+            bits.append("Houve expulsão: leia os números depois dela com o desequilíbrio numérico em mente.")
+    except Exception:
+        pass
+    try:
+        from src.intelligence.lab_ai import tactical_kb as K
+
+        fa, fb = formation_of(g, a), formation_of(g, b)
+        if fa and fb:
+            top = K.matchup(fa, fb, g.pt(a), g.pt(b))["achados"][:1]
+            if top:
+                bits.append(f"Pelo desenho ({fa} × {fb}), o ponto estrutural mais forte: {top[0]['titulo'].lower()}.")
+    except Exception:
+        pass
+    return " ".join(bits) if bits else None
+
+
+def r_scenario(g: Game, q: str, focus: str) -> Answer:
+    sc = scenario(g)
+    if not sc:
+        return None
+    parts = [x for x in (r_control(g, q, focus), r_efficiency(g, q, focus)) if x]
+    reading = []
+    for md in parts:
+        m = re.search(r"\*\*Resposta direta:\*\* (.+?)(?:\n|$)", md)
+        if m:
+            reading.append(m.group(1))
+    try:
+        adv = r_advice(g, q, focus)
+        if adv:
+            m = re.search(r"\*\*Resposta direta:\*\* (.+?)(?:\n|$)", adv)
+            if m:
+                reading.append("Para o treinador: " + m.group(1))
+    except Exception:
+        pass
+    return _block(sc, [], reading, "cenário montado pelos números do jogo (sem vídeo): mostra o que aconteceu e como, não "
+                  "todos os detalhes de cada lance.")
+
+
 TOPICS: List[Tuple[str, str, Callable]] = [
+    ("cenario", r"cenario|contexto do jogo|panorama|resumo do jogo|como foi o jogo|como foi a partida|analis\w* (geral|o jogo|"
+                r"a partida|completa)|leitura (geral|do jogo|da partida)|o que aconteceu no jogo", r_scenario),
     ("conselho", r"sugest|\bdica|conselh|o que (o |a )?\w* ?(deveria|devia|poderia|precisa)|como (evitar|nao tomar|segurar|"
                  r"impedir|nao sofrer)|para nao (tomar|sofrer|levar)|o que fazer|o que mudar", r_advice),
     ("historia", r"vir(ou|ada|ar)\b|sai(u|r) (na frente|atras|perdendo)|comec\w* perdendo|gols? (tao |muito )?rapid|"
@@ -1380,7 +1468,8 @@ TOPICS: List[Tuple[str, str, Callable]] = [
                    r"desconsider\w* o (placar|resultado)|se nao soubesse o (placar|resultado)", r_no_score),
     ("mereceu", r"merec|resultado (foi )?(justo|injusto)|foi justo|justica|injust|refletiu|placar (justo|mentiroso)", r_deserved),
     ("estado", r"vermelho|expuls|um a menos|inferioridade|superioridade numerica|estado do jogo", r_state),
-    ("formacao", r"\b\d-\d-\d(-\d)?\b|formac|esquema tatico|sistema tatico|desenho tatico", r_formation),
+    ("formacao", r"\b\d-\d-\d(-\d)?\b|formac|esquema|sistema tatico|desenho tatico|defeito tatico|ponto fraco do "
+                 r"(sistema|desenho)|brecha", r_formation),
     ("substituicao", r"substitui\w* (mudaram|mudou|funcion|deram|deu certo|impact|efeito|ajudar|melhor)|"
                      r"(impacto|efeito) das? (substitui|troca|mexida)|as (trocas|mexidas|substituicoes)\b(?!.*sugere)", r_subs),
     ("faltas", r"\bfaltas?\b(?! de\b)(?!ram)|faltoso", r_fouls),
@@ -1459,6 +1548,13 @@ def answer(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=Non
         md = parts[0][1]
     else:
         md = "\n\n---\n\n".join(f"#### {_TITLE.get(n, n)}\n\n{m}" for n, m in parts)
+        if "cenario" not in [n for n, _ in parts]:
+            try:                                    # rodada 27m: várias perguntas → abre pelo cenário do jogo
+                sc = scenario(g)
+                if sc:
+                    md = f"**Leitura do cenário:** {sc}\n\n---\n\n" + md
+            except Exception:
+                pass
     return {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": "raciocinio:" + "+".join(n for n, _ in parts)}
 
 
@@ -1474,7 +1570,7 @@ def _log_error(name: str, exc: Exception) -> None:
         pass
 
 
-_TITLE = {"conselho": "Conselho ao treinador", "historia": "A história do jogo", "risco": "Risco", "contradicao": "Números que parecem se contradizer", "causalidade": "Correlação × causa",
+_TITLE = {"cenario": "Cenário do jogo", "conselho": "Conselho ao treinador", "historia": "A história do jogo", "risco": "Risco", "contradicao": "Números que parecem se contradizer", "causalidade": "Correlação × causa",
           "erros_leitura": "Erros de interpretação", "ausentes": "Dados ausentes", "sem_placar": "Sem olhar o placar",
           "mereceu": "Quem mereceu", "estado": "Estado do jogo", "formacao": "Formações", "substituicao": "Substituições",
           "faltas": "Faltas", "defesa": "Desarmes × interceptações", "aereo": "Jogo aéreo", "drible": "Dribles",
