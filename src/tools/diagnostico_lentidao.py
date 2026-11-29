@@ -183,6 +183,12 @@ def main() -> int:
             import pandas as pd
 
             d = pd.DataFrame(rows)
+            # rodada 27m: só os últimos 2 dias — o arquivo guarda também lentidões de antes das correções
+            if "t" in d:
+                when = pd.to_datetime(d["t"], errors="coerce")
+                recent = d[when >= pd.Timestamp.now() - pd.Timedelta(days=2)]
+                say(f"\n(registros dos últimos 2 dias: {len(recent)} de {len(d)}; os antigos ficam de fora)")
+                d = recent if len(recent) else d
             col = "s" if "s" in d else d.columns[-1]
             tipo = d["tipo"] if "tipo" in d else pd.Series("", index=d.index)
             for kind, title, n in (("tela", "telas mais lentas no seu uso", 12),

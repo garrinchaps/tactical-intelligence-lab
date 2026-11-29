@@ -850,9 +850,13 @@ class DataHubDB:
         ph = ",".join("?" * len(ns))
         try:
             with self.connect() as conn:
-                r = conn.execute(f"SELECT COUNT(*), MAX(match_date), SUM(CASE WHEN data_level IN ('EVENTS','BOXSCORE') "
-                                 f"THEN 1 ELSE 0 END) FROM matches WHERE home_team_name IN ({ph}) OR away_team_name IN ({ph})",
-                                 ns + ns).fetchone()
+                # rodada 27l: "mandante IN … OR visitante IN …" varria a tabela (1,4 s no PC); duas buscas por índice
+                # (sem contar duas vezes o jogo entre dois nomes do mesmo time) dão o mesmo resultado
+                r = conn.execute(
+                    f"SELECT COUNT(*), MAX(match_date), SUM(CASE WHEN data_level IN ('EVENTS','BOXSCORE') THEN 1 ELSE 0 END) "
+                    f"FROM (SELECT match_id, match_date, data_level FROM matches WHERE home_team_name IN ({ph}) "
+                    f"UNION SELECT match_id, match_date, data_level FROM matches WHERE away_team_name IN ({ph}))",
+                    ns + ns).fetchone()
             v = f"t:{r[0]}:{r[1]}:{r[2]}:{'congelado' if _frozen() else datetime.now().date()}"
         except Exception:
             v = f"t:err:{datetime.now().date()}"

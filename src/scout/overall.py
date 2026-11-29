@@ -397,6 +397,24 @@ def components(u: pd.DataFrame, reference: Optional[pd.DataFrame] = None) -> pd.
         rmed = d["R"].where(starter).groupby(club).transform("median")
         d.loc[fill & d["R"].isna(), "R"] = rmed[fill & d["R"].isna()]
         d["_R_estimada"] = fill
+    # rodada 27m: convocado para a seleção PRINCIPAL nos últimos 18 meses = reputação mínima (Otávio, goleiro do
+    # Cruzeiro, € 500 mil, convocado pelo Brasil, ficava com reputação de reserva). Elite: piso 0,8 desvio; outras: 0.
+    if "selecao_principal_jogos" in u:
+        try:
+            from src.scout.potential import ELITE_YOUTH
+
+            caps = _col(u, "selecao_principal_jogos").fillna(0)
+            last = pd.to_datetime(u["selecao_principal_ultimo"], errors="coerce") if "selecao_principal_ultimo" in u \
+                else pd.Series(pd.NaT, index=u.index)
+            recent = last >= (pd.Timestamp.now() - pd.Timedelta(days=548))
+            sel = u.get("selecao_principal", pd.Series("", index=u.index)).fillna("").astype(str).str.lower()
+            elite = sel.map(lambda x: any(w in x for w in ELITE_YOUTH))
+            floor = pd.Series(np.where(elite, .8, 0.0), index=u.index).where((caps > 0) & recent.fillna(False))
+            low = floor.notna() & d["_elig"] & (d["_zR"].isna() | (d["_zR"] < floor))
+            d.loc[low, "_zR"] = floor[low]
+            d["_R_selecao"] = low
+        except Exception:
+            pass
     return d
 
 
@@ -445,6 +463,15 @@ def zscore(c: pd.DataFrame, w: Dict[str, float]) -> pd.Series:
         wr = wr.where(~vet_gk, wr * .45)
     wt = w.get("wT", 0) * has_t
     wp = w.get("wP", 0) * has_p
+    # rodada 27m — NÚMEROS CONTRA FAMA: quem joga muito e tem números claramente acima do que o valor de mercado
+    # indica (jovem titular de clube que vende barato, liga que paga pouco) não pode ficar preso à reputação. A
+    # reputação perde peso na proporção da diferença (até ~40% do peso com 2 desvios de diferença e temporada cheia).
+    # Só corrige PARA CIMA: craque com fama maior que os números não muda aqui.
+    zperf = (wt * zt.fillna(0) + wp * zp.fillna(0)) / (wt + wp).replace(0, np.nan)
+    avail = c["_avail"] if "_avail" in c else pd.Series(0.0, index=c.index)
+    gap = (zperf - zr).clip(lower=0).fillna(0)
+    shrink = 1 / (1 + .75 * gap * avail.where(avail >= .5, 0))
+    wr = wr * shrink
     num = wr * zr.fillna(0) + wt * zt.fillna(0) + wp * zp.fillna(0) + w.get("wL", 0) * zl
     den = wr + wt + wp + w.get("wL", 0)
     z = num / den.replace(0, np.nan)

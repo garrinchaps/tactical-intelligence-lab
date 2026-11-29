@@ -32,12 +32,23 @@ def _market_data(version: str):
     data = S.cached_data()
     if data is not None:
         return data
-    data = S.build_universe(get_service().db)
-    try:
-        S.save(data)
-    except Exception:
-        pass
-    return data
+    # rodada 27m: NUNCA montar o mercado dentro do clique (199 s numa só consulta no PC). Sem fotografia legível agora
+    # (ex.: o processo de fundo regravando o arquivo), usa a anterior; sem nenhuma, monta em segundo plano.
+    old = S.newest_old()
+    if old is not None:
+        try:
+            prev = pd.read_pickle(old)
+            if isinstance(prev, dict) and isinstance(prev.get("universe"), pd.DataFrame):
+                prev["parcial"] = True
+                return prev
+        except Exception:
+            pass
+    from src.ui import bg_fetch
+
+    def _build():
+        S.save(S.build_universe(get_service().db))
+    bg_fetch.schedule("scout_build", _build, cooldown_s=6 * 3600)
+    return None
 
 
 def _market_data_legacy(version: str):
@@ -1197,6 +1208,10 @@ def render(_ctx=None):
                if first else "Abrindo o mercado...")
         with st.spinner(msg):
             data = _market_data(version)
+        if data is None:
+            st.info("📥 O mercado do Scout está sendo montado em segundo plano (leva alguns minutos na 1ª vez). "
+                    "Pode usar o resto do app; volte aqui daqui a pouco.")
+            return
         if first:
             version = S.version()
         if (S.meta() or {}).get("parcial") or data.get("parcial"):

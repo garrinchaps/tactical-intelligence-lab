@@ -21,10 +21,11 @@ from typing import Any, Dict, Optional
 import numpy as np
 import pandas as pd
 
-SNAP_PATH = Path("data/processed/scout_universe_v23.pkl")   # v23 (r27k): goleiros, referências, liga do clube, duplicados
+SNAP_PATH = Path("data/processed/scout_universe_v24.pkl")   # v24 (r27m): números contra fama, piso da seleção principal
+V23 = Path("data/processed/scout_universe_v23.pkl")
 V22 = Path("data/processed/scout_universe_v22.pkl")
 META_PATH = Path("data/processed/scout_universe_v9.json")
-OLD_SNAPS = [V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
+OLD_SNAPS = [V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
              Path("data/processed/scout_universe.pkl")]
 
 
@@ -191,7 +192,9 @@ def load() -> Optional[Dict[str, Any]]:
     if not SNAP_PATH.exists():
         # A mudança do motor exige recalcular as notas da fotografia anterior. A migração é feita uma única vez,
         # salva em SNAP_PATH e evita que a interface continue servindo OVR antigo indefinidamente.
-        upgraded = _upgrade_old()
+        # rodada 27m: dentro da TELA não recalcula o mercado inteiro (minutos no clique); usa a anterior como está e o
+        # processo de fundo / script fazem a migração completa
+        upgraded = None if _in_ui() else _upgrade_old()
         if upgraded is not None:
             return upgraded
         # Se a migração falhar, preserva a disponibilidade da tela com o instantâneo anterior, marcado como parcial.
@@ -282,6 +285,17 @@ def _preserve_existing_potential(source: pd.DataFrame, recalculated: pd.DataFram
         else:
             out[column] = previous
     return out
+
+
+def _in_ui() -> bool:
+    if os.getenv("TIL_IN_WORKER") == "1":
+        return False
+    try:
+        from streamlit import runtime
+
+        return bool(runtime.exists())
+    except Exception:
+        return False
 
 
 def _upgrade_old() -> Optional[Dict[str, Any]]:

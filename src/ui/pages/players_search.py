@@ -613,6 +613,38 @@ BOX_COLS = [("totalGoals", "Gols"), ("goalAssists", "Assist."), ("totalShots", "
             ("duel_won", "Duelos ganhos"), ("saves", "Defesas")]
 
 
+def dedupe_same_match(r: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 27m: a MESMA partida vinda de duas fontes ("Santos 2 x 1 Cruzeiro" 13/09 FotMob × "Santos FC 2 x 1
+    Cruzeiro EC" 12/09 ESPN, fuso) aparecia duas vezes. Mesma partida = mesmos times (nome normalizado), mesmo placar
+    e data ±1 dia. Fica a versão mais completa (com nota e minutos; FotMob antes)."""
+    if r is None or r.empty or not {"match_date", "home_team_name", "away_team_name"} <= set(r.columns):
+        return r
+    from datetime import date as _date
+
+    from src.data_lake.ids import team_core
+
+    d = r.copy()
+    rich = (pd.to_numeric(d.get("rating"), errors="coerce").notna().astype(int) * 2
+            + (pd.to_numeric(d.get("minutes"), errors="coerce").fillna(0) > 0).astype(int)
+            + d.get("data_source", pd.Series("", index=d.index)).astype(str).eq("fotmob").astype(int))
+    d = d.assign(_rich=rich).sort_values("_rich", ascending=False)
+    kept, seen = [], {}
+    for i, row in d.iterrows():
+        key = (team_core(str(row["home_team_name"])), team_core(str(row["away_team_name"])),
+               str(row.get("home_score")), str(row.get("away_score")))
+        try:
+            day = _date.fromisoformat(str(row["match_date"])[:10]).toordinal()
+        except ValueError:
+            kept.append(i)
+            continue
+        days = seen.setdefault(key, [])
+        if any(abs(day - x) <= 1 for x in days):
+            continue
+        days.append(day)
+        kept.append(i)
+    return d.loc[kept].drop(columns=["_rich"]).sort_values("match_date", ascending=False)
+
+
 @st.cache_data(show_spinner=False, ttl=6 * 3600, max_entries=200)
 def _box_games(names: tuple, club: str, version: str) -> pd.DataFrame:
     """Jogos do atleta com números por jogador (FotMob/ESPN), dos últimos 3 anos, só do clube pedido (homônimo de
@@ -646,7 +678,7 @@ def _box_games(names: tuple, club: str, version: str) -> pd.DataFrame:
         except Exception:
             nat = r.iloc[0:0]
         r = pd.concat([same, nat]).drop_duplicates("match_id") if not same.empty else r
-    r = r.drop_duplicates(subset=["match_date", "clube"])                       # mesma partida em duas fontes
+    r = dedupe_same_match(r)                                                    # mesma partida em duas fontes
     st_ = r["stats_json"].map(lambda x: json.loads(x) if x else {})
     for k, _ in BOX_COLS:
         r[k] = pd.to_numeric(st_.map(lambda d: d.get(k)), errors="coerce")
@@ -657,7 +689,8 @@ def _box_games(names: tuple, club: str, version: str) -> pd.DataFrame:
 
 def _box_games_view(bg: pd.DataFrame) -> None:
     k = st.columns(5)
-    k[0].metric("Jogos", len(bg))
+    played = pd.to_numeric(bg["minutes"], errors="coerce").fillna(0) > 0
+    k[0].metric("Jogos (em campo)", int(played.sum()))
     k[1].metric("Minutos", int(bg["minutes"].fillna(0).sum()))
     k[2].metric("Gols", int(bg["totalGoals"].fillna(0).sum()))
     k[3].metric("Assistências", int(bg["goalAssists"].fillna(0).sum()))
