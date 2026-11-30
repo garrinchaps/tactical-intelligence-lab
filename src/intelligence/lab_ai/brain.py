@@ -22,7 +22,7 @@ from src.intelligence.lab_ai import reasoning as R
 from src.intelligence.lab_ai.reasoning import Game, _block, _f, _fold, fmt, minute
 
 MIN_CONF = 0.55
-SKIP = {"estatistica", "calendario"}        # o roteador/analista atual já resolve bem (ranking e calendário)
+SKIP = {"calendario"}        # rodada 27o-b: estatística por JOGADOR responde aqui; o resto segue para o motor antigo
 STOP = set("o a os as de do da dos das e em no na nos nas um uma que quem qual como foi jogou jogo partida time "
            "deveria poderia fez faz por porque pq se ele ela isso esse essa nesse nessa nesta neste com para pra mais "
            "menos melhor pior bem mal hoje ontem contra x vs sobre seu sua teve tem ter atuacao desempenho analise".split())
@@ -1274,7 +1274,113 @@ def h_adjust(g: Game, q: str, team: str, memory) -> Optional[str]:
     return md + "\n\n_Limite: leitura pelos números daquele trecho do jogo; cansaço e instrução do técnico não são medidos._"
 
 
+# ------------------------------------------------------------------------------------------------- rodada 27o-b
+STAT_COLS = [  # padrão da pergunta, coluna, rótulo, maior = "mais"
+    (r"err\w* (mais )?passes?|passes? errad", "passes_errados", "passes errados"),
+    (r"perd\w* (mais )?(a )?bola|perdas?|desarmad", "dispossessed", "perdas de bola"),
+    (r"finaliz|chut|arremat", "totalShots", "finalizações"),
+    (r"\bno gol\b|no alvo|enquadr", "shotsOnTarget", "finalizações no gol"),
+    (r"\bxg\b|gols? esperad", "xg", "xG"),
+    (r"driblou|dribles?", "dribbles_succeeded", "dribles certos"),
+    (r"desarm", "matchstats.headers.tackles", "desarmes"),
+    (r"intercept", "interceptions", "interceptações"),
+    (r"recuper", "recoveries", "recuperações"),
+    (r"cri\w* (mais )?(chances?|perigo|jogadas?)|passes? (decisivos?|para finaliza)|assist", "chances_created",
+     "passes para finalização"),
+    (r"(sofreu|recebeu) (mais )?faltas?", "was_fouled", "faltas sofridas"),
+    (r"(fez|cometeu|cometeram) (mais )?faltas?|mais faltoso|faltas? cometid", "foulsCommitted", "faltas cometidas"),
+    (r"toques|tocou (mais )?na bola|participou", "touches", "toques na bola"),
+    (r"acert\w* (mais )?passes?|passes? cert", "accurate_passes", "passes certos"),
+    (r"cruzamentos?|cruzou", "cruzamentos", "cruzamentos"),
+    (r"pressionou|pressoes|pressão", "pressoes", "pressões no portador"),
+    (r"\bgols?\b|marcou", "totalGoals", "gols"),
+]
+
+
+def h_stat_rank(g: Game, q: str, team: str, memory) -> Optional[str]:
+    """'quem errou mais passes?' → ranking POR JOGADOR (antes respondia o total do time)."""
+    fq = _fold(q)
+    if not re.search(r"\bquem\b|qual jogador|quais jogadores|que jogador|jogador(es)? (que|com)", fq):
+        return None
+    p = _players(g)
+    if p.empty:
+        return None
+    hit = next(((col, lab) for pat, col, lab in STAT_COLS if re.search(pat, fq) and col in p), None)
+    if not hit:
+        return None
+    col, lab = hit
+    least = bool(re.search(r"\bmenos\b", fq))
+    named = named_teams(g, q)
+    t = p[p["team"] == named[0]] if len(named) == 1 else p
+    t = t.assign(v=pd.to_numeric(t[col], errors="coerce")).dropna(subset=["v"])
+    if least:
+        t = t[t["minutes"].fillna(0) >= 45]
+    if col in ("passes_errados", "dispossessed") and "position" in t and not re.search(r"goleir", fq):
+        t = t[~t["position"].astype(str).str.contains("Goalkeeper|GK|Goleiro", case=False, na=False)]   # chutão do goleiro
+    t = t.sort_values(["v", "minutes"], ascending=[least, True]).head(6)
+    if t.empty:
+        return f"**Resposta direta:** esta fonte não traz {lab} por jogador neste jogo."
+    top = t.iloc[0]
+    def _acc(r):
+        tot, ok = _f(getattr(r, "accurate_passes_total", None)), _f(getattr(r, "accurate_passes", None))
+        return f" · {fmt(ok, 0)}/{fmt(tot, 0)} certos ({100 * ok / tot:.0f}%)" if col == "passes_errados" and tot and ok is not None \
+            else ""
+    rows = [f"{r.player} ({g.pt(r.team)}) — {fmt(r.v, 2 if col == 'xg' else 0)} {lab} em {fmt(r.minutes, 0)} min{_acc(r)}"
+            for r in t.itertuples()]
+    per90 = (f" ({fmt(90 * top['v'] / top['minutes'], 1)} por 90 min)" if _f(top.get("minutes")) else "")
+    direct = (f"quem {'menos' if least else 'mais'} teve {lab} foi **{top['player']}** ({g.pt(top['team'])}): "
+              f"{fmt(top['v'], 2 if col == 'xg' else 0)}{per90}.")
+    reading = []
+    if col == "passes_errados" and "accurate_passes_total" in p:
+        tot = _f(top.get("accurate_passes_total"))
+        if tot:
+            reading.append(f"Ele tentou {fmt(tot, 0)} passes: errar muito também é sinal de que a bola passava por ele "
+                           f"(volume) — compare com a precisão de cada um.")
+    return _block(direct, rows, reading, f"{_rating_src(g) if getattr(g, '_lab_rating', False) else 'números da fonte'}; "
+                  "o ranking empata pelo menor tempo em campo.")
+
+
+def h_errors_to_chances(g: Game, q: str, team: str, memory) -> Optional[str]:
+    """'quais erros viraram chance do adversário?' → perdas de bola seguidas de finalização do rival em até 15 s."""
+    ev = g.events
+    if ev is None or ev.empty:
+        return ("**Resposta direta:** para ligar cada erro à chance do rival preciso dos LANCES do jogo; esta fonte só "
+                "traz estatísticas (não mostra o que aconteceu depois de cada perda de bola).")
+    d = ev[pd.to_numeric(ev.get("period"), errors="coerce").fillna(1) <= 4].copy()
+    d["t"] = pd.to_numeric(d["period"], errors="coerce").fillna(1) * 10000 + \
+        pd.to_numeric(d["minute"], errors="coerce").fillna(0) * 60 + pd.to_numeric(d["second"], errors="coerce").fillna(0)
+    d = d.sort_values(["t", "index_num"] if "index_num" in d else ["t"])
+    lost = d[(d["type_name"].isin(["Dispossessed", "Miscontrol"])) |
+             ((d["type_name"] == "Pass") & d["pass_outcome_name"].notna() &
+              ~d["pass_outcome_name"].astype(str).isin(["Injury Clearance", "Unknown"])) |
+             ((d["type_name"] == "Dribble") & d.get("dribble_outcome_name", pd.Series(index=d.index)).astype(str).eq("Incomplete"))]
+    shots = d[d["type_name"] == "Shot"]
+    rows, by_team = [], {}
+    for r in lost.itertuples():
+        nxt = shots[(shots["t"] > r.t) & (shots["t"] <= r.t + 15) & (shots["team_name"] != r.team_name)]
+        if nxt.empty:
+            continue
+        sh = nxt.iloc[0]
+        xg = _f(sh.get("shot_statsbomb_xg"))
+        kind = {"Dispossessed": "perdeu a bola na disputa", "Miscontrol": "errou o domínio", "Pass": "errou o passe",
+                "Dribble": "perdeu no drible"}.get(r.type_name, r.type_name)
+        zone = "no próprio campo" if (_f(r.x) or 60) < 60 else "no campo de ataque"
+        goal = str(sh.get("shot_outcome_name")) == "Goal"
+        rows.append((xg or 0, f"{minute(r.minute)} — **{r.player_name}** ({g.pt(r.team_name)}) {kind} {zone} → "
+                              f"{int(sh['t'] - r.t)} s depois, {sh.get('player_name')} finalizou (xG {fmt(xg)})"
+                              + (" · ⚽ **GOL**" if goal else "")))
+        by_team[r.team_name] = by_team.get(r.team_name, 0) + 1
+    if not rows:
+        return f"**Resposta direta:** nenhum erro com a bola virou finalização do rival em até 15 segundos em {g.score()}."
+    rows.sort(key=lambda x: -x[0])
+    tot = " · ".join(f"{g.pt(t)} {n}" for t, n in by_team.items())
+    direct = f"{len(rows)} erro(s) viraram finalização do rival em até 15 s ({tot}). Os mais perigosos:"
+    return _block(direct, [x for _, x in rows[:8]], [], "ligação por tempo (até 15 s entre a perda e o chute do rival); "
+                  "erro de posicionamento sem a bola não é um lance registrado.")
+
+
 HANDLERS: Dict[str, Callable] = {
+    "estatistica": h_stat_rank, "erros_chance": h_errors_to_chances,
     "gols": h_goals, "jogador": h_player, "melhor": h_best, "cenario": h_scenario, "porque_resultado": h_why,
     "erros_time": h_errors, "defesa_fragil": h_weak_defense, "explorar": h_explore, "tecnico": h_coach,
     "proximo_plano": h_next_plan, "substituicoes": h_subs, "sub_faltou": h_missing_sub, "intervalo": h_halftime,

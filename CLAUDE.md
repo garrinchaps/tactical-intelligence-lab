@@ -1026,6 +1026,32 @@ Rodada 27o (30/11/2026, 631 testes verdes) — IA que entende de verdade + contr
 - ✅ Jogador › Jogos: jogos pela SELEÇÃO do país dele e jogos só com estatísticas (FotMob/ESPN) também aparecem.
 - Pendente: tela Escalação ainda com pior caso de 48 s no PC (`squad._squad`); medir de novo após esta versão.
 
+Rodada 27o-b (30/11/2026, 637 testes verdes) — duplicados, sem idade, notas do Cruzeiro, erros da Escalação, plano em texto:
+- ✅ Identidade: `engine.merge_identity_gaps` (+ `name_match`: Joe/Joseph, Dan/Daniel, N'Dicka/Ndicka, ordem trocada) — linha
+  com id da FotMob sem idade/valor recebe o cadastro do MESMO clube escrito de outro jeito; nome idêntico RARO em outro
+  clube com jogos em sequência = transferência (Kaiki Cruzeiro → Como). A junção entre fontes também olha a linha do clube
+  antigo com 0 min no ano (era por isso que o Kaiki continuava duplicado). Comparação do elenco no dossiê sem o próprio
+  atleta repetido ("Otávio" × "Otávio Costa").
+- ✅ Notas: referência "Nome|Clube" acha o atleta pelo nome contido e pega a linha que JOGA (o alvo do Otávio caía na linha
+  errada); Otávio|Cruzeiro 73, Jonathan Jesus 79, Lautaro 87.
+- ✅ Liga da TEMPORADA ATUAL pelos jogos dos atletas pelo próprio clube (`engine.current_season_leagues`, ≥ 5 jogos nos
+  300 dias antes do último) — Ceará/Fortaleza na Série B em 2026 (o cadastro do Transfermarkt dizia Série A).
+- ✅ Campinho: `find_player` acha nome com outra grafia no clube (`name_match`), ordem trocada no mercado inteiro (Lee Kang-In ×
+  Kang-In Lee) e apelidos fixos (`CLUB_NAME_ALIASES`: Magalhães = o Gabriel do Arsenal).
+- ✅ Escalação: "can only concatenate list" (o porquê do XI é lista e o texto de entrosamento era somado como texto) e
+  "'float' has no attribute 'lower'" (posição vazia — `matchday._rpt`, score_probs, vuln_view) corrigidos; erro na tela agora
+  mostra arquivo:linha e grava o rastro em data/erros_tela.log (`components.error_state`).
+- ✅ Velocidade: lista de jogadoras (`gender.women_only_players`) com CROSS JOIN (o SQLite varria match_lineups: 26 s) e
+  guardada em disco 24 h (data/processed/jogadoras.json).
+- ✅ Assistente: "quem errou mais passes?" → ranking POR JOGADOR com precisão (goleiro fora); intenção nova `erros_chance`
+  (perda de bola → chute do rival em até 15 s, pelos lances); gol de pênalti nomeado na história do jogo.
+- ✅ Pré-jogo: "📝 Plano de jogo — leitura do cenário e o que fazer" (`src/squad/game_plan.py`): cenário, por onde atacar,
+  quem, como receber (pé preferido: pé invertido corta para dentro, pé natural vai à linha de fundo), quem apoia, plano B,
+  o que proteger, o momento e "3 ordens para o vestiário". Diagnóstico do rival com "Como neutralizar/Como explorar",
+  "em X de Y jogos" e sem o zero que é falta de dado como exemplo.
+- Fotografia v27 (`scout_v27`), identidade `r27o2`. Pendente: Scout `_rank_candidates` (até 37 s na 1ª vez) e `_squad`
+  (pior 81 s) — medir no PC depois desta versão.
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

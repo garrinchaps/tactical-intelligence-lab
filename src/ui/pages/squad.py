@@ -769,6 +769,21 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
     for i, x in enumerate(mu["forcar"][:6], 1):
         if x.get("defensor"):
             flags.setdefault(x["defensor"], i)
+    try:                                               # rodada 27o-b: o plano inteiro num texto só, em destaque
+        from src.squad.game_plan import plan_text
+        from src.scout import snapshot as _S
+
+        def _foot(name):
+            r = _S.find_player(name, [name], team) or {}
+            return r.get("pe") or r.get("pe_preferido")
+
+        txt = plan_text(team, rival, mu, str(fm or ""), str(fr or ""), foot_of=_foot)
+        if txt:
+            st.markdown("#### 📝 Plano de jogo — leitura do cenário e o que fazer")
+            with st.container(border=True):
+                st.markdown(txt)
+    except Exception as exc:                          # noqa: BLE001
+        st.caption(f"Plano em texto indisponível ({type(exc).__name__}).")
     pc, sc = st.columns([1.05, 1])
     with pc:
         st.markdown(MV.double_pitch(xm, xr, f"{team} ({fm})", f"{rival} ({fr})", flags), unsafe_allow_html=True)
@@ -1210,8 +1225,12 @@ def render(_ctx=None) -> None:
                                 f'<div class="fm-card" style="border-left:4px solid {color};border-radius:14px;padding:.6rem .9rem;'
                                 f'margin-bottom:.5rem"><b>{d["texto"].capitalize()}</b><br><span style="color:#94A3B8;'
                                 f'font-size:.85rem">{d["rotulo"]}: {d["media"]} por jogo (média das mesmas competições: '
-                                f'{d["referencia"]}, {d["dif_pct"]:+.0f}%) em {d["jogos"]} jogos · onde mais apareceu: '
-                                f'{d["origem"]}</span></div>', unsafe_allow_html=True)
+                                f'{d["referencia"]}, {d["dif_pct"]:+.0f}%) em {d["jogos"]} jogos'
+                                + (f' · {d["repeticao"]}' if d.get("repeticao") else "")
+                                + f' · onde mais apareceu: {d["origem"]}</span>'
+                                + (f'<div style="margin-top:.35rem;font-size:.9rem"><b>'
+                                   f'{"Como neutralizar" if "forte" in title else "Como explorar"}:</b> {d["solucao"]}.</div>'
+                                   if d.get("solucao") else "") + '</div>', unsafe_allow_html=True)
                         if not items:
                             st.caption("Nada claro o bastante nos jogos recentes.")
                 from src.squad.planner import deep_tactical_signals

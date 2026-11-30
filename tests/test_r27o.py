@@ -172,3 +172,31 @@ def test_club_league_follows_current_season():
                       {"nome": "Outro", "clube": "Ceará", "clube_liga": "Brasileirão Série A", "ultimos_jogos": "[]"}])
     out = fix_club_leagues(u)
     assert set(out["clube_liga"]) == {"Brasileirão Série B"}
+
+
+def test_brain_player_ranking_and_errors_to_chances(tmp_path, monkeypatch):
+    _iso(tmp_path, monkeypatch)
+    from src.intelligence.lab_ai import brain as B
+
+    meta, df = _final()
+    r = B.respond("quem errou mais passes?", meta, df, {})
+    assert r["intent"] == "estatistica" and "Molina" in r["markdown"] and "Lloris" not in r["markdown"].split("\n")[0]
+    r = B.respond("quais erros viraram chance do adversário?", meta, df, {})
+    assert r["intent"] == "erros_chance" and "GOL" in r["markdown"]
+
+
+def test_game_plan_text_and_rival_solutions():
+    from src.squad.game_plan import plan_text
+    from src.squad.planner import rival_diagnosis
+
+    mu = {"forcar": [{"titulo": "Drible no 1×1", "nivel": "escancarado", "atacante": "Yamal", "defensor": "Baena",
+                      "papel_atacante": "RW", "dimensao": "drible", "acao": "FORÇAR: repetir.",
+                      "passos": ["Apoio: o lateral passa por fora."]}], "estilo": [], "proteger": [], "evitar": []}
+    txt = plan_text("Barcelona", "Atlético", mu, "4-3-3", "4-4-2", foot_of=lambda n: "left")
+    assert "pé invertido" in txt and "direita" in txt and "lateral passa por fora" in txt
+    prof = {"n": 6, "a_favor": {}, "contra": {"crosses_total": {
+        "dif_pct": -30, "jogos": 6, "maior_melhor": False, "media": 12.0, "referencia": 17.0, "rotulo": "Cruzamentos cedidos",
+        "por_jogo": [{"valor": 0.0, "data": "d0", "adversario": "A", "placar": "1-0", "match_id": 1}] +
+                    [{"valor": 10.0 + i, "data": f"d{i}", "adversario": "B", "placar": "0-0", "match_id": i + 2} for i in range(5)]}}}
+    d = rival_diagnosis(prof, min_each=1)["fortalezas"][0]
+    assert d["solucao"] and d["origem"].endswith(" 10.0") and d["repeticao"]

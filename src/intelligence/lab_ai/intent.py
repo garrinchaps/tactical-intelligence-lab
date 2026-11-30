@@ -54,6 +54,7 @@ INTENTS: Dict[str, str] = {
     "comparar_jogadores": "Comparar dois jogadores no jogo",
     "resultado": "Quem ganhou, placar final, campeão, pênaltis",
     "ajuste_tatico": "Mudança tática num momento (2º tempo, prorrogação, depois do gol)",
+    "erros_chance": "Quais erros (perdas de bola, passes errados) viraram chance/gol do adversário",
 }
 
 SEED: List[Tuple[str, str]] = [

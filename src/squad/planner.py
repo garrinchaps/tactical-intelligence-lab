@@ -575,6 +575,42 @@ TRAIT_TEXT = {
 }
 
 
+# rodada 27o-b: a SOLUÇÃO de cada traço (força → como neutralizar; fraqueza → como explorar), em linguagem de treinador
+SOLUTION = {
+    ("a_favor", "crosses_total"): ("fechar o cruzador (lateral + ponta dobram por fora) e zagueiro do lado oposto atento à "
+                                   "segunda trave", "forçá-los a jogar por dentro, onde não estão acostumados"),
+    ("a_favor", "possession_pct"): ("bloco médio compacto, sem pressionar a 1ª linha à toa; atacar o espaço que deixam ao "
+                                    "subir os laterais", "ter a bola e circular até achar o lado livre — eles não pressionam"),
+    ("a_favor", "shots_total"): ("não dar espaço na entrada da área: volantes perto dos zagueiros", ""),
+    ("a_favor", "xg"): ("proteger o corredor central e a entrelinha: zagueiro só sai com cobertura do volante",
+                        "eles criam pouco: dá para adiantar a linha e jogar no campo deles"),
+    ("a_favor", "dribbles_completed"): ("não dar o bote de frente; marcar de lado com cobertura pronta", ""),
+    ("a_favor", "corners"): ("evitar cortar para a linha de fundo; marcação mista na área", ""),
+    ("a_favor", "aerials_won"): ("não cruzar alto à toa; atacar com bola no chão", "explorar a bola aérea: cruzamento na "
+                                 "segunda trave e escanteios ensaiados"),
+    ("a_favor", "tackles_won"): ("tirar a bola do meio rápido: 1–2 toques e passe de primeira", "conduzir pelo meio — "
+                                 "eles demoram a chegar"),
+    ("a_favor", "pass_accuracy_pct"): ("pressionar a saída em gatilhos (passe para o lateral, passe para trás)",
+                                       "pressionar a saída: eles erram quando apertados"),
+    ("a_favor", "fouls"): ("", "atrair faltas perto da área com quem tem drible; ensaiar faltas laterais"),
+    ("a_favor", "big_chances"): ("marcar quem chega de trás na área (o volante deles)", ""),
+    ("contra", "shots_total"): ("paciência: chutar de longe à toa é presente para eles; buscar o passe para dentro da área",
+                                "finalizar mais: eles deixam chutar, inclusive de média distância"),
+    ("contra", "shots_on_target"): ("escolher bem o chute — o bloqueio deles funciona", "chutar no gol: o goleiro é exigido "
+                                    "e cede rebote"),
+    ("contra", "xg"): ("atacar com volume pelos lados e cruzamento rasteiro para trás", "infiltração entre zagueiro e lateral: "
+                       "passe em diagonal para o ponta atacar as costas"),
+    ("contra", "crosses_total"): ("cruzamentos não funcionam: tabelas na entrada da área", "cruzar com volume, inclusive da "
+                                  "intermediária, atacando o 1º e o 2º poste"),
+    ("contra", "corners"): ("", "forçar escanteios pelos lados e ensaiar a bola parada"),
+    ("contra", "goals"): ("o gol deles é difícil: segurar o placar e esperar o erro", "atacar desde o início — eles sofrem gols"),
+    ("contra", "big_chances"): ("chegar com mais gente na área para transformar volume em chance clara",
+                                "ter alguém sempre na área: eles cedem chance clara"),
+}
+# contagens que a fonte às vezes manda como 0 quando não mediu — não servem de "jogo onde mais apareceu"
+_ZERO_SUSPECT = {"crosses_total", "shots_total", "passes_total", "corners", "tackles_won", "interceptions", "aerials_won"}
+
+
 def rival_diagnosis(profile: Dict[str, Any], min_each: int = 2) -> Dict[str, Any]:
     """
     D4 — diagnóstico do rival com pelo menos 2 fortalezas e 2 vulnerabilidades, cada uma com o número que a sustenta
@@ -584,10 +620,21 @@ def rival_diagnosis(profile: Dict[str, Any], min_each: int = 2) -> Dict[str, Any
 
     def item(d, strong):
         pj = d.get("por_jogo") or []
+        if d["chave"] in _ZERO_SUSPECT:
+            pj = [x for x in pj if (x.get("valor") or 0) > 0]          # 0 aqui é quase sempre "não medido"
         better_high = d["maior_melhor"] == strong
         g = (max if better_high else min)(pj, key=lambda x: x["valor"]) if pj else None
         txt = TRAIT_TEXT.get((d["lado"], d["chave"]), (d["rotulo"], d["rotulo"]))[0 if strong else 1]
-        return {"texto": txt, "rotulo": d["rotulo"], "media": d["media"], "referencia": d["referencia"],
+        sol = SOLUTION.get((d["lado"], d["chave"]), ("", ""))
+        sol = sol[0] if strong else sol[1]
+        ref = d.get("referencia")
+        rep = None
+        if pj and ref is not None:
+            hi = d["maior_melhor"] == strong
+            hits = sum(1 for x in pj if (x["valor"] > ref) == hi)
+            rep = f"em {hits} de {len(pj)} jogos esteve {'acima' if (d['dif_pct'] or 0) > 0 else 'abaixo'} da média"
+        return {"texto": txt, "solucao": sol, "repeticao": rep,
+                "rotulo": d["rotulo"], "media": d["media"], "referencia": d["referencia"],
                 "dif_pct": d["dif_pct"], "jogos": d["jogos"],
                 "origem": (f"{g['data']} contra {g['adversario']} ({g['placar']}): {d['rotulo'].lower()} {g['valor']}"
                            if g else "—"), "match_id": g["match_id"] if g else None}

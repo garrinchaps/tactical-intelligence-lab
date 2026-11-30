@@ -1277,7 +1277,9 @@ def r_story(g: Game, q: str, focus: str) -> Answer:
                     & s["outcome"].astype(str).str.contains("Goal", case=False)]
             if len(hit):
                 r = hit.iloc[0]
-                reading.append(f"Gol dos {minute(e['minute'])}: {SIT.get(str(r.get('situation')), str(r.get('situation')))}, "
+                _sit = "pênalti" if str(r.get("kind") or "") == "Penalty" else (SIT.get(str(r.get('situation')),
+                                                                                       str(r.get('situation'))) or "jogada")
+                reading.append(f"Gol dos {minute(e['minute'])}: {_sit}, "
                                f"xG {fmt(r.get('xg'))} ({'chance clara' if (_f(r.get('xg')) or 0) >= .3 else 'chance difícil'}).")
     # virada
     first = goals[0]["team"]
@@ -1307,8 +1309,11 @@ def r_story(g: Game, q: str, focus: str) -> Answer:
                                f"{sh2.get('center')}% · direita {sh2.get('right')}%.")
     direct = (f"{g.score()}. " + (f"{g.pt(first)} abriu o placar aos {minute(goals[0]['minute'])}" if first else "")
               + (f" e {g.pt(w)} virou." if w and w != first else "."))
-    return _block(direct, lines, reading, "a fonte de estatísticas não traz o lance de cada gol (tipo de jogada, quem "
-                  "errou); a leitura usa minuto, autor, chutes/xG por trecho e a pressão (momentum) da FotMob.")
+    lim = ("pelos lances: tipo de jogada e xG de cada chute; quem errou antes do gol, pergunte 'quais erros viraram "
+           "chance do adversário?'." if g.has_events else
+           "a fonte de estatísticas não traz o lance de cada gol (tipo de jogada, quem errou); a leitura usa minuto, "
+           "autor, chutes/xG por trecho e a pressão (momentum) da FotMob.")
+    return _block(direct, lines, reading, lim)
 
 
 SIT = {"RegularPlay": "jogada trabalhada", "FastBreak": "contra-ataque", "SetPiece": "bola parada",

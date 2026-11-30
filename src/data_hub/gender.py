@@ -183,6 +183,17 @@ def women_only_players(db, ttl_s: float = 3600.0) -> set:
     hit = _WOMEN_PLAYERS.get(key)
     if hit and _t.time() - hit[1] < ttl_s:
         return hit[0]
+    import json as _json
+    from pathlib import Path as _P
+
+    disk = _P("data/processed/jogadoras.json")          # rodada 27o-b: guardado em disco por 24 h (1ª tela não espera)
+    try:
+        if disk.exists() and _t.time() - disk.stat().st_mtime < 86400 and "pytest" not in key:
+            got = set(_json.loads(disk.read_text(encoding="utf-8")))
+            _WOMEN_PLAYERS[key] = (got, _t.time())
+            return got
+    except Exception:
+        pass
     from src.data_lake.ids import player_core
 
     out: set = set()
@@ -214,8 +225,10 @@ def women_only_players(db, ttl_s: float = 3600.0) -> set:
                 conn.execute("CREATE TEMP TABLE IF NOT EXISTS _w_names (n TEXT PRIMARY KEY)")
                 conn.execute("DELETE FROM _w_names")
                 conn.executemany("INSERT OR IGNORE INTO _w_names VALUES (?)", [(n,) for n in names])
+                # rodada 27o-b: CROSS JOIN força o SQLite a partir dos poucos nomes e usar o índice por nome (antes ele
+                # varria match_lineups inteira: 26 s no PC)
                 men_names |= {r[0] for r in conn.execute(
-                    f"SELECT DISTINCT t.player_name FROM {table} t JOIN _w_names w ON w.n = t.player_name "
+                    f"SELECT DISTINCT t.player_name FROM _w_names w CROSS JOIN {table} t ON t.player_name = w.n "
                     f"WHERE t.match_id NOT IN (SELECT match_id FROM _w_ids)")}
         men = {player_core(n) for n in men_names}
         women = {player_core(n) for n in women_names - men_names}
@@ -223,6 +236,12 @@ def women_only_players(db, ttl_s: float = 3600.0) -> set:
     except Exception:
         out = set()
     _WOMEN_PLAYERS[key] = (out, _t.time())
+    try:
+        if out and "pytest" not in key:
+            disk.parent.mkdir(parents=True, exist_ok=True)
+            disk.write_text(_json.dumps(sorted(out), ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
     return out
 
 

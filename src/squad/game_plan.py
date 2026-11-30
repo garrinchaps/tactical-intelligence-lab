@@ -1,0 +1,134 @@
+"""
+Rodada 27o-b — PLANO DE JOGO EM TEXTO ÚNICO: junta os confrontos de "Onde ganhar o jogo" (e os de proteção) numa leitura
+de cenário e num roteiro do que fazer — por onde atacar, quem, com que pé dominar, quem apoia, o que proteger, o momento.
+Nada novo é inventado: cada frase sai de um confronto já medido (números nos cartões logo abaixo).
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Callable, Dict, List, Optional
+
+SIDE_OF = {"RW": "direita", "RM": "direita", "RB": "direita", "RWB": "direita",
+           "LW": "esquerda", "LM": "esquerda", "LB": "esquerda", "LWB": "esquerda"}
+DIM = {"drible": "no 1 contra 1", "presenca": "atacando a área", "aereo": "no jogo aéreo", "duelo": "nos duelos",
+       "faltas": "cavando faltas perto da área", "pressao": "na pressão sobre a saída deles", "passe": "no passe entre linhas",
+       "cruzamento": "nos cruzamentos", "velocidade": "na corrida em profundidade"}
+
+
+def _side(role: Any) -> str:
+    return SIDE_OF.get(str(role or "").upper(), "meio")
+
+
+def _foot_line(name: str, side: str, foot: Optional[str]) -> str:
+    f = str(foot or "").lower()
+    pe = "esquerdo" if f.startswith(("l", "e", "c")) and "dir" not in f and "right" not in f else (
+        "direito" if f.startswith(("r", "d")) or "right" in f else "")
+    if not pe:
+        return (f"o pé preferido de {name} não está nas fontes — dominar com o pé mais longe do marcador para sair de "
+                f"frente para ele")
+    if side == "meio":
+        return (f"{name} é de pé {pe}: receber de lado, já orientado para o pé {pe}, e decidir em 2 toques entre o passe "
+                f"na profundidade e o chute de média distância")
+    invertido = (side == "direita" and pe == "esquerdo") or (side == "esquerda" and pe == "direito")
+    if invertido:
+        return (f"{name} joga pela {side} com o pé {pe} (pé invertido): receber aberto, dominar com o pé de dentro e "
+                f"cortar para o meio — o chute ou o passe para a meia-lua sai no pé bom")
+    return (f"{name} joga pela {side} com o pé {pe}: dominar com o pé de fora para atacar o espaço por fora e chegar à "
+            f"linha de fundo para o cruzamento rasteiro para trás")
+
+
+def _steps(x: Dict[str, Any], prefix: str) -> Optional[str]:
+    for s in x.get("passos") or []:
+        if str(s).startswith(prefix):
+            return str(s)[len(prefix):].strip().rstrip(".")
+    return None
+
+
+def plan_text(team: str, rival: str, mu: Dict[str, Any], fm: str = "", fr: str = "",
+              foot_of: Optional[Callable[[str], Optional[str]]] = None) -> Optional[str]:
+    att = [x for x in (mu.get("forcar") or []) if x.get("atacante")]
+    sty = list(mu.get("estilo") or []) + [x for x in (mu.get("forcar") or []) if not x.get("atacante")]
+    prot = list(mu.get("proteger") or []) + list(mu.get("evitar") or [])
+    if not (att or sty or prot):
+        return None
+    w = {"escancarado": 2.0, "claro": 1.0}
+    by_side: Dict[str, float] = {}
+    for x in att:
+        by_side[_side(x.get("papel_atacante"))] = by_side.get(_side(x.get("papel_atacante")), 0) + w.get(
+            str(x.get("nivel")), .6)
+    out: List[str] = []
+    # ---------------------------------------------------------------- cenário
+    pos = next((x for x in sty if "TRANSI" in str(x.get("titulo", "")).upper() or "BOLA" in str(x.get("titulo", "")).upper()), None)
+    scen = [f"**{team}**" + (f" no {fm}" if fm else "") + f" contra **{rival}**" + (f" no {fr}" if fr else "") + "."]
+    if pos:
+        t_ = re.sub(r"^\w+:\s*", "", str(pos.get("acao") or "")).rstrip(".")
+        scen.append(t_[:1].upper() + t_[1:] + ".")
+    hot = [x for x in att if x.get("nivel") == "escancarado"]
+    if hot:
+        scen.append(f"Há {len(hot)} confronto(s) **escancarado(s)** a nosso favor — o jogo tem um caminho claro.")
+    elif att:
+        scen.append("Não há vantagem gritante: o plano é acumular pequenas vantagens no mesmo lado.")
+    out.append("**🧭 O cenário.** " + " ".join(scen))
+    # ---------------------------------------------------------------- com a bola
+    if att:
+        main_side = max(by_side, key=by_side.get)
+        main = [x for x in att if _side(x.get("papel_atacante")) == main_side]
+        a = main[0]
+        foot = foot_of(a["atacante"]) if foot_of else None
+        lines = [f"Puxar o jogo pela **{main_side}**: **{a['atacante']}** contra **{a.get('defensor') or 'o marcador'}** "
+                 f"{DIM.get(str(a.get('dimensao')), '')}. {re.sub(r'^FORÇAR:\s*', '', str(a.get('acao') or '')).rstrip('.')}."]
+        lines.append("Como receber: " + _foot_line(a["atacante"], main_side, foot) + ".")
+        ap = _steps(a, "Apoio:")
+        if ap:
+            lines.append("Quem apoia: " + ap + ".")
+        es = _steps(a, "Esquema:")
+        if es:
+            lines.append("No desenho: " + es + ".")
+        ref = _steps(a, "Reforço:")
+        if ref:
+            lines.append("Se ele errar a primeira: " + ref + ".")
+        for b in main[1:2]:
+            lines.append(f"Segunda arma no mesmo lado: **{b['atacante']}** × {b.get('defensor') or '—'} "
+                         f"{DIM.get(str(b.get('dimensao')), '')}.")
+        other = [x for x in att if _side(x.get("papel_atacante")) != main_side]
+        if other:
+            o = other[0]
+            lines.append(f"**Plano B** (quando eles fecharem a {main_side}): virar o jogo rápido para **{o['atacante']}** "
+                         f"× {o.get('defensor') or '—'} {DIM.get(str(o.get('dimensao')), '')}"
+                         + (f" — {_foot_line(o['atacante'], _side(o.get('papel_atacante')), foot_of(o['atacante']) if foot_of else None)}"
+                            if foot_of else "") + ".")
+        out.append("**⚽ Com a bola — por onde atacar.** " + " ".join(lines))
+    area = [x for x in sty if re.search(r"ÁREA|AÉRE|CRUZAM|BOLA LONGA|PIVÔ", str(x.get("titulo", "")).upper())]
+    if area:
+        out.append("**🎯 Na área e nas bolas longas.** " + " ".join(
+            re.sub(r"^\w+:\s*", "", str(x.get("acao") or "")).rstrip(".") + "." for x in area[:2]))
+    # ---------------------------------------------------------------- sem a bola
+    if prot:
+        pl = []
+        for x in prot[:3]:
+            who = (f"**{x['atacante']}** em cima de **{x.get('defensor')}**: " if x.get("atacante") else "")
+            ajuda = _steps(x, "Ajuda:")
+            pl.append(who + re.sub(r"^\w+:\s*", "", str(x.get("acao") or "")).rstrip(".")
+                      + (f" (ajuda: {ajuda})" if ajuda else "") + ".")
+        out.append("**🛡️ Sem a bola — o que proteger.** " + " ".join(pl))
+    # ---------------------------------------------------------------- momento
+    mom = next((_steps(x, "Momento:") for x in att if _steps(x, "Momento:")), None)
+    if mom:
+        out.append("**⏱️ O momento da jogada.** " + mom[:1].upper() + mom[1:] + ".")
+    # ---------------------------------------------------------------- 3 ordens
+    orders = []
+    if att:
+        orders.append(f"atacar pela {max(by_side, key=by_side.get)} com {att[0]['atacante']}")
+    if prot:
+        p0 = prot[0]
+        orders.append("proteger " + (f"{p0.get('defensor')} contra {p0.get('atacante')}" if p0.get("atacante") else
+                                     str(p0.get("titulo", "")).lower()))
+    if mom:
+        orders.append("atacar na transição, logo depois de recuperar a bola" if "TRANSI" in mom.upper() else
+                      mom.split(":")[0].split(",")[0].lower())
+    if orders:
+        out.append("**📌 Em 3 ordens para o vestiário:** " + " · ".join(f"{i}) {o}" for i, o in enumerate(orders, 1)) + ".")
+    out.append("_Cada frase vem de um confronto medido nos últimos jogos (cartões abaixo, com os números). Velocidade e "
+               "movimento sem bola não são medidos pelas fontes abertas._")
+    return "\n\n".join(out)

@@ -200,6 +200,14 @@ GRAMMAR: Dict[str, List[str]] = {
         "{proximos jogos|calendario|agenda} {do |da |}xtimex",
         "{qual o|qual e o} proximo adversario{| do xtimex}",
     ],
+    "erros_chance": [
+        "{quais|que} erros {viraram|geraram|deram|resultaram em} {chance|chances|gol|gols|finalizacao|perigo} {do adversario|do rival|para o adversario|contra}",
+        "{quais|que} {perdas de bola|passes errados|erros com a bola} {viraram|geraram|deram} {chance|gol|finalizacao} {do rival|do adversario|}",
+        "{algum|teve algum|houve} erro {que virou|que gerou|que deu} {gol|chance|contra-ataque}",
+        "{quem|qual jogador} {errou|perdeu a bola} e {deu|gerou|originou} {chance|gol|contra-ataque} {ao rival|ao adversario|}",
+        "{erros que viraram gol|erros que viraram chance|perdas que viraram chute}",
+        "o {gol|primeiro gol|segundo gol} {saiu|nasceu|veio} de {um erro|uma perda de bola|um passe errado}",
+    ],
     "veredito": [
         "{detalhe|explique|aprofunde|desenvolva} {isso|melhor|mais}{| em palavras| por favor}",
         "{de|me de|me da|faz} um veredito{| final|}",
@@ -240,6 +248,8 @@ REAL_TEST: List[Tuple[str, str]] = [
     ("onde a defesa do flamengo sofreu?", "defesa_fragil"), ("como atacar o botafogo?", "explorar"),
     ("o técnico do grêmio mexeu bem?", "substituicoes"), ("qual a posse de bola?", "estatistica"),
     ("quem foi melhor, messi ou mbappe?", "comparar_jogadores"), ("o que corrigir no segundo tempo?", "ajuste_tatico"),
+    ("Argentina x France 2022: quais erros viraram chance do adversário?", "erros_chance"),
+    ("Argentina x France 2022: quem errou mais passes?", "estatistica"),
 ]
 
 
