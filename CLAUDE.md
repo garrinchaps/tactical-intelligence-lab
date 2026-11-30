@@ -1096,7 +1096,11 @@ Seminário final de IA (30/11/2026, apresentação 02/12) — `docs/seminario/RO
   própria 0,651 ± 0,007; rede − logística +0,0045, IC 95% por bootstrap de partidas [−0,003; +0,012] = empate. Intenção:
   rede 48/48 e Naive Bayes 47/48 na prova real; linguagem neural 49,1 × Kneser-Ney 57,5. Scripts reproduzíveis em
   `scripts/seminario/` (saídas em data/processed/seminario), figuras em `docs/seminario/figuras/`, números em
-  `docs/seminario/resultados/`. Deck de 15 slides (12 + 3 de reserva) publicado como artefato com notas de fala.
+  `docs/seminario/resultados/`. Deck publicado como artefato com notas de fala.
+- Foco do deck no ASSISTENTE (pedido do usuário): prova `scripts/seminario/5_avaliar_assistente.py` na final da Copa 2022 —
+  32 perguntas novas, 25 respondidas (intenção 25/25, fatos 24/24), 7 abaixo de 55% de confiança (passa adiante), 2/2 sem
+  inventar dado não medido, 0,28 s. A prova achou um ERRO: minuto dos lances é o tempo decorrido (StatsBomb 22:xx = 23º
+  minuto) — `reasoning._timeline_from_events` e `g.shots` agora somam 1; resultado do chute em português (`brain.SHOT_PT`).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

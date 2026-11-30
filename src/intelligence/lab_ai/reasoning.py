@@ -113,7 +113,10 @@ def _timeline_from_events(df: pd.DataFrame) -> List[Dict[str, Any]]:
     d = df[df["period"].fillna(1) <= 4] if "period" in df else df
     for r in d.itertuples(index=False):
         typ = getattr(r, "type_name", None)
-        mi = getattr(r, "minute", None)
+        mi = _f(getattr(r, "minute", None))
+        # seminário: o minuto dos lances é o tempo JÁ decorrido (22:xx = 23º minuto); o minuto do futebol é +1
+        # (antes o Assistente dizia "Messi aos 22'" e "Mbappé aos 79'" na final da Copa 2022 — os gols foram aos 23' e 80')
+        mi = mi + 1 if mi is not None else None
         team = getattr(r, "team_name", None)
         if typ == "Shot" and getattr(r, "shot_outcome_name", None) == "Goal":
             out.append({"minute": mi, "team": team, "player": getattr(r, "player_name", None), "type": "Goal"})
@@ -197,7 +200,8 @@ def build_game(meta: Dict[str, Any], df: Optional[pd.DataFrame], box: Optional[D
         # rodada 27o: a disputa de pênaltis (período 5) NÃO é finalização de jogo — antes inflava chutes e xG
         s = df[(df["type_name"] == "Shot") & (pd.to_numeric(df.get("period"), errors="coerce").fillna(1) <= 4)]
         if not s.empty:
-            g.shots = pd.DataFrame({"team_name": s["team_name"], "player_name": s.get("player_name"), "minute": s["minute"],
+            g.shots = pd.DataFrame({"team_name": s["team_name"], "player_name": s.get("player_name"),
+                                    "minute": pd.to_numeric(s["minute"], errors="coerce") + 1,   # minuto do futebol (+1)
                                     "x": s["x"], "y": s["y"],
                                     "xg": pd.to_numeric(s.get("shot_statsbomb_xg"), errors="coerce"),
                                     "outcome": s.get("shot_outcome_name"), "situation": s.get("play_pattern_name"),

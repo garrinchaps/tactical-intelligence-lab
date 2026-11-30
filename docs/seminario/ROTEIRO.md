@@ -29,39 +29,49 @@ Apresentação em 02/12/2026 · 5 a 7 minutos + 3 de arguição · Matheus Pimen
 
 Os slides usam os números revisados; o slide de reserva "O que conferimos e corrigimos" explica a diferença se o professor comparar com o artigo.
 
-## 2. Números para decorar
+## 2. Foco da apresentação: o Assistente
 
-- 64 jogos · 116.771 ações · 13,8% positivas · 15 variáveis · GroupKFold por partida, k = 5.
-- AUC (média ± desvio das dobras): logística 0,648 ± 0,012 · XGBoost 0,641 ± 0,004 · rede própria 0,651 ± 0,007 · acaso 0,500.
-- Rede − logística: +0,0045, IC 95% [−0,003; +0,012] → empate. Bootstrap de 1.000 reamostragens dos jogos.
-- Matriz de confusão da rede (limiar 13,8%): sensibilidade 57%, precisão 21%, acurácia 64% × 86% de "sempre não".
-- Intenção: rede própria 48/48 e Naive Bayes 47/48 na prova real (IC de Wilson 95% para 48/48: 92,6%–100%).
-- Linguagem neural: perplexidade 49,1 × Kneser-Ney 57,5 (validação, mesmo corte).
+Mensagem central: apps de estatística têm números sem conversa; chats de IA genéricos têm conversa sem os dados do jogo.
+O assistente junta os dois — conversa sobre o jogo a partir das estatísticas ou das coordenadas dos lances.
+Falar "nos apps que pesquisamos, não encontramos" (não "não existe"): plataformas pagas de clubes não foram avaliadas.
+
+### Números para decorar (assistente)
+
+- Prova na final da Copa 2022, 32 perguntas NOVAS (fora do treino, rótulos definidos antes): respondeu com segurança 25;
+  intenção certa 25/25; fatos conferidos 24/24 (autor e minuto dos gols, placar, pênaltis); 7 (22%) abaixo de 55% de
+  confiança → não chutou; 2/2 perguntas sobre dado não medido (velocidade, distância) sem número inventado; 0,28 s mediano.
+- A prova achou um erro real: os minutos dos gols saíam um a menos (o StatsBomb conta o minuto já decorrido). Corrigido.
+- Entender a pergunta: rede própria 48/48 e Naive Bayes 47/48 na prova real (IC 95% para 48/48: 92,6%–100%).
+- Redação: modelo de linguagem neural 49,1 × Kneser-Ney 57,5 de perplexidade.
+- Cobertura: ~32 mil jogos com lances e ~64 mil com estatísticas.
+
+### Rede de perigo (um slide só)
+
+- AUC: logística 0,648 · XGBoost 0,641 · rede própria 0,651 · acaso 0,500 — empate entre os modelos (IC da diferença cruza o zero).
 
 ## 3. Roteiro (≈ 7 min)
 
-| # | Slide | Quem | Tempo | Fundamento a falar |
-|---|---|---|---|---|
-| 1 | Capa | Matheus | 0:15 | — |
-| 2 | O problema | Matheus | 0:40 | Classificação binária × multiclasse; limitação de LLM sem ancoragem |
-| 3 | Dados | Matheus | 0:40 | Dado aberto, rótulo por posse, classes desbalanceadas |
-| 4 | Arquitetura | Matheus | 0:35 | Pipeline em 5 etapas; Guard |
-| 5 | Modelos e protocolo | Pedro | 0:45 | Referências (acaso e logística), MLP, validação por grupo (vazamento) |
-| 6 | ROC | Pedro | 0:40 | AUC = probabilidade de ordenar certo um positivo acima de um negativo |
-| 7 | Teste estatístico | Pedro | 0:40 | Bootstrap pareado por partida; IC cruzando zero = empate |
-| 8 | Matriz de confusão | Pedro | 0:40 | Paradoxo da acurácia; sensibilidade × precisão; erro típico |
-| 9 | Linguagem | Matheus | 0:45 | Prova separada do treino; perplexidade |
-| 10 | Demonstração | Matheus | 1:30 | Ao vivo ou vídeo |
-| 11 | Limitações | Pedro | 0:40 | O que dá e o que não dá para concluir |
-| 12 | Conclusão | Pedro | 0:30 | Ciclo completo; próximos passos |
+| # | Slide | Quem | Tempo |
+|---|---|---|---|
+| 1 | Capa | Matheus | 0:15 |
+| 2 | O problema (números sem conversa × conversa sem números) | Matheus | 0:50 |
+| 3 | A solução: como o assistente responde | Matheus | 0:50 |
+| 4 | Uma resposta real (Mbappé, três gols) | Matheus | 0:40 |
+| 5 | Resultado: entender e escrever | Pedro | 0:45 |
+| 6 | Resultado: o assistente na prova | Pedro | 0:55 |
+| 7 | Demonstração | Matheus | 1:15 |
+| 8 | Rede de perigo (outra IA) | Pedro | 0:30 |
+| 9 | Outras funcionalidades | Pedro | 0:30 |
+| 10 | O que dá e o que não dá para concluir | Pedro | 0:35 |
+| 11 | Conclusão | Pedro | 0:25 |
 
-As falas completas estão nas notas de cada slide. Slides 13–15 são reserva para a arguição.
+Slides 12 em diante são reserva (rede de perigo em detalhe, dados, revisão do artigo, perguntas prováveis).
 
 ## 4. Preparar a demonstração
 
 1. No dia anterior, com o app fechado: `git pull` e `streamlit run app.py`.
 2. Abrir a final da Copa 2022 (Argentina × França) uma vez, para ficar no cache.
-3. Testar no Assistente: "por que a Argentina foi campeã?" e "quem criou mais perigo?".
+3. Testar no Assistente: "por que o Mbappé marcou três vezes?", "onde a defesa da França mais sofreu?" e "qem fes os gols da argentina" (testadas na prova).
 4. Gravar a tela (Win + Alt + R no Windows) por até 60 s fazendo os passos 2 e 3 — é o plano B.
 
 ## 5. Reproduzir o experimento
@@ -71,6 +81,8 @@ python scripts/seminario/1_dataset.py          # baixa a Copa 2022 do StatsBomb 
 python scripts/seminario/2_validacao_cruzada.py  # 5 dobras + bootstrap (precisa de xgboost instalado)
 python scripts/seminario/3_linguagem.py        # intenção e modelo de linguagem
 python scripts/seminario/4_figuras.py          # figuras em docs/seminario/figuras
+python scripts/seminario/5_avaliar_assistente.py  # prova do assistente na final da Copa 2022
+python scripts/seminario/6_figura_assistente.py   # figura da prova
 ```
 
 Resultados desta execução em `docs/seminario/resultados/`.

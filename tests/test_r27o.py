@@ -115,7 +115,7 @@ def test_brain_world_cup_final(tmp_path, monkeypatch):
     r = ask("qual setor mais deficiente da frança?")
     assert "20 vezes" in r["markdown"]                     # disputa de pênaltis não conta como finalização
     r = ask("quem fez os gols?")
-    assert "80'** — Kylian Mbappé Lottin (França) · lateral" in r["markdown"]
+    assert "81'** — Kylian Mbappé Lottin (França) · lateral" in r["markdown"]   # minuto do futebol (23', 36', 80', 81'...)
 
 
 def test_national_team_rows_only_players_country():

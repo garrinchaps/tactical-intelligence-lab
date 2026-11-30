@@ -22,6 +22,8 @@ from src.intelligence.lab_ai import reasoning as R
 from src.intelligence.lab_ai.reasoning import Game, _block, _f, _fold, fmt, minute
 
 MIN_CONF = 0.55
+SHOT_PT = {"Off T": "para fora", "Blocked": "bloqueado", "Saved": "defendido", "Post": "na trave", "Wayward": "torto",
+           "Saved Off Target": "defendido", "Saved to Post": "defendido na trave"}   # resultado do chute em português
 SKIP = {"calendario"}        # rodada 27o-b: estatística por JOGADOR responde aqui; o resto segue para o motor antigo
 STOP = set("o a os as de do da dos das e em no na nos nas um uma que quem qual como foi jogou jogo partida time "
            "deveria poderia fez faz por porque pq se ele ela isso esse essa nesse nessa nesta neste com para pra mais "
@@ -1004,7 +1006,7 @@ def h_player_goals(g: Game, q: str, team: str, memory) -> Optional[str]:
             x, y = _f(getattr(r, "x", None)), _f(getattr(r, "y", None))
             if x is not None:
                 tags.append("dentro da área" if x >= 102 and 18 <= (y or 40) <= 62 else "de fora da área")
-        rows.append(f"{minute(r.minute)} · {'⚽ GOL' if r.gol else str(r.outcome)} · xG {fmt(r.xg)}"
+        rows.append(f"{minute(r.minute)} · {'⚽ GOL' if r.gol else SHOT_PT.get(str(r.outcome), str(r.outcome))} · xG {fmt(r.xg)}"
                     + (f" · {', '.join(tags)}" if tags else ""))
     n, gl, xg = len(sh), int(sh["gol"].sum()), float(sh["xg"].sum())
     pens = int((goals["pen"]).sum())
