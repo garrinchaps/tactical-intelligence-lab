@@ -109,8 +109,19 @@ def present(res: Dict[str, Any], show_tags: bool = False) -> Dict[str, Any]:
     raw = res.get("report_markdown") or ""
     try:
         tagged, n = tag_numbers(raw, res.get("evidence") or {}, show_tags=show_tags)
-    except Exception:                      # a apresentação nunca derruba a resposta
+    except Exception as exc:               # a apresentação nunca derruba a resposta — mas NÃO finge que conferiu
+        res["guard_status"] = "falhou"
+        res["guard_erro"] = f"{type(exc).__name__}: {exc}"[:200]
+        try:
+            from pathlib import Path
+
+            Path("data").mkdir(exist_ok=True)
+            with open("data/erros_tela.log", "a", encoding="utf-8") as fh:
+                fh.write(f"--- verificador de números falhou: {res['guard_erro']}\n")
+        except Exception:
+            pass
         return res
+    res["guard_status"] = "conferido"
     try:                                   # seleções em português na tela (Brazil → Brasil)
         from src.ui.names import pt_text
 

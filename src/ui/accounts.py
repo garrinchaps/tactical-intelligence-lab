@@ -121,8 +121,15 @@ def register_google(email: str, nome: str, path: Optional[Path] = None) -> str:
         if r:
             c.execute("UPDATE contas SET ultimo_acesso = ?, acessos = COALESCE(acessos, 0) + 1 WHERE email = ?", (_now(), email))
         else:
+            # rodada 27p: com convite exigido, conta NOVA pelo Google fica aguardando o dono liberar (antes entrava ativa,
+            # furando o convite). O dono e os e-mails de TIL_GOOGLE_PERMITIDOS entram direto.
+            allowed = {x.strip().lower() for x in os.getenv("TIL_GOOGLE_PERMITIDOS", "").split(",") if x.strip()}
+            ok = (not invite_required()) or email == owner_email() or email in allowed
             c.execute("INSERT INTO contas (email, nome, metodo, criado_em, ultimo_acesso, acessos, situacao) "
-                      "VALUES (?,?,?,?,?,?,?)", (email, str(nome or email)[:80], "google", _now(), _now(), 1, "ativa"))
+                      "VALUES (?,?,?,?,?,?,?)", (email, str(nome or email)[:80], "google", _now(), _now(), 1,
+                                                 "ativa" if ok else "pendente"))
+            if not ok:
+                return "Conta criada e aguardando liberação do dono do laboratório (Bastidores › Contas)."
     return ""
 
 

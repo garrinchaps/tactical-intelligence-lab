@@ -148,11 +148,14 @@ def player_games(db, days: int = 400) -> pd.DataFrame:
     cols = ", ".join(f"json_extract(p.stats_json, '$.\"{k}\"') AS {short}" for short, (k, _, _) in METRICS.items())
     q = f"""SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, {cols},
                    m.match_date, m.competition_name AS comp, m.season_name AS season, m.home_team_name, m.away_team_name,
-                   m.home_score, m.away_score, l.starter, l.lpos, s.value AS team_poss
+                   m.home_score, m.away_score, l.starter, l.lpos, s.value AS team_poss,
+                   COALESCE(m.data_source, '') AS src
             FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
-            LEFT JOIN (SELECT match_id, player_name, MAX(is_starter) AS starter, MAX(position) AS lpos FROM match_lineups
+            LEFT JOIN (SELECT match_id, team_name, player_name, MAX(is_starter) AS starter, MAX(position) AS lpos
+                       FROM match_lineups
                        WHERE match_id IN (SELECT match_id FROM matches WHERE match_date >= ?)
-                       GROUP BY match_id, player_name) l ON l.match_id = p.match_id AND l.player_name = p.player_name
+                       GROUP BY match_id, team_name, player_name) l
+                   ON l.match_id = p.match_id AND l.player_name = p.player_name AND l.team_name = p.team_name
             LEFT JOIN match_team_stats s ON s.match_id = p.match_id AND s.team_name = p.team_name
                    AND s.stat_key = 'possession_pct'
             WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}
@@ -173,7 +176,9 @@ def player_games(db, days: int = 400) -> pd.DataFrame:
         g[c] = pd.to_numeric(g[c], errors="coerce")
     # mesmo jogo em duas fontes (ESPN e FotMob): fica a linha com mais números
     g["_n"] = g[list(METRICS)].notna().sum(axis=1)
-    g = g.sort_values(["_n", "minutes"], ascending=False).drop_duplicates(["core", "day"]).drop(columns="_n")
+    # rodada 27p: a chave inclui o TIME — homônimos de clubes diferentes no mesmo dia não somem mais
+    g["_tc"] = g["team_name"].map(team_core)
+    g = g.sort_values(["_n", "minutes"], ascending=False).drop_duplicates(["core", "day", "_tc"]).drop(columns=["_n", "_tc"])
     home = g["team_name"].map(team_core) == g["home_team_name"].map(team_core)
     g["home"] = home
     g["opponent"] = np.where(home, g["away_team_name"], g["home_team_name"])
@@ -249,13 +254,22 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     out["min_share"] = (out["minutes"] / (out["team_games"] * 90).clip(lower=1)).clip(upper=1).round(3)
     # números: a fonte publica a métrica para o jogador? então ausente no jogo = 0 (a FotMob omite zero)
     has_any = g[list(METRICS)].notna().any(axis=1)
-    g["_cov_min"] = g["minutes"].where(has_any, 0)
-    cov = G["_cov_min"].sum().values
+    # rodada 27p: o denominador é POR MÉTRICA — só os minutos dos jogos cuja FONTE publica aquela métrica (a FotMob
+    # omite o zero, então ausente num jogo dela = 0; já um jogo da ESPN, que não mede desarmes, não entra na conta
+    # dos desarmes). Antes um único denominador misturava coberturas e derrubava o por 90 de quem tinha jogos ESPN.
+    src = g["src"] if "src" in g else pd.Series("", index=g.index)
+    pub = g[list(METRICS)].notna().groupby(src).mean() >= .2
+    for m in METRICS:
+        pm = src.map(pub[m]).fillna(False).astype(bool) & has_any
+        g[f"_cov_{m}"] = g["minutes"].where(pm, 0)
+    cov_by = {m: G[f"_cov_{m}"].sum().values for m in METRICS}
     for m in METRICS:
         published = G[m].count().values > 0
         tot = G[m].sum(min_count=1).fillna(0).values
+        cov_m = cov_by[m]
         out[f"{m}_tot"] = np.where(published, tot, np.nan)
-        out[f"{m}_p90"] = np.where(published, tot * 90 / np.clip(cov, 1, None), np.nan)
+        out[f"{m}_p90"] = np.where(published & (cov_m > 0), tot * 90 / np.clip(cov_m, 1, None), np.nan)
+        out[f"{m}_min_cob"] = cov_m
     def ratio(a, b, minimum=5):
         ta, tb = out[f"{a}_tot"], out[f"{b}_tot"]
         return (100 * ta / tb).where(tb >= minimum)

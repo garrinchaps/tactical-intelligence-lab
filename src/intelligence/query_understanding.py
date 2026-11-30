@@ -240,7 +240,13 @@ class QueryUnderstanding:
         elif m5 and int(m5.group(1)) <= 130:
             sc.minute_from, sc.minute_to = 0, int(m5.group(1))
         elif m6:
-            sc.minute_from, sc.minute_to = max(90 - int(m6.group(1)), 0), 130
+            # rodada 27p: "últimos 10 minutos" = 80'–90' + acréscimos (antes ia até o 130': ~50 min de jogo);
+            # com "prorrogação" na pergunta, os últimos N da prorrogação
+            n_ = int(m6.group(1))
+            if re.search(r"prorrog", t):
+                sc.minute_from, sc.minute_to = max(120 - n_, 90), 130
+            else:
+                sc.minute_from, sc.minute_to = max(90 - n_, 0), 98
         elif m7:
             sc.minute_from, sc.minute_to = 0, int(m7.group(1))
         elif m3 and "minuto" in t or (m3 and re.search(r"\d{1,3}\s*(?:'|min)", t)):

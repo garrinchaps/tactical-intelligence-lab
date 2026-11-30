@@ -230,6 +230,10 @@ def _answer(question: str, current_context, use_llm: bool):
                     fh.write(traceback.format_exc()[-2000:] + "\n")
             except Exception:
                 pass
+    # rodada 27p: de onde vêm os números da resposta FINAL (o verificador confere a resposta do analista clássico;
+    # quando a IA do laboratório substitui o texto, os números saem direto dos dados do jogo pelo motor dela)
+    if "IA DO LABORATÓRIO" in str(res.get("engine_used", "")) and res.get("guard_status") != "falhou":
+        res["guard_status"] = "motor"
     # Tags HTML de subscrito não fazem parte do texto conversacional do assistente.
     res["report_markdown"] = _chat_text(res.get("report_markdown"))
     # rodada 27m: redação escolhida pelo NOSSO modelo de linguagem (mesmos números; varia cabeçalhos/conectores)
@@ -238,10 +242,20 @@ def _answer(question: str, current_context, use_llm: bool):
             from src.intelligence.lab_ai import voice as VOICE
 
             v = VOICE.realize(res["report_markdown"])
-            res["report_markdown"] = v["texto"]
+            import re as _re
+
+            if sorted(_re.findall(r"\d+(?:[.,]\d+)?", v["texto"])) == sorted(_re.findall(r"\d+(?:[.,]\d+)?",
+                                                                                         res["report_markdown"])):
+                res["report_markdown"] = v["texto"]          # a redação nova só entra com os MESMOS números
             res["voz"] = {"trocas": v["trocas"], "nota_original": v["nota_original"], "nota_escolhida": v["nota_escolhida"]}
         except Exception:
             pass
+    try:                                                 # rodada 27p: comentário livre da IA generativa NEURAL
+        from src.intelligence.lab_ai import neural_lm as NLM
+
+        res["comentario_gerado"] = NLM.free_comment(res.get("report_markdown") or "")
+    except Exception:
+        res["comentario_gerado"] = None
     return res, loc, switched
 
 
@@ -341,6 +355,17 @@ def render(current_context, match_bar) -> None:
             st.markdown(h.get("q") or h.get("question") or "")
         with st.chat_message("assistant", avatar="⚽"):
             st.markdown(_chat_text(h.get("a")))
+            gs = h.get("guard")
+            if gs:
+                st.caption({"conferido": "🔒 Números conferidos pelo verificador contra os dados da partida.",
+                            "motor": "📐 Números calculados direto dos dados do jogo pela IA do laboratório.",
+                            "falhou": "⚠️ A conferência automática dos números falhou nesta resposta — confira os "
+                                      "números na página do jogo."}.get(gs, ""))
+            if h.get("gerado"):
+                with st.expander("✍️ Texto livre escrito pela IA generativa (rede neural do laboratório)"):
+                    st.markdown(h["gerado"])
+                    st.caption("Escrito palavra por palavra pela nossa rede, sobre os temas desta resposta. Ela não gera "
+                               "números nem nomes e NÃO é análise conferida: os fatos são os da resposta acima.")
             learning_id = h.get("learning_id")
             if h.get("brain"):
                 _intent_box(hi, h["brain"], str(h.get("q") or h.get("question") or ""))
@@ -372,5 +397,6 @@ def render(current_context, match_bar) -> None:
     history.append({"q": question, "a": res["report_markdown"],
                     "match_id": int(st.session_state.get("match_id") or 0),
                     "learning_id": res.get("interaction_id"), "engine": res.get("engine_used"),
-                    "intent": (res.get("scope") or {}).get("ask"), "brain": res.get("brain")})
+                    "intent": (res.get("scope") or {}).get("ask"), "brain": res.get("brain"),
+                    "guard": res.get("guard_status"), "gerado": res.get("comentario_gerado")})
     st.rerun()

@@ -689,13 +689,16 @@ def _box_games(names: tuple, club: str, version: str, country: str = "") -> pd.D
     ph = ",".join("?" * len(names))
     since = (pd.Timestamp.today() - pd.Timedelta(days=3 * 365)).date().isoformat()
     try:
-        with get_service().db.connect() as conn:
-            r = pd.read_sql_query(
-                f"""SELECT m.match_id, m.match_date, m.competition_name, m.home_team_name, m.away_team_name, m.home_score,
+        sql = (f"""SELECT m.match_id, m.match_date, m.competition_name, m.home_team_name, m.away_team_name, m.home_score,
                            m.away_score, m.data_source, p.team_name AS clube, p.player_name, p.minutes, p.rating, p.stats_json
-                    FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
+                    FROM match_player_stats p {{hint}} JOIN matches m ON m.match_id = p.match_id
                     WHERE p.player_name IN ({ph}) AND m.match_date >= ?
-                    ORDER BY m.match_date DESC LIMIT 400""", conn, params=[*names, since])
+                    ORDER BY m.match_date DESC LIMIT 400""")
+        with get_service().db.connect() as conn:
+            try:                                 # rodada 27p: pelo índice do nome (o planejador varria 3 anos de jogos)
+                r = pd.read_sql_query(sql.format(hint="INDEXED BY idx_pstats_player"), conn, params=[*names, since])
+            except Exception:
+                r = pd.read_sql_query(sql.format(hint=""), conn, params=[*names, since])
     except Exception:
         return pd.DataFrame()
     if r.empty:

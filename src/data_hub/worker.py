@@ -149,7 +149,7 @@ def _scout_snapshot_loop(db) -> None:
 
             if a is not None or S.newest_old() is not None:   # há fotografia (nova ou anterior): refaz com a tela parada
                 activity.wait_idle(_scout_state, "fase")
-            if a is None or a >= S.max_age_hours():
+            if a is None or a >= S.max_age_hours() or (S.meta() or {}).get("parcial"):   # rodada 27p: parcial também
                 _scout_state["rodando"] = True
                 m = S.rebuild(db)
                 _scout_state.update(ultima=m.get("built_at"), erro=None)

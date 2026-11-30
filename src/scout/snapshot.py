@@ -21,7 +21,7 @@ from typing import Any, Dict, Optional
 import numpy as np
 import pandas as pd
 
-SNAP_PATH = Path("data/processed/scout_universe_v27.pkl")   # v27 (r27o-b): lacunas de idade/valor, Kaiki, referências
+SNAP_PATH = Path("data/processed/scout_universe_v28.pkl")   # v28 (r27p): base só pelo nome não rejuvenesce veterano
 V26 = Path("data/processed/scout_universe_v26.pkl")
 V25 = Path("data/processed/scout_universe_v25.pkl")
 V24 = Path("data/processed/scout_universe_v24.pkl")
@@ -401,6 +401,15 @@ def cached_universe() -> Optional[pd.DataFrame]:
         return _MEMO["u"]
     data = load()
     u = data.get("universe") if isinstance(data, dict) else None
+    if isinstance(u, pd.DataFrame) and {"potencial", "qualidade"} <= set(u.columns):
+        # rodada 27p: potencial nunca abaixo do overall (fotografias antigas tinham Rossi 71/62 depois do ajuste)
+        p0 = pd.to_numeric(u["potencial"], errors="coerce")
+        q0 = pd.to_numeric(u["qualidade"], errors="coerce")
+        low = p0.notna() & q0.notna() & (p0 < q0)
+        if low.any():
+            u = u.copy()
+            u.loc[low, "potencial"] = q0[low]
+            data["universe"] = u
     _MEMO.update(stamp=stamp, u=u, data=data)
     return u
 

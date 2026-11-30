@@ -259,6 +259,9 @@ def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFram
         d["potencial"] = pot.round(0)
         if "potencial_teto" in d:
             d["potencial_teto"] = d["potencial"]
+    elif "potencial" in d:                  # rodada 27p: o ajuste pela referência sobe a nota → potencial acompanha
+        p0 = _col(d, "potencial")
+        d["potencial"] = pd.concat([p0, q], axis=1).max(axis=1).where(p0.notna()).round(0)
     d["fonte_qualidade"] = src
     return d
 

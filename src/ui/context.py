@@ -99,15 +99,30 @@ def analyzable_only() -> bool:
         return True
 
 
+def session_finder():
+    """Rodada 27p: cópia do buscador para ESTA sessão — o serviço (st.cache_resource) é o mesmo para todos os usuários,
+    e os filtros de nível/"só reais" gravados nele vazavam de uma pessoa para outra em acessos simultâneos."""
+    import copy
+
+    svc = get_service()
+    f = st.session_state.get("_til_finder")
+    if f is None or getattr(f, "_til_base", None) is not svc.finder:
+        f = copy.copy(svc.finder)
+        f._til_base = svc.finder
+        st.session_state["_til_finder"] = f
+    return f
+
+
 def cached_catalog(where: str = "", params: tuple = (), include_score_only: Optional[bool] = None) -> pd.DataFrame:
     """Catálogo com cache (só é relido quando o banco muda). Por padrão, sem jogos só com placar."""
     real = only_real()
     svc = get_service()
-    svc.finder.only_real = real
+    fnd = session_finder()                              # rodada 27p: filtros POR SESSÃO (o serviço é compartilhado)
+    fnd.only_real = real
     if include_score_only is None:                      # o que o usuário escolheu no topo
         lv = chosen_levels()
-        svc.finder.levels = lv
-        svc.finder.only_analyzable = "RESULT" not in lv
+        fnd.levels = lv
+        fnd.only_analyzable = "RESULT" not in lv
         cond = "data_level IN (" + ",".join(f"'{l}'" for l in lv) + ",'SIMULATED','UPLOAD')"
     else:                                               # tela que precisa de tudo (campanha, retrospecto) ou só analisáveis
         cond = None if include_score_only else ANALYZABLE_SQL

@@ -1052,6 +1052,44 @@ Rodada 27o-b (30/11/2026, 637 testes verdes) — duplicados, sem idade, notas do
 - Fotografia v27 (`scout_v27`), identidade `r27o2`. Pendente: Scout `_rank_candidates` (até 37 s na 1ª vez) e `_squad`
   (pior 81 s) — medir no PC depois desta versão.
 
+Rodada 27p (30/11/2026, 643 testes verdes) — auditoria do ChatGPT (20 itens) + lista do usuário + IA generativa neural:
+- ✅ Auditoria: f-string que quebrava no Python 3.11 (`game_plan.py`); fotografia parcial é refeita pelo processo de fundo;
+  preparação da base só depois do login; verificador marca "conferido/motor/falhou" (legenda 🔒/📐/⚠️ em cada resposta;
+  a redação só entra com os MESMOS números); PPDA sem pressão = None (não 0); xG sem dado = None; "últimos N minutos"
+  correto (e prorrogação); partida irmã só com placar igual e candidato único (era a contaminação Real Sociedad × Real
+  Madrid com jogadores do Atlético — `python -m src.tools.conferir_jogo "A x B" [--corrigir]` limpa com backup);
+  gravação parcial de estatísticas não apaga escalações; avaliação sem duplicar a mesma partida e por 90 por cobertura
+  da métrica; conta Google nova fica "pendente" quando há convite; sessão revogada sai em até 2 min; buscador por sessão;
+  valor do elenco com cobertura; Escalação avisa quando os vínculos não foram conferidos.
+- ✅ Busca "kaiki" mostra o clube atual do Scout (Como); prós/contras sem "explosão" (sprints só em algumas ligas) e sem
+  "pé esquerdo" como defeito; Comparar goleiro × goleiro com defesas, gols evitados, saídas e jogo com os pés (`GK_GROUPS`);
+  Clube × clube: melhor 11 de cada time frente a frente pelo OVR ou pelo POTENCIAL (algoritmo húngaro, 4 desenhos,
+  fora da posição perde até 8) + maior potencial por posição (`src/scout/club_xi.py`).
+- ✅ Scout: 👍/👎 valem só para o clube em que foram dados (`player_votes(db, club)`); titular de clube muito maior não
+  "desce de patamar" (Rodri → Crystal Palace, titular do Ajax → Série B: "Fora da realidade do clube").
+- ✅ Notas: jogos de seleção de base ligados SÓ PELO NOME não dão mais idade a quem tem carreira longa (o Vitor Hugo
+  veterano aparecia com 18 anos); potencial nunca abaixo do OVR (também nas fotografias antigas);
+  `python -m src.tools.por_que_nota "Nome" [--clube X]` mostra cada pedaço da nota, idade e de onde veio, avisos.
+  Fotografia v28 (`scout_v28`). Huguinho: conferir no PC com `por_que_nota` (não verificável daqui).
+- ✅ Navegação: a tela fica no endereço (`nav.sync_url`, ?v=jogo&match_id=…) — F5 reabre a mesma tela e o "voltar" do
+  navegador volta. Celular: CSS para telas ≤ 760 px (margens, colunas em 2/1, abas roláveis, tabelas com rolagem, botões
+  maiores). Tabelas: colunas de texto com largura pelo conteúdo (nada cortado).
+- ✅ IA GENERATIVA NEURAL (`src/intelligence/lab_ai/neural_lm.py`): rede neural de linguagem (Bengio 2003) do zero em
+  NumPy — embeddings de palavra + embedding do TEMA, camada tanh, softmax; Adam, L2, dropout, lotes, decaimento, parada
+  antecipada pela perplexidade de validação; gradientes conferidos numericamente; geração com temperatura/top-k/top-p/
+  penalidade de repetição e reranqueamento (8 candidatas); números e nomes proibidos na escrita. Corpus: corpus tático
+  (ampliado para 217 linhas) + 👍 + frases de análise do próprio código (sem docstrings). Na base de dev: perplexidade
+  neural 42,7 × Kneser-Ney 55,9 no mesmo corte → o redator passa a usar a rede (`best_scorer`). Bastidores › Treinar a IA ›
+  Redação: aba "Rede neural que escreve" com controle total (15 parâmetros com (i), sugestão do próximo treino, curva por
+  época, histórico, gerar por tema), treino em segundo plano; etapa no "Treinar tudo"; no Assistente, "✍️ Texto livre
+  escrito pela IA generativa" (marcado como não conferido).
+- ✅ Velocidade: consulta do Comparar sem `LIKE` (varria milhões de linhas: 23–39 s) — grafias parecidas achadas em
+  memória e índice por nome forçado (`INDEXED BY idx_pstats_player`, com plano B); jogos do jogador idem.
+- Respostas (sem código): iPhone 8 Plus para no iOS 16 — o Safari dele não roda a interface atual do Streamlit;
+  atualizar para o último iOS 16 e, se não abrir, usar outro aparelho. Erro de memória do Epic Games: o Windows ficou
+  sem memória virtual (app + processo de fundo + jogo); aumentar o arquivo de paginação ou fechar o app antes de jogar.
+- Branch × main: a `main` continua na v35; juntar exige decisão do usuário (não feito).
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

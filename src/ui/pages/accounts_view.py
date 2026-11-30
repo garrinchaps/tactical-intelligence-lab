@@ -26,6 +26,12 @@ def render_accounts() -> None:
     k[1].metric("Ativas", sum(1 for r in rows if r["situacao"] == "ativa"))
     k[2].metric("Pelo Google", sum(1 for r in rows if r["metodo"] == "google"))
     k[3].metric("Convite exigido", "sim" if A.invite_required() else "não")
+    if accounts_mode() and not A.invite_required():
+        st.warning("⚠️ Sem código de convite (TIL_CONVITE vazio): QUALQUER pessoa com o link pode criar conta. Rode o "
+                   "script de apresentação com um convite para fechar o cadastro.")
+    pend = [r["email"] for r in rows if r["situacao"] == "pendente"]
+    if pend:
+        st.info(f"{len(pend)} conta(s) aguardando liberação: " + ", ".join(pend) + " — escolha abaixo e 'Liberar'.")
     if not rows:
         st.info("Ninguém criou conta ainda.")
         return
@@ -35,7 +41,7 @@ def render_accounts() -> None:
     with st.form("acc_admin", border=False):
         a, b = st.columns([3, 2])
         who = a.selectbox("Conta", [r["email"] for r in rows])
-        act = b.radio("Ação", ["Bloquear", "Reativar", "Apagar"], horizontal=True)
+        act = b.radio("Ação", ["Bloquear", "Liberar / reativar", "Apagar"], horizontal=True)
         if st.form_submit_button("Aplicar", type="primary"):
             if act == "Apagar":
                 A.delete(who)

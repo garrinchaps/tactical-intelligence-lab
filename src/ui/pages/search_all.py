@@ -236,7 +236,19 @@ def find_players(q: str, version: str, n: int = 8) -> pd.DataFrame:
     if not tm.empty and "pessoa" in tm:                # clube atual = o do Transfermarkt (seleção/histórico ficam atrás)
         cur = tm.groupby("pessoa")["clube"].first()
         g["clube"] = [cur.get(c, cl) for c, cl in zip(g["core"], g["clube"])]
-    return g.sort_values("jogos", ascending=False).head(n)
+    g = g.sort_values("jogos", ascending=False).head(n)
+    try:                                               # rodada 27p: clube ATUAL do Scout (o cadastro do Transfermarkt
+        from src.scout import snapshot as _S           # ficava no clube antigo: "Kaiki – Montpellier")
+
+        cur2 = []
+        for c, nm, cl in zip(g["core"], g["nome"], g["clube"]):
+            r = _S.find_player(str(c), [str(nm)]) or {}
+            v = str(r.get("clube") or "")
+            cur2.append(v if v and v.lower() not in ("nan", "none") else cl)
+        g["clube"] = cur2
+    except Exception:
+        pass
+    return g
 
 
 def find_matches(q: str) -> pd.DataFrame:
@@ -244,7 +256,7 @@ def find_matches(q: str) -> pd.DataFrame:
     from src.ui.context import get_service
 
     try:
-        res = get_service().finder.find(q, allow_remote=False)
+        res = __import__('src.ui.context', fromlist=['session_finder']).session_finder().find(q, allow_remote=False)
     except Exception:
         return pd.DataFrame()
     out = res["candidates"] if not res["candidates"].empty else res.get("suggestions", pd.DataFrame())

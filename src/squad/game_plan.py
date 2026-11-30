@@ -76,8 +76,9 @@ def plan_text(team: str, rival: str, mu: Dict[str, Any], fm: str = "", fr: str =
         main = [x for x in att if _side(x.get("papel_atacante")) == main_side]
         a = main[0]
         foot = foot_of(a["atacante"]) if foot_of else None
+        acao_a = re.sub(r"^FORÇAR:\s*", "", str(a.get("acao") or "")).rstrip(".")   # fora da f-string (Python 3.11)
         lines = [f"Puxar o jogo pela **{main_side}**: **{a['atacante']}** contra **{a.get('defensor') or 'o marcador'}** "
-                 f"{DIM.get(str(a.get('dimensao')), '')}. {re.sub(r'^FORÇAR:\s*', '', str(a.get('acao') or '')).rstrip('.')}."]
+                 f"{DIM.get(str(a.get('dimensao')), '')}. {acao_a}."]
         lines.append("Como receber: " + _foot_line(a["atacante"], main_side, foot) + ".")
         ap = _steps(a, "Apoio:")
         if ap:

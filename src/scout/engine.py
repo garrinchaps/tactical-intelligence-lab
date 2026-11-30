@@ -2140,6 +2140,22 @@ def star_gap(candidate: Dict[str, Any], buyer: Dict[str, Any]) -> Tuple[Optional
                             "salário provavelmente fora do teto do clube")
         elif r >= 2.5 and peak >= 6e6:
             cap, why = 62, f"acima do patamar salarial do elenco (pico {r:.1f}× o mais valioso) — negociação difícil"
+    # rodada 27p: TITULAR de clube muito maior não desce de patamar no auge (Rodri → Crystal Palace, titular do Ajax →
+    # Série B, titular do Barcelona aos 27 → meio de tabela da Championship). Sinais: minutos no ano, idade, valor do
+    # elenco do clube dele × do comprador, e o maior valor da carreira × o jogador mais valioso do comprador.
+    mins = _num(candidate.get("minutos_12m")) or 0
+    age = _num(candidate.get("idade"))
+    cv, bv = _num(candidate.get("clube_valor_total_eur")), _num(buyer.get("valor_elenco_eur"))
+    starter = mins >= 1500
+    prime = age is not None and 21 <= age <= 30
+    big = (cv and bv and cv / max(bv, 1.0) >= 2.5) or (peak and top and peak / max(top, 1.0) >= 2.5 and peak >= 25e6)
+    if starter and prime and big:
+        ratio_txt = (f"elenco {cv / bv:.1f}× mais caro" if cv and bv else f"já valeu {peak / max(top, 1.0):.1f}× o mais "
+                     f"valioso do clube")
+        c3 = 12 if (cv and bv and cv / bv >= 5) or (peak and top and peak / top >= 5) else 22
+        if cap is None or c3 < cap:
+            cap, why = c3, (f"titular ({mins:.0f} min no ano, {age:.0f} anos) num clube muito maior ({ratio_txt}) — no auge "
+                            "e jogando, não desce de patamar; só com saída forçada ou fim de contrato")
     q, best = _num(candidate.get("qualidade")), _num(buyer.get("melhor_qualidade_elenco"))
     if q is not None and best is not None and q - best >= 15:
         c2 = 35 if q - best >= 20 else 50
@@ -2240,7 +2256,7 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
     if star_cap is not None:
         score = min(score, star_cap)
     score = int(round(float(np.clip(score, 0, 100))))
-    label = ("Fora da realidade do clube" if star_cap is not None and star_cap <= 20 else
+    label = ("Fora da realidade do clube" if star_cap is not None and star_cap <= 22 else
              "Viável" if score >= 76 else "Oportunidade de empréstimo" if loan_opportunity and score >= 50 else "Alvo difícil / sonho")
     reasons = [
         f"Financeiro: {finance:.0f}/100 — {price_basis}.",
@@ -2627,15 +2643,23 @@ def record_vote(db, club: str, player: str, vote: bool) -> None:
                      (club, player, player_core(player), 1 if vote else 0))
 
 
-def player_votes(db) -> Dict[str, Tuple[int, int]]:
-    """core → (👍, 👎) somando todos os clubes (a opinião é sobre a qualidade do atleta, não sobre o encaixe)."""
+def player_votes(db, club: Optional[str] = None) -> Dict[str, Tuple[int, int]]:
+    """core → (👍, 👎). Rodada 27p: com `club`, só os votos dados NAQUELE clube — gostar do Lorenzo para o Cruzeiro não
+    deve empurrá-lo para o Barcelona; descartar o Samuel Lino por caro no América-MG não o tira do Chelsea."""
     try:
         with db.connect() as conn:
             conn.execute(VOTES_DDL)
-            rows = conn.execute("SELECT core, SUM(voto), SUM(1 - voto) FROM scout_player_votes GROUP BY core").fetchall()
+            rows = conn.execute("SELECT core, clube, voto FROM scout_player_votes").fetchall()
     except Exception:
         return {}
-    return {r[0]: (int(r[1] or 0), int(r[2] or 0)) for r in rows}
+    want = team_core(club) if club else None
+    out: Dict[str, List[int]] = {}
+    for core, cl, v in rows:
+        if want is not None and team_core(str(cl or "")) != want:
+            continue
+        t = out.setdefault(core, [0, 0])
+        t[0 if v else 1] += 1
+    return {k: (a, b) for k, (a, b) in out.items()}
 
 
 def normalize_vote_counts(value: Any) -> Tuple[int, int]:
@@ -3305,6 +3329,30 @@ def youth_identities(db, ids: List[int], names: Optional[List[str]] = None) -> p
     return ro.reindex(columns=cols)
 
 
+def _career_seasons(hist) -> list:
+    import json as _json
+
+    if isinstance(hist, str):
+        try:
+            hist = _json.loads(hist)
+        except Exception:
+            return []
+    return hist if isinstance(hist, list) else []
+
+
+def _career_start_year(hist) -> float:
+    years = []
+    for h in _career_seasons(hist):
+        m = re.match(r"(\d{4})", str((h or {}).get("temporada") or (h or {}).get("ultimo_jogo") or ""))
+        if m and float((h or {}).get("minutos") or 0) >= 90:
+            years.append(int(m.group(1)))
+    return float(min(years)) if years else float("nan")
+
+
+def _career_minutes(hist) -> float:
+    return float(sum(float((h or {}).get("minutos") or 0) for h in _career_seasons(hist)))
+
+
 def merge_youth(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
     """Liga os jogos de base ao atleta (só núcleo de nome ÚNICO no universo e idade ≤ 24 ou desconhecida)."""
     if universe is None or universe.empty or caps is None or caps.empty:
@@ -3322,6 +3370,19 @@ def merge_youth(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
         club_of = c["clube_base"].dropna().map(lambda x: team_core(str(x)))
         same_club = [bool(cc in club_of.index and team_core(str(cl or "")) == club_of.get(cc)) for cc, cl in zip(core, u["clube"])]
         ok = ok | (pd.Series(same_club, index=u.index) & (age.isna() | age.le(24)))
+    else:
+        same_club = [False] * len(u)
+    # rodada 27p: ligação SÓ PELO NOME e idade desconhecida — a carreira tem de caber na idade da base. Um zagueiro com
+    # temporadas profissionais desde muito antes do nascimento estimado (ex.: o Vitor Hugo veterano recebendo "18 anos" de
+    # um homônimo do Sub-20) é OUTRA pessoa.
+    if "idade_max_base" in c and "historico_temporadas" in u:
+        born = pd.Timestamp.today().year - pd.to_numeric(core.map(c["idade_max_base"]), errors="coerce")
+        start = u["historico_temporadas"].map(_career_start_year)
+        career_min = u["historico_temporadas"].map(_career_minutes)
+        name_only = ~pd.Series(same_club, index=u.index)
+        impossible = name_only & age.isna() & (
+            (start.notna() & born.notna() & (start < born + 15)) | (career_min > 9000))
+        ok = ok & ~impossible
     for col in ("selecao_base_jogos", "selecao_base_comp", "selecao_base_nota", "selecao_base_pct", "selecao",
                 "idade_max_base"):
         if col in c:

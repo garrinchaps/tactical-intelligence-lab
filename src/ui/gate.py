@@ -182,6 +182,16 @@ def _accounts_gate() -> None:
     from src.ui import accounts as A
 
     if st.session_state.get("_til_user"):
+        # rodada 27p: conta bloqueada no meio da sessão cai em até 2 min (antes só no próximo login)
+        import time as _t
+
+        if _t.time() - float(st.session_state.get("_til_checked") or 0) > 120:
+            st.session_state["_til_checked"] = _t.time()
+            em = (st.session_state.get("_til_user") or {}).get("email")
+            if em and not A.is_active(em):
+                logout()
+                st.error("Esta conta foi bloqueada pelo dono do laboratório.")
+                st.stop()
         tok = st.session_state.pop("_til_set_cookie", None)
         if tok:
             _set_cookie(A.COOKIE, tok, A.COOKIE_DAYS * 86400)

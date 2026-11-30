@@ -140,6 +140,15 @@ def train_all(db, progress: Optional[Callable[[str], None]] = None, heavy: bool 
                 f"validação {r['ppl_validacao']:.1f} ({r['frases_treino'] + r['frases_validacao']} frases, "
                 f"{r['respostas_aprovadas']} aprovadas)")
 
+    def neural_language_model() -> str:
+        from src.intelligence.lab_ai import neural_lm as NLM
+
+        hp, _why = NLM.suggest_next()
+        r = NLM.train(hp)
+        return (f"{'PROMOVIDA' if r['promovido'] else 'mantida'} v{r['versao']:03d} · perplexidade neural "
+                f"{r['ppl_validacao']:.1f} × Kneser-Ney {r['ppl_kn_validacao']:.1f} · em uso no redator: "
+                f"{'rede neural' if r['melhor_que_kn'] else 'Kneser-Ney'}")
+
     def intents() -> str:
         from src.intelligence.lab_ai import intent as INTENT
 
@@ -159,6 +168,7 @@ def train_all(db, progress: Optional[Callable[[str], None]] = None, heavy: bool 
     step("Assistente — entender a pergunta (Naive Bayes, comparação)", intents)
     step("Assistente — entender a pergunta (rede neural, parâmetros sugeridos pela IA)", intents_nn)
     step("Assistente — modelo de linguagem (redação)", language_model)
+    step("Assistente — IA generativa neural (rede que escreve)", neural_language_model)
     step("Assistente — seletor de fatos (👍/👎)", selector)
     if heavy:
         step("Rede de perigo (parâmetros sugeridos pela própria IA)", danger)

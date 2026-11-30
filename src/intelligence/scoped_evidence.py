@@ -182,7 +182,9 @@ class ScopedEvidenceBuilder:
             "entradas_na_area": int((ev[zone].get("is_box_entry", pd.Series(dtype=int)) == 1).sum()),
             "cruzamentos": int((passes.get("is_pass_cross", pd.Series(dtype=int)) == 1).sum()),
             "finalizacoes": int(len(shots)),
-            "xg": _r(shots["shot_statsbomb_xg"].sum(), 2),
+            # rodada 27p: sem xG medido nos chutes = lacuna (None), não 0
+            "xg": _r(pd.to_numeric(shots["shot_statsbomb_xg"], errors="coerce").sum(min_count=1), 2)
+            if "shot_statsbomb_xg" in shots else None,
             "gols": int((shots.get("shot_outcome_name") == "Goal").sum()),
             "xt_gerado": _r(xt, 3),
             "protagonistas_no_setor": [{"jogador": k, "acoes": int(v), "passes": int(v)} for k, v in actors.head(3).items()],
@@ -197,8 +199,14 @@ class ScopedEvidenceBuilder:
             ["Duel", "Interception", "Foul Committed", "Block", "Pressure"]) & (df["x"] >= 48)]
         rec_high = df[(df["team_name"] == team) & tm & (df["is_ball_recovery"] == 1) & (df["x"] >= 60)]
         has_pressure = bool((df["type_name"] == "Pressure").any())
+        # rodada 27p: PPDA só com ações defensivas na amostra; sem eventos de PRESSÃO a fonte não é comparável com o
+        # PPDA de quem mede pressão — devolvido como aproximação e marcado
+        ppda = _r(len(opp_passes) / len(acts), 2) if len(acts) else None
         return {
-            "ppda": _r(len(opp_passes) / max(len(acts), 1), 2),
+            "ppda": ppda,
+            "ppda_comparavel": has_pressure,
+            "ppda_metodo": ("passes do rival na construção ÷ ações defensivas altas (com pressões)" if has_pressure else
+                            "APROXIMADO: a fonte não registra pressões — só duelos, interceptações, faltas e bloqueios"),
             "passes_adversarios_na_construcao": int(len(opp_passes)),
             "acoes_defensivas_altas": int(len(acts)),
             "recuperacoes_no_campo_adversario": int(len(rec_high)),
@@ -241,7 +249,9 @@ class ScopedEvidenceBuilder:
             sp_shots = ev[(ev["type_name"] == "Shot") & ev.get("play_pattern_name").isin(
                 ["From Corner", "From Free Kick", "From Throw In"])]
             out[who] = {"escanteios": int(len(corners)), "finalizacoes_de_bola_parada": int(len(sp_shots)),
-                        "xg_bola_parada": _r(sp_shots["shot_statsbomb_xg"].sum(), 2)}
+                        "xg_bola_parada": _r(pd.to_numeric(sp_shots["shot_statsbomb_xg"], errors="coerce")
+                                             .sum(min_count=1), 2) if len(sp_shots) and "shot_statsbomb_xg" in sp_shots
+                        else (0.0 if not len(sp_shots) else None)}
         return out
 
     @classmethod

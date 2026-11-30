@@ -158,6 +158,26 @@ table.fm-facts td.f {{ color: #94A3B8; text-transform: uppercase; font-size: .74
   .til-kpi {{ min-height: auto; padding: 7px 10px; margin-bottom: 6px; }} .til-kpi .vl {{ font-size: 1.1rem; }}
   .til-kpi .ic {{ width: 30px; height: 30px; font-size: 1rem; }} .til-kpi .bar {{ display: none; }} }}
 @media (max-width: 640px) {{ .til-vs {{ grid-template-columns: 1fr; }} .til-vs .side.r {{ flex-direction: row; text-align: left; }} }}
+/* rodada 27p — celular: margens menores, colunas empilhadas, abas roláveis, tabelas com rolagem lateral, toque maior */
+@media (max-width: 760px) {{
+  .block-container, [data-testid="stMainBlockContainer"] {{ padding: .6rem .7rem 3rem .7rem !important; max-width: 100vw !important; }}
+  [data-testid="stHorizontalBlock"] {{ flex-wrap: wrap !important; gap: .4rem !important; }}
+  [data-testid="stHorizontalBlock"] > [data-testid="stColumn"], [data-testid="stHorizontalBlock"] > div[data-testid="column"] {{
+    min-width: calc(50% - .4rem) !important; flex: 1 1 calc(50% - .4rem) !important; }}
+  h1 {{ font-size: 1.35rem !important; }} h2 {{ font-size: 1.15rem !important; }} h3, h4 {{ font-size: 1.02rem !important; }}
+  p, li, .stMarkdown {{ font-size: .93rem; line-height: 1.45; }}
+  [data-baseweb="tab-list"] {{ overflow-x: auto !important; flex-wrap: nowrap !important; scrollbar-width: none; }}
+  [data-baseweb="tab-list"] button {{ white-space: nowrap; padding: 6px 10px !important; font-size: .85rem !important; }}
+  [data-testid="stDataFrame"] {{ padding: 2px !important; border-radius: 12px !important; max-width: 100%; overflow-x: auto; }}
+  .stButton button, [data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-primary"] {{ min-height: 42px; }}
+  .til-card {{ padding: 10px 12px !important; }} .til-card .value {{ font-size: 1.15rem !important; }}
+  .til-profile {{ flex-wrap: wrap; }}
+  .js-plotly-plot, .plot-container {{ max-width: 100% !important; }}
+}}
+@media (max-width: 420px) {{
+  [data-testid="stHorizontalBlock"] > [data-testid="stColumn"], [data-testid="stHorizontalBlock"] > div[data-testid="column"] {{
+    min-width: 100% !important; flex: 1 1 100% !important; }}
+}}
 .stButton button[kind="primary"], [data-testid="stBaseButton-primary"] {{ background: var(--til-grad); border: none; color: white; }}
 .stTextInput input, .stNumberInput input, .stTextArea textarea, [data-baseweb="select"] > div {{
   background: #0B1120 !important; border-radius: 12px !important; border-color: {P['border']} !important; color: {P['text']} !important; }}

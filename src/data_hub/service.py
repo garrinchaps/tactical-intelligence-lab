@@ -213,6 +213,7 @@ class MatchDataService:
         with self.db.connect() as conn:
             rows = conn.execute(
                 """SELECT m.match_id, m.home_team_name, m.away_team_name, m.data_source, m.data_level,
+                          m.home_score, m.away_score, m.competition_name,
                           (
                             EXISTS(SELECT 1 FROM match_team_stats s WHERE s.match_id = m.match_id)
                             OR EXISTS(SELECT 1 FROM match_lineups l WHERE l.match_id = m.match_id)
@@ -226,17 +227,37 @@ class MatchDataService:
                           OR EXISTS(SELECT 1 FROM match_lineups l WHERE l.match_id = m.match_id)
                           OR EXISTS(SELECT 1 FROM match_player_stats p WHERE p.match_id = m.match_id))""",
                 (int(mid), d, d)).fetchall()
-        best, best_rank = None, -1
+        # rodada 27p: a "irmã" precisa ser INEQUÍVOCA — mesmas equipes, data ±1, placar igual quando os dois existem
+        # (com mando invertido, placar invertido) e um único candidato no melhor nível. Antes, qualquer jogo das mesmas
+        # equipes em ±1 dia servia e as escalações/estatísticas eram GRAVADAS na partida errada.
+        def _n(v):
+            try:
+                return None if v is None or v == "" else int(float(v))
+            except (TypeError, ValueError):
+                return None
+        hs, as_ = _n(meta.get("home_score")), _n(meta.get("away_score"))
+        cands = []
         for r in rows:
             rh, ra = team_core(r[1]), team_core(r[2])
-            if not ((_same(rh, h) and _same(ra, a)) or (_same(rh, a) and _same(ra, h))):
+            straight = _same(rh, h) and _same(ra, a)
+            swapped = _same(rh, a) and _same(ra, h)
+            if not (straight or swapped):
                 continue
-            rank = 2 if r[4] == DataLevel.EVENTS else (1 if r[5] else 0)
-            if rank > best_rank and rank > 0:
-                best = {"match_id": r[0], "home_team_name": r[1], "away_team_name": r[2],
-                        "data_source": r[3], "data_level": r[4]}
-                best_rank = rank
-        return best
+            rs_h, rs_a = _n(r[5]), _n(r[6])
+            if None not in (hs, as_, rs_h, rs_a):
+                if (straight and (rs_h, rs_a) != (hs, as_)) or (swapped and not straight and (rs_h, rs_a) != (as_, hs)):
+                    continue
+            rank = 2 if r[4] == DataLevel.EVENTS else (1 if r[8] else 0)
+            if rank > 0:
+                cands.append((rank, r))
+        if not cands:
+            return None
+        top = max(c[0] for c in cands)
+        best_rows = [r for k, r in cands if k == top]
+        if len(best_rows) != 1:
+            return None                                   # ambíguo: não importa nada automaticamente
+        r = best_rows[0]
+        return {"match_id": r[0], "home_team_name": r[1], "away_team_name": r[2], "data_source": r[3], "data_level": r[4]}
 
     def _merge_sibling_stats(self, mid: int, meta: Dict[str, Any], box: Dict[str, Any], sib: Dict[str, Any]):
         """Copia estatísticas (e o que faltar) da partida-irmã, renomeando as equipes para os nomes desta."""

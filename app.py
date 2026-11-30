@@ -291,12 +291,6 @@ def _app_version() -> str:
 
 def main() -> None:
     theme.inject_theme()
-    try:                                                 # rodada 22: servidor na nuvem baixa a base núcleo na 1ª vez
-        from src.tools.baixar_nucleo import first_run_gate
-
-        first_run_gate()
-    except Exception:
-        pass
     try:                                                 # rodada 11: avisa o processo de fundo que a tela está em uso
         from src.data_hub import activity
 
@@ -314,6 +308,12 @@ def main() -> None:
     from src.ui import gate                              # rodada 18: link público pede senha; no PC entra direto
 
     gate.require()                                       # depois do menu: o visitante cai na tela que pediu
+    try:                                                 # rodada 22: servidor na nuvem baixa a base núcleo na 1ª vez
+        from src.tools.baixar_nucleo import first_run_gate  # rodada 27p: só DEPOIS do login (visitante não dispara)
+
+        first_run_gate()
+    except Exception as exc:                             # noqa: BLE001
+        st.warning(f"Preparação da base falhou: {type(exc).__name__}: {exc}")
     from src.ui import loading, warmup                   # rodada 19: pré-aquecimento + tela de carregamento
 
     if not loading.splash_gate(warmup.start()):
@@ -328,12 +328,14 @@ def main() -> None:
             nav.open_view("jogo", match_id=int(st.session_state["match_id"]))
         else:
             st.switch_page({"assistente": MAIN[0], "comparar": MAIN[2], "buscar": MAIN[1]}.get(goto, MAIN[0]))
+    nav.sync_url(page)                                   # rodada 27p: F5 e "voltar" do navegador não perdem a tela
     focused = getattr(page, "url_path", "") in {p.url_path for p in VIEWS.values()}
     if not focused:                                      # página do menu = ponto de partida do "← Voltar"
         key = {"assistente": "assistente", "buscar": "buscar", "comparar": "comparar",
                "escalacao": "escalacao", "scout": "scout", "rankings": "rankings"}.get(getattr(page, "url_path", ""))
         if key and nav.current().get("kind") != key:
             st.session_state[nav.VIEW] = {"kind": key, **({"q": st.session_state.get("_last_q", "")} if key == "buscar" else {})}
+            nav.sync_url(page)
     top_bar(focused)
     if not focused:                                      # a atualização automática continua sendo ligada (sem texto)
         try:

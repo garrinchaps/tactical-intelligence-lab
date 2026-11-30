@@ -75,6 +75,42 @@ def back() -> None:
         st.rerun()
 
 
+def _scalar(v) -> bool:
+    return isinstance(v, (str, int, float)) and not isinstance(v, bool) and str(v) != ""
+
+
+def sync_url(page: Any) -> None:
+    """Rodada 27p: a tela aberta fica no ENDEREÇO (?v=jogo&match_id=…). Atualizar a página (F5) ou abrir o link de novo
+    reabre a mesma tela, e o "voltar" do navegador volta para a tela anterior (o endereço antigo manda)."""
+    try:
+        qp = st.query_params
+        path = getattr(page, "url_path", "") or ""
+        kind_of_page = next((k for k, p in _PAGES.items() if getattr(p, "url_path", None) == path), None)
+        url = {k: qp.get(k) for k in qp.keys()}
+        here = current()
+        if url.get("v") and url.get("v") == kind_of_page:
+            from_url = {"kind": url["v"], **{k: v for k, v in url.items() if k != "v"}}
+            if "match_id" in from_url:
+                try:
+                    from_url["match_id"] = int(from_url["match_id"])
+                except (TypeError, ValueError):
+                    from_url.pop("match_id")
+            comparable = {k: (str(v) if k != "kind" else v) for k, v in here.items() if _scalar(v)}
+            if {k: str(v) if k != "kind" else v for k, v in from_url.items()} != comparable:
+                if here and here.get("kind") != from_url["kind"]:
+                    st.session_state.setdefault(STACK, [])
+                st.session_state[VIEW] = from_url
+                if from_url.get("match_id"):
+                    st.session_state["match_id"] = int(from_url["match_id"])
+            return
+        if here and kind_of_page and here.get("kind") == kind_of_page:
+            want = {"v": here["kind"], **{k: str(v) for k, v in here.items() if k != "kind" and _scalar(v)}}
+            if want != url:
+                qp.from_dict(want)
+    except Exception:
+        pass
+
+
 def back_button(label: str = "← Voltar", key: str = "nav_back") -> None:
     from src.ui.i18n import t
 

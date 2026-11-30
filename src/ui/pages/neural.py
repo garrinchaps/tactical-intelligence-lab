@@ -461,7 +461,12 @@ def _train_hub(ctx=None) -> None:
     elif part == "✍️ Redação (modelo de linguagem)":
         from src.ui.pages.lm_view import render as render_lm
 
-        render_lm("bst_lm")
+        render_neural_lm = __import__("src.ui.pages.lm_view", fromlist=["render_neural"]).render_neural
+        t1, t2 = st.tabs(["🧠 Rede neural que escreve (generativa)", "📊 Kneser-Ney (estatístico)"])
+        with t1:
+            render_neural_lm("bst_nlm")
+        with t2:
+            render_lm("bst_lm")
     elif part == "🎯 Rede de perigo":
         _danger_section(ctx)
     else:

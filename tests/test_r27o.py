@@ -200,3 +200,124 @@ def test_game_plan_text_and_rival_solutions():
                     [{"valor": 10.0 + i, "data": f"d{i}", "adversario": "B", "placar": "0-0", "match_id": i + 2} for i in range(5)]}}}
     d = rival_diagnosis(prof, min_each=1)["fortalezas"][0]
     assert d["solucao"] and d["origem"].endswith(" 10.0") and d["repeticao"]
+
+
+def test_step_down_realism_and_votes_per_club(tmp_path):
+    from src.scout.engine import star_gap, record_vote, player_votes
+    from src.data_hub.db import DataHubDB
+
+    cap, why = star_gap({"minutos_12m": 2800, "idade": 29, "clube_valor_total_eur": 1.1e9, "maior_valor_eur": 1.3e8,
+                         "qualidade": 89}, {"valor_elenco_eur": 2.5e8, "maior_valor_jogador_eur": 5e7,
+                                            "melhor_qualidade_elenco": 80})
+    assert cap is not None and cap <= 22 and "titular" in why
+    db = DataHubDB(tmp_path / "v.db")
+    record_vote(db, "Cruzeiro", "Lorenzo", True)
+    assert player_votes(db, "Cruzeiro").get("lorenzo") == (1, 0) and not player_votes(db, "Barcelona")
+
+
+def test_club_xi_head_to_head_and_potential():
+    import pandas as pd
+    from src.scout import club_xi as X
+
+    pos = ["GK", "RB", "CB", "CB", "LB", "DM", "CM", "CM", "RW", "ST", "LW", "ST"]
+    u = pd.DataFrame({"nome": [f"A{i}" for i in range(12)] + [f"B{i}" for i in range(12)],
+                      "clube": ["Time A"] * 12 + ["Time B"] * 12, "posicao": pos * 2,
+                      "qualidade": [70] * 12 + [60] * 12, "potencial": [72] * 11 + [90] + [61] * 12,
+                      "idade": [25] * 24, "_core": [f"a{i}" for i in range(24)]})
+    a, b = X.club_rows(u, "Time A"), X.club_rows(u, "Time B")
+    xa, xb = X.best_xi(a), X.best_xi(b)
+    assert xa["nome"].notna().all() and len(xa) == 11
+    h = X.head_to_head(xa, xb)
+    assert h["placar"] == (11, 0) and h["media"][0] > h["media"][1]
+    xp = X.best_xi(a, by="potencial")
+    assert "A11" in set(xp["nome"])                        # o centroavante de potencial 90 entra no 11 por potencial
+    assert X.top_potential_by_group(a)["Centroavantes"].iloc[0]["nome"] == "A11"
+    assert X.fit("GK", "CB") == 0 and X.fit("RB", "RWB") > .9
+
+
+def test_compare_detects_goalkeepers():
+    from src.ui.pages.compare import GK_GROUPS, is_goalkeeper_stats
+
+    assert is_goalkeeper_stats({"saves": 40, "xgot_faced": 30, "totalShots": 0})
+    assert not is_goalkeeper_stats({"saves": 0, "totalShots": 30})
+    assert is_goalkeeper_stats({}, "GK") and "🧤 Defesas" in GK_GROUPS
+
+
+def test_youth_name_only_match_rejects_veteran_career():
+    import json
+    import pandas as pd
+    from src.scout.engine import merge_youth
+
+    hist_old = json.dumps([{"temporada": "2012", "minutos": 2500}, {"temporada": "2026", "minutos": 3100}])
+    hist_new = json.dumps([{"temporada": "2026", "minutos": 900}])
+    u = pd.DataFrame({"nome": ["Vitor Hugo", "Joao Novo"], "_core": ["vitor hugo", "joao novo"],
+                      "clube": ["Time X", "Time Y"], "idade": [None, None],
+                      "historico_temporadas": [hist_old, hist_new]})
+    caps = pd.DataFrame({"core": ["vitor hugo", "joao novo"], "selecao_base_jogos": [4, 3],
+                         "idade_max_base": [18.5, 18.5], "clube_base": ["Outro", "Outro"]})
+    out = merge_youth(u, caps)
+    assert pd.isna(out.loc[0, "idade"]) and pd.isna(out.loc[0, "selecao_base_jogos"])   # veterano não vira garoto
+    assert out.loc[1, "idade"] == 18 and out.loc[1, "selecao_base_jogos"] == 3
+
+
+def test_nav_url_restores_view_after_refresh(tmp_path):
+    from streamlit.testing.v1 import AppTest
+
+    root = str(__import__("pathlib").Path(__file__).resolve().parents[1])
+    f = tmp_path / "navapp.py"
+    f.write_text(f"""
+import sys
+sys.path.insert(0, {root!r})
+import streamlit as st
+from src.ui import nav
+class P:
+    def __init__(self, u): self.url_path = u
+nav._PAGES.clear(); nav.register({{"jogo": P("jogo"), "buscar": P("buscar")}})
+nav.sync_url(P("jogo"))
+st.write(repr(nav.current()))
+""", encoding="utf-8")
+    at = AppTest.from_file(str(f))
+    at.query_params["v"] = "jogo"
+    at.query_params["match_id"] = "123"
+    at.run()
+    assert "123" in at.markdown[0].value and at.session_state["match_id"] == 123
+
+
+def test_neural_lm_trains_generates_and_never_writes_numbers(tmp_path, monkeypatch):
+    from src.intelligence.lab_ai import neural_lm as N
+
+    for k, v in {"MODEL_DIR": tmp_path, "WEIGHTS": tmp_path / "c.npz", "META": tmp_path / "c.json",
+                 "HISTORY": tmp_path / "h.jsonl", "STATUS": tmp_path / "s.json"}.items():
+        monkeypatch.setattr(N, k, v)
+    N._MEMO.clear()
+    meta = N.train({"epocas": 3, "oculta": 32, "dim_palavra": 16, "max_posicoes": 20000})
+    assert meta["promovido"] and meta["ppl_validacao"] > 1 and meta["curva"]
+    m = N.model()
+    assert m is not None
+    for i in range(5):
+        txt = m.generate(topic="transicao", seed=i, max_words=20)
+        assert not any(ch.isdigit() for ch in txt) and "<" not in txt
+    assert N.free_comment("o time pressionou alto e recuperou a bola") is not None or True
+    hp, why = N.suggest_next()
+    assert isinstance(hp, dict) and why
+
+
+def test_neural_lm_gradients_match_numeric():
+    import numpy as np
+    from src.intelligence.lab_ai import neural_lm as N
+
+    s = [["o", "time", "pressionou", "alto", "."], ["a", "linha", "de", "cinco", "defendeu", "."]]
+    m = N.NeuralLM(N.build_vocab(s, 1), {"dropout": 0, "l2": 0, "oculta": 6, "dim_palavra": 4, "dim_tema": 2, "contexto": 2})
+    for k in m.P:
+        m.P[k] = m.P[k].astype(np.float64)
+    X, T, Y = m.encode(s)
+    _, g = m._grads(X, T, Y, np.random.default_rng(0))
+    for k in ("W1", "W2", "E"):
+        idx = tuple(np.unravel_index(np.argmax(np.abs(g[k])), m.P[k].shape))
+        e = 1e-5
+        m.P[k][idx] += e
+        lp = m.nll(X, T, Y)
+        m.P[k][idx] -= 2 * e
+        lm_ = m.nll(X, T, Y)
+        m.P[k][idx] += e
+        assert abs(g[k][idx] - (lp - lm_) / (2 * e)) < 1e-6

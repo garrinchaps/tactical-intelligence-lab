@@ -361,18 +361,76 @@ def _club_vs_club() -> None:
 
         for row in h2h.head(10).to_dict("records"):
             st.markdown(result_card_html(row, BADGES.get(row["data_level"], "")), unsafe_allow_html=True)
+    _club_xi_duel(ta, tb)
     lake, ka, ida = _lake_team(ta)
     _, kb, idb = _lake_team(tb)
     if lake is not None and lake.exists("tm_jogadores") and not ida.empty and not idb.empty:
         tm = lake.read("tm_jogadores")
-        val = {}
+        val, cov = {}, {}
         for t, ids in ((ta, ida), (tb, idb)):
             tid = ids[ids["fonte"] == "transfermarkt"]["id_fonte"].astype(str).tolist()
-            val[t] = round(tm[tm["clube_id"].astype(str).isin(tid)]["valor_mercado_eur"].fillna(0).sum() / 1e6, 1)
-        if any(val.values()):
+            v = pd.to_numeric(tm[tm["clube_id"].astype(str).isin(tid)]["valor_mercado_eur"], errors="coerce")
+            val[t] = round(v.sum(min_count=1) / 1e6, 1) if v.notna().any() else None
+            cov[t] = (int(v.notna().sum()), int(len(v)))
+        if any(x is not None for x in val.values()):
             x = st.columns(2)
             for col, t in zip(x, (ta, tb)):
-                col.metric(f"Valor do elenco — {t} (€ mi, Transfermarkt)", val[t])
+                col.metric(f"Valor do elenco — {t} (€ mi, Transfermarkt)", "—" if val[t] is None else val[t],
+                           help=f"Soma dos valores CONHECIDOS: {cov[t][0]} de {cov[t][1]} jogadores têm valor.")
+                if cov[t][1] and cov[t][0] < cov[t][1]:
+                    col.caption(f"{cov[t][1] - cov[t][0]} jogador(es) sem valor cadastrado — não entram na soma.")
+
+
+def _club_xi_duel(ta: str, tb: str) -> None:
+    """Rodada 27p: o melhor 11 de cada clube pela qualidade do Scout (ou pelo potencial), frente a frente."""
+    from src.scout import club_xi as X
+    from src.scout.snapshot import cached_universe
+
+    u = cached_universe()
+    if u is None or u.empty:
+        st.caption("Elencos frente a frente: a fotografia do Scout ainda não existe neste PC.")
+        return
+    ra, rb = X.club_rows(u, ta), X.club_rows(u, tb)
+    st.markdown("#### 🧩 Elencos frente a frente — melhor 11 de cada time")
+    if ra.empty or rb.empty:
+        miss = [t for t, r in ((ta, ra), (tb, rb)) if r.empty]
+        st.caption(f"Sem jogadores no Scout para: {', '.join(miss)} (nome do clube diferente ou elenco ainda não baixado).")
+        return
+    c1, c2 = st.columns(2)
+    by_lab = c1.radio("Montar o 11 por", ["Qualidade hoje (OVR)", "Maior potencial"], horizontal=True, key="cc_xi_by")
+    formation = c2.selectbox("Desenho", list(X.FORMATIONS), key="cc_xi_fm")
+    by = "qualidade" if by_lab.startswith("Qualidade") else "potencial"
+    xa, xb = X.best_xi(ra, formation, by), X.best_xi(rb, formation, by)
+    h = X.head_to_head(xa, xb, by)
+    from src.ui.components import duel_bars
+
+    rows = [{"label": f"{r['posicao']}: {r['a'] or '—'} × {r['b'] or '—'}", "a": r["va"], "b": r["vb"], "fmt": "{:.0f}",
+             "lower_is_better": False} for r in h["linhas"] if r["va"] is not None and r["vb"] is not None]
+    if rows:
+        duel_bars(rows, ta, tb, f"Posição por posição — {'OVR' if by == 'qualidade' else 'potencial'} (0–100)")
+    (wa, wb), (ma, mb) = h["placar"], h["media"]
+    st.markdown(f'<div class="til-card" style="min-height:auto"><div class="label">Média do 11 · posições vencidas</div>'
+                f'<div class="value" style="font-size:1.4rem"><span style="color:#22D3EE">{ta} {ma if ma is not None else "—"}'
+                f' ({wa})</span> × <span style="color:#EF4444">({wb}) {mb if mb is not None else "—"} {tb}</span></div></div>',
+                unsafe_allow_html=True)
+    fora = [f"{r['nome']} ({r['posicao']}→{r['slot']})" for x in (xa, xb) for r in x.to_dict("records")
+            if r.get("fora_de_posicao") and r.get("nome")]
+    if fora:
+        st.caption("Improvisados para fechar o desenho: " + ", ".join(fora) + ". Fora da posição a nota cai até 8 pontos (encaixe), como no campinho do pré-jogo.")
+    st.caption("Notas do universo do Scout (mesma qualidade/potencial de todo o app). Jogador sem nota não entra — é lacuna, "
+               "não zero. Elenco = clube atual registrado no Scout.")
+    with st.expander("🌱 Maior potencial por posição"):
+        ca, cb = st.columns(2)
+        for col, t, r in ((ca, ta, ra), (cb, tb, rb)):
+            col.markdown(f"**{t}**")
+            groups = X.top_potential_by_group(r, 3)
+            if not groups:
+                col.caption("Sem potencial calculado.")
+            for g, df in groups.items():
+                col.markdown(f"*{g}*")
+                col.dataframe(df.rename(columns={"nome": "Jogador", "posicao": "Pos", "idade": "Idade",
+                                                 "qualidade": "OVR", "potencial": "Potencial"}),
+                              hide_index=True, width="stretch")
 
 
 def _match_vs_match() -> None:
@@ -384,7 +442,7 @@ def _match_vs_match() -> None:
     chosen = []
     for col, key, default in ((cols[0], "mm_a", "Argentina x França 2022"), (cols[1], "mm_b", "Argentina x Croácia 2022")):
         q = col.text_input("Jogo", default, key=key)
-        res = get_service().finder.find(q, allow_remote=False) if q.strip() else {"candidates": pd.DataFrame()}
+        res = __import__('src.ui.context', fromlist=['session_finder']).session_finder().find(q, allow_remote=False) if q.strip() else {"candidates": pd.DataFrame()}
         c = res["candidates"] if not res["candidates"].empty else res.get("suggestions", pd.DataFrame())
         if c is None or c.empty:
             col.caption("Nenhum jogo encontrado.")
@@ -516,6 +574,24 @@ FM_GROUPS = {
                           ("foulsCommitted", "Faltas cometidas", True)],
     "📡 Físico (só ligas que medem)": [("distance_m", "Distância (m)", False), ("sprints", "Sprints", False)],
 }
+# rodada 27p: goleiro × goleiro compara o que é de goleiro (antes caía nos blocos de linha: gols, dribles, desarmes)
+GK_GROUPS = {
+    "🧤 Defesas": [("saves", "Defesas", False), ("saves_inside_box", "Defesas na área", False),
+                  ("goals_prevented", "Gols evitados (xGOT − gols)", False), ("xgot_faced", "xGOT enfrentado", False),
+                  ("goals_conceded", "Gols sofridos", True), ("errors_led_to_goal", "Erros que viraram gol", True)],
+    "🪂 Saídas e área": [("keeper_high_claim", "Saídas pelo alto", False), ("punches", "Socos", False),
+                        ("keeper_sweeper", "Saídas como líbero", False), ("recoveries", "Recuperações", False)],
+    "🦶 Jogo com os pés": [("accurate_passes", "Passes certos", False), ("long_balls_accurate", "Bolas longas certas", False),
+                         ("touches", "Toques na bola", False), ("dispossessed", "Perdeu a posse", True)],
+}
+
+
+def is_goalkeeper_stats(T: Dict[str, float], role: str = "") -> bool:
+    """Goleiro pela posição do Scout ou pelos números (defesas/xGOT enfrentado e quase nenhum chute)."""
+    if str(role or "").upper() in ("GK", "G", "GOLEIRO"):
+        return True
+    keep = float(T.get("saves", 0) or 0) + float(T.get("xgot_faced", 0) or 0) + float(T.get("keeper_high_claim", 0) or 0)
+    return keep > 0 and float(T.get("totalShots", 0) or 0) <= .1 * max(keep, 1)
 
 
 _NAME_VARIANTS: Dict[str, Any] = {}
@@ -546,6 +622,11 @@ def name_variants(db, names) -> list:
             m.setdefault(player_core(n), []).append(n)
         _NAME_VARIANTS["map"] = m
     m = _NAME_VARIANTS["map"]
+    if "folded" not in _NAME_VARIANTS:                   # rodada 27p: para achar "primeiro…último" sem LIKE no banco
+        import unicodedata as _u
+
+        _NAME_VARIANTS["folded"] = [(n, _u.normalize("NFKD", n.lower()).encode("ascii", "ignore").decode().split())
+                                    for ns in m.values() for n in ns]
     out = list(names)
     for n in names:
         out += m.get(player_core(n), [])
@@ -572,14 +653,21 @@ def _fotmob_player(names: tuple, n_games: int, version: str, club: str = "") -> 
         toks = [t for t in fold(nm).split() if len(t) >= 3]
         if len(toks) >= 2:
             likes.append((f"%{toks[0]}%{toks[-1]}%", toks))
+    # rodada 27p: o "LIKE" sem índice varria milhões de linhas (23–39 s no PC). Agora as grafias parecidas são achadas
+    # na lista de nomes em memória e a consulta usa só o índice por nome (player_name, match_id).
+    if likes:
+        extra_names = [n for n, toks in _NAME_VARIANTS.get("folded", [])
+                       if any(all(t in toks for t in want) for _, want in likes)]
+        names = tuple(dict.fromkeys(list(names) + extra_names[:60]))
     ph = ",".join("?" * len(names))
-    extra = " OR ".join("LOWER(s.player_name) LIKE ?" for _ in likes)
+    sql = (f"SELECT s.match_id, s.player_name, s.team_name, s.rating, s.stats_json, m.match_date, m.season_name "
+           f"FROM match_player_stats s {{hint}} JOIN matches m ON m.match_id = s.match_id "
+           f"WHERE s.player_name IN ({ph}) AND m.data_source = 'fotmob' ORDER BY m.match_date DESC LIMIT 4000")
     with get_service().db.connect() as conn:
-        d = pd.read_sql_query(f"SELECT s.match_id, s.player_name, s.team_name, s.rating, s.stats_json, m.match_date, m.season_name "
-                              f"FROM match_player_stats s JOIN matches m ON m.match_id = s.match_id "
-                              f"WHERE (s.player_name IN ({ph}){' OR ' + extra if extra else ''}) AND m.data_source = 'fotmob' "
-                              f"ORDER BY m.match_date DESC LIMIT 4000", conn,
-                              params=list(names) + [lk for lk, _ in likes])
+        try:                                             # força o índice por nome (o planejador às vezes varria a fonte)
+            d = pd.read_sql_query(sql.format(hint="INDEXED BY idx_pstats_player"), conn, params=list(names))
+        except Exception:
+            d = pd.read_sql_query(sql.format(hint=""), conn, params=list(names))
     if d.empty:
         return {}
     if likes:                                            # LIKE sem acento pode trazer "Lucas Romeroso": confere os tokens
@@ -697,8 +785,20 @@ def _fotmob_compare(pa, na, pb, nb, recorte: str) -> None:
               pct(TB, "dribbles_succeeded", "dribbles_succeeded_total")),
              ("Bolas longas certas (%)", pct(TA, "long_balls_accurate", "long_balls_accurate_total"),
               pct(TB, "long_balls_accurate", "long_balls_accurate_total"))]
+    gk_a, gk_b = is_goalkeeper_stats(TA, pa.get("posicao") or ""), is_goalkeeper_stats(TB, pb.get("posicao") or "")
+    groups = FM_GROUPS
+    if gk_a and gk_b:
+        groups = GK_GROUPS
+        def sv(T):
+            shots = float(T.get("saves", 0) or 0) + float(T.get("goals_conceded", 0) or 0)
+            return 100 * float(T.get("saves", 0) or 0) / shots if shots else None
+        summary = [x for x in summary if x[0] not in ("Gols", "Assistências")]
+        rates = [("Defesas / chutes no gol (%)", sv(TA), sv(TB)), rates[0], rates[4]]
+        st.caption("🧤 Dois goleiros: comparação pelos números de goleiro (defesas, gols evitados, saídas, jogo com os pés).")
+    elif gk_a != gk_b:
+        st.caption("⚠️ Um goleiro contra um jogador de linha: só os números em comum fazem sentido.")
     wins = {n1: 0, n2: 0}
-    tabs = st.tabs(["📋 Resumo", "🎯 Aproveitamento (%)"] + list(FM_GROUPS))
+    tabs = st.tabs(["📋 Resumo", "🎯 Aproveitamento (%)"] + list(groups))
     with tabs[0]:
         rows0 = [{"label": l, "a": a, "b": b, "fmt": f, "lower_is_better": low} for l, a, b, low, f in summary
                  if a is not None and b is not None]
@@ -711,7 +811,7 @@ def _fotmob_compare(pa, na, pb, nb, recorte: str) -> None:
             duel_bars(rows1, n1, n2, "Aproveitamento — o que deu certo do que tentou")
         else:
             st.caption("A fonte não publica tentativas e acertos para esses jogos.")
-    for tab, (g, items) in zip(tabs[2:], FM_GROUPS.items()):
+    for tab, (g, items) in zip(tabs[2:], groups.items()):
         src_a, src_b = (TA, TB) if single else (A["per90"], B["per90"])
         rows = [{"label": lab, "a": src_a.get(k), "b": src_b.get(k), "fmt": "{:.0f}" if single else "{:.2f}",
                  "lower_is_better": low}
@@ -767,7 +867,12 @@ def _any_players() -> None:
             if sc.empty:
                 info.append(f"**{p['nome']}**: sem jogos com eventos e coordenadas na base.")
                 continue
-            cut = player_cut(sc.fillna(0), _match_dates(tuple(int(x) for x in sc["match_id"])), recorte)
+            # rodada 27p: nos LANCES, ação que não aparece é zero de verdade (contagem); só os minutos de entrada/saída
+            # não podem virar 0 — sem eles o jogo sai da conta
+            cnt = [c for c in sc.columns if c not in ("m0", "m1", "match_id")]
+            sc = sc.assign(**{c: sc[c].fillna(0) for c in cnt if pd.api.types.is_numeric_dtype(sc[c])})
+            sc = sc.dropna(subset=[c for c in ("m0", "m1") if c in sc])
+            cut = player_cut(sc, _match_dates(tuple(int(x) for x in sc["match_id"])), recorte)
             if cut.empty:
                 info.append(f"**{p['nome']}**: nenhum jogo com eventos no recorte escolhido.")
                 continue

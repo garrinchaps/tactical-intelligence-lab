@@ -204,8 +204,11 @@ def _squad(team: str, version: str) -> Dict[str, Any]:
             for r in sq[sq["situacao"] == "saiu"].to_dict("records"):
                 changes.append({"nome": r["nome"], "mudanca": "saiu", "motivo": "vínculo ativo com outro clube"})
             sq = sq[sq["situacao"] == "no elenco"].reset_index(drop=True)
-        except Exception:
-            changes = []
+        except Exception as exc:                          # noqa: BLE001
+            # rodada 27p: a falha NÃO passa em silêncio — o elenco fica marcado como "vínculos não conferidos"
+            changes = [{"nome": "—", "mudanca": "aviso", "motivo": f"conferência de transferências falhou "
+                                                                 f"({type(exc).__name__}); elenco sem verificação de vínculo"}]
+            source = (source + " · vínculos NÃO conferidos") if source else "vínculos NÃO conferidos"
     if sq.empty or len(sq) < 11:                         # clube fora do Transfermarkt: elenco pelas escalações da base
         local = D.squad_from_db(get_service().db, names)
         if not local.empty:

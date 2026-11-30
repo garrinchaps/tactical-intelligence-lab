@@ -284,7 +284,12 @@ class UniversalMatchFinder:
         nm = {n: norm(n) for n in pd.unique(pd.concat([cat["home_team_name"], cat["away_team_name"]]))}
         hn, an = cat["home_team_name"].map(nm), cat["away_team_name"].map(nm)
         cat["_pair"] = [f"{x}|{y}" if x <= y else f"{y}|{x}" for x, y in zip(hn, an)]
-        key = cat["match_date"].astype(str) + "#" + cat["_pair"]
+        # rodada 27p: o placar entra na chave (sem placar conhecido, vale "?") — dois jogos diferentes das mesmas
+        # equipes no mesmo dia em competições distintas não viram um só
+        hs = pd.to_numeric(cat.get("home_score"), errors="coerce")
+        as_ = pd.to_numeric(cat.get("away_score"), errors="coerce")
+        sc = [("?" if pd.isna(x) or pd.isna(y) else "-".join(sorted([str(int(x)), str(int(y))]))) for x, y in zip(hs, as_)]
+        key = cat["match_date"].astype(str).str[:10] + "#" + cat["_pair"] + "#" + pd.Series(sc, index=cat.index)
         first = ~key.duplicated(keep="first")
         alt: Dict[str, List[str]] = {}
         for k, src, f in zip(key, cat["data_source"], first):

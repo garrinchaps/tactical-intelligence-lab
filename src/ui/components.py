@@ -328,6 +328,16 @@ def styled_dataframe(data, *args, **kwargs):
                 str(col_name), min_value=0, max_value=maximum,
                 format="%.2f" if maximum <= 1 else "%.1f",
             )
+        # rodada 27p: textos não cortam — coluna de texto ganha largura pelo conteúdo (nome, clube, observação, liga)
+        for col_name in data.columns:
+            if col_name in config or pd.api.types.is_numeric_dtype(data[col_name]):
+                continue
+            sample = data[col_name].head(200).dropna().astype(str)
+            if sample.empty:
+                continue
+            longest = max(int(sample.str.len().quantile(.9)), len(str(col_name)))
+            if longest > 12:
+                config[col_name] = st.column_config.TextColumn(str(col_name), width=int(min(360, 30 + 7.2 * longest)))
         if config:
             kwargs["column_config"] = config
         data = zebra(data)

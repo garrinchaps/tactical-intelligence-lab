@@ -929,9 +929,14 @@ class DataHubDB:
     # --------------------------------------------------------------- boxscore
     def save_boxscore(self, match_id: int, box: Dict[str, Any]) -> None:
         mid = int(match_id)
+        # rodada 27p: só substitui as categorias que VIERAM no pacote — um provedor que manda só estatísticas
+        # coletivas não apaga mais escalações, linha do tempo e números por jogador que já existiam
+        cats = {"team_stats": "match_team_stats", "lineups": "match_lineups", "timeline": "match_timeline",
+                "player_stats": "match_player_stats"}
         with self.connect() as conn:
-            for table in ("match_team_stats", "match_lineups", "match_timeline", "match_player_stats"):
-                conn.execute(f"DELETE FROM {table} WHERE match_id = ?", (mid,))
+            for key, table in cats.items():
+                if box.get(key):
+                    conn.execute(f"DELETE FROM {table} WHERE match_id = ?", (mid,))
             for s in box.get("team_stats", []):
                 conn.execute(
                     "INSERT OR REPLACE INTO match_team_stats VALUES (?,?,?,?,?,?)",

@@ -52,9 +52,9 @@ def realize(markdown: str, seed: Optional[int] = None, temperature: float = 0.6,
     if len(text) < 40:
         return {"texto": text, "trocas": [], "nota_original": None, "nota_escolhida": None}
     try:
-        from src.intelligence.lab_ai import lm as LM
+        from src.intelligence.lab_ai import neural_lm as NLM
 
-        m = model or LM.model()
+        m = model or NLM.best_scorer()          # rodada 27p: a rede neural quando ela ganhou do Kneser-Ney na validação
     except Exception:
         return {"texto": text, "trocas": [], "nota_original": None, "nota_escolhida": None}
     rng = random.Random(seed)

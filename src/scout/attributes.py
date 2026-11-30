@@ -209,6 +209,9 @@ def verdict(score: Any) -> Tuple[Optional[int], str]:
     return v, txt
 
 
+PHYSICAL_PARTIAL = {"Explosão (sprints)"}
+
+
 def pros_cons(row: Dict[str, Any], fam_label: str = "da posição") -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
     """Prós e contras (ícone, texto) a partir dos atributos medidos, do pé, da altura, da fase e do realismo."""
     pros, cons = [], []
@@ -224,7 +227,9 @@ def pros_cons(row: Dict[str, Any], fam_label: str = "da posição") -> Tuple[Lis
         label = gk_name.get(name, name) if is_gk else name
         if v >= 75:
             pros.append((ICON.get(name, "✅"), f"{label}: {int(v)}/100 — entre os melhores {fam_label}"))
-        elif v <= 28:
+        elif v <= 28 and name not in PHYSICAL_PARTIAL:
+            # rodada 27p: físico (sprints) só existe em poucas ligas/jogos — número baixo ali é falta de medição, não
+            # defeito; não vira "contra"
             cons.append((ICON.get(name, "⚠️"), f"{label}: {int(v)}/100 — bem abaixo {fam_label}"))
     tr = row.get("caracteristicas_top") or row.get("caracteristicas")
     if isinstance(tr, str) and tr:
@@ -238,8 +243,7 @@ def pros_cons(row: Dict[str, Any], fam_label: str = "da posição") -> Tuple[Lis
     pe = str(row.get("pe") or "").lower()
     if pe in ("both", "ambos", "ambidestro"):
         pros.append(("🦶", "Usa bem os dois pés"))
-    elif pe in ("left", "right", "esquerdo", "direito"):
-        cons.append(("🦶", f"Usa basicamente o pé {'esquerdo' if pe in ('left', 'esquerdo') else 'direito'}"))
+    # rodada 27p: ser destro/canhoto não é defeito (lateral-esquerdo canhoto é o normal) — só sai dos contras
     h = row.get("altura_cm")
     try:
         h = float(h)

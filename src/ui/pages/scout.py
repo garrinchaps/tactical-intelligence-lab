@@ -1353,7 +1353,7 @@ def render(_ctx=None):
                                   pool, needs, financial, roster,
                                   needs_key=tuple((n.get("papel"), round(float(n.get("urgencia") or 0))) for n in needs)) \
         if not pool.empty else pd.DataFrame()
-    votes = E.player_votes(service.db)
+    votes = E.player_votes(service.db, team)      # rodada 27p: só os votos dados para ESTE clube
     ranked = E.apply_votes(_not_ours(ranked, team, version, roster), votes)
 
     # rodada 13: abas com estado (key) — "Adicionar ao plano" não joga mais o usuário de volta para a 1ª aba, e a
@@ -1654,7 +1654,7 @@ def render(_ctx=None):
                 display=filt[cols].rename(columns={"nome":"Jogador","papel":"Posição","obs_posicao":"Observação","idade":"Idade","clube":"Clube",
                     "clube_liga":"Liga","nota_rankings":"Nota dos Rankings","potencial":"Potencial",
                     "nacionalidade":"Nacionalidade","valor_mercado_eur":"Valor (€)","qualidade":"Qualidade",
-                    "confianca_pct":"Confiança (%)","minutos_12m":"Minutos (últimos 12 meses)","rating_12m":"Nota média (últimos 12 meses)"}).head(100)
+                    "confianca_pct":"Confiança (%)","minutos_12m":"Min. 12 meses","rating_12m":"Nota 12 meses"}).head(100)
                 if "Valor (€)" in display: display["Valor (€)"]=display["Valor (€)"].map(_money)
                 from src.ui.components import clickable_table
                 clickable_table(display, key="scout_manual_tbl", name_col="Jogador", team_col="Clube", age_col="Idade")
