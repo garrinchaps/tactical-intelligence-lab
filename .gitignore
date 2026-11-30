@@ -81,3 +81,6 @@ data/publicacao/
 
 # relatório local do diagnóstico de lentidão (não versionar)
 data/diagnostico_lentidao.txt
+
+# saídas do experimento do seminário (scripts/seminario) — dados não vão para o git
+data/processed/seminario/
