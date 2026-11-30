@@ -134,7 +134,7 @@ READING = [
 
 
 def _reading(title: str):
-    t = (title or "").lower()
+    t = str(title if isinstance(title, str) else "").lower()
     return next(((i, h) for k, i, h in READING if k in t), (None, None))
 
 

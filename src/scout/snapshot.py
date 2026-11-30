@@ -21,13 +21,14 @@ from typing import Any, Dict, Optional
 import numpy as np
 import pandas as pd
 
-SNAP_PATH = Path("data/processed/scout_universe_v26.pkl")   # v26 (r27o): transferência entre fontes (Kaiki), alvos da lista
+SNAP_PATH = Path("data/processed/scout_universe_v27.pkl")   # v27 (r27o-b): lacunas de idade/valor, Kaiki, referências
+V26 = Path("data/processed/scout_universe_v26.pkl")
 V25 = Path("data/processed/scout_universe_v25.pkl")
 V24 = Path("data/processed/scout_universe_v24.pkl")
 V23 = Path("data/processed/scout_universe_v23.pkl")
 V22 = Path("data/processed/scout_universe_v22.pkl")
 META_PATH = Path("data/processed/scout_universe_v9.json")
-OLD_SNAPS = [V25, V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
+OLD_SNAPS = [V26, V25, V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
              Path("data/processed/scout_universe.pkl")]
 
 
@@ -102,7 +103,7 @@ def build_universe(db) -> Dict[str, Any]:
 
     try:                                                 # identidade de atleta: aliases locais + duplicatas verificadas entre clubes
         universe = E.merge_club_aliases(universe)
-        universe = E.merge_verified_player_duplicates(E.merge_cross_source_duplicates(universe))
+        universe = E.merge_identity_gaps(E.merge_verified_player_duplicates(E.merge_cross_source_duplicates(universe)))
     except Exception:
         pass
     universe = add_traits(finalize_overall(universe))   # rodada 20: overall 0–100 calibrado com craques de referência
@@ -187,7 +188,7 @@ def newest_old() -> Optional[Path]:
     return None
 
 
-IDENTITY_VERSION = "r27o"          # muda quando as regras de "mesmo atleta" mudam
+IDENTITY_VERSION = "r27o2"          # muda quando as regras de "mesmo atleta" mudam
 
 
 def load() -> Optional[Dict[str, Any]]:
@@ -242,7 +243,9 @@ def load() -> Optional[Dict[str, Any]]:
             u = merge_club_aliases(fix_club_leagues(canonical_clubs(u)))   # r27k: grafias e liga do clube ANTES
             from src.scout.engine import merge_cross_source_duplicates
 
-            data["universe"] = merge_verified_player_duplicates(merge_cross_source_duplicates(u))
+            from src.scout.engine import merge_identity_gaps
+
+            data["universe"] = merge_identity_gaps(merge_verified_player_duplicates(merge_cross_source_duplicates(u)))
             data["identidade"] = IDENTITY_VERSION
             try:                           # rodada 27j: grava a fotografia já unificada (próximas aberturas: 0 s)
                 tmp = SNAP_PATH.with_suffix(".tmp")
@@ -347,7 +350,7 @@ def _upgrade_old() -> Optional[Dict[str, Any]]:
             except Exception:
                 pass
             u2 = E.merge_club_aliases(u2)
-            u2 = E.merge_verified_player_duplicates(E.merge_cross_source_duplicates(u2))
+            u2 = E.merge_identity_gaps(E.merge_verified_player_duplicates(E.merge_cross_source_duplicates(u2)))
             data["universe"] = with_attributes(add_traits(finalize_overall(u2, recompute_potential=False)))
             data["identidade"] = IDENTITY_VERSION
             data["parcial"] = True          # OVR recalculado sobre fotografia antiga; refazer ingestão completa depois
@@ -554,6 +557,18 @@ def _age_scoped_rows(frame: pd.DataFrame, age: Optional[float]) -> pd.DataFrame:
     return frame
 
 
+# apelidos que nenhuma regra de grafia resolve (o nome curto da escalação não tem palavra em comum com o do cadastro)
+CLUB_NAME_ALIASES = {("arsenal", "magalhaes"): "gabriel", ("arsenal", "gabriel magalhaes"): "gabriel",
+                     ("real madrid", "vini jr"): "vinicius junior",
+                     ("real madrid", "vinicius jr"): "vinicius junior"}
+
+
+def club_key(club: str) -> str:
+    from src.data_lake.ids import team_core
+
+    return team_core(club or "")
+
+
 def find_player(core: str, names: Optional[list] = None, club: str = "", pid: str = "",
                 age: Optional[float] = None) -> Optional[Dict[str, Any]]:
     """Resolve um atleta sem misturar homônimos: PID, nome e idade nunca dispensam a validação do clube."""
@@ -604,6 +619,35 @@ def find_player(core: str, names: Optional[list] = None, club: str = "", pid: st
             unique_cores = possible["_core"].astype(str).unique()
             if len(unique_cores) == 1:
                 hit = possible
+
+    # rodada 27o-b: nome escrito de outro jeito na escalação ("Lee Kang-In" × "Kang-In Lee", "Joe" × "Joseph",
+    # "Magalhães" = o "Gabriel" do Arsenal) — primeiro DENTRO do clube; depois, nome raro (2+ palavras) que só existe
+    # uma vez no mercado inteiro (atleta transferido que o cadastro ainda põe no clube antigo).
+    if hit.empty and requested_names:
+        from src.scout.engine import name_match
+
+        alias = {CLUB_NAME_ALIASES.get((club_key(club), player_core(n))) for n in requested_names} - {None}
+        pool = _club_scoped_rows(u, club) if club else u.iloc[0:0]
+        cand = pool[pool["nome"].map(lambda x: any(name_match(x, n) for n in requested_names)
+                                     or player_core(str(x)) in alias)] if not pool.empty else pool
+        if len(cand) >= 1 and cand["nome"].map(player_core).nunique() == 1:
+            hit = _age_scoped_rows(cand, age)
+        if hit.empty:
+            # só nome com a ORDEM trocada ("Lee Kang-In" × "Kang-In Lee") — o mesmo nome escrito igual em outro clube
+            # continua sendo outra pessoa até o clube conferir (homônimo)
+            multi = [n for n in requested_names if len(player_core(n).split()) >= 2
+                     and player_core(n) not in idx.get("core", {})]
+            if multi:
+                if _MEMO.get("tok_for") is not u:              # índice por palavras ordenadas, 1× por fotografia
+                    keys = u["_core"].astype(str) if "_core" in u else u["nome"].map(player_core)
+                    tk: Dict[tuple, list] = {}
+                    for i, k in zip(u.index, keys):
+                        tk.setdefault(tuple(sorted(k.split())), []).append(i)
+                    _MEMO.update(tok_for=u, tok=tk)
+                rows_ = sorted({i for n in multi for i in _MEMO["tok"].get(tuple(sorted(player_core(n).split())), [])})
+                cand = u.loc[rows_] if rows_ else u.iloc[0:0]
+                if len(cand) == 1 and player_core(str(cand.iloc[0]["nome"])) not in {player_core(n) for n in multi}:
+                    hit = _age_scoped_rows(cand, age)
 
     if hit.empty:
         return None

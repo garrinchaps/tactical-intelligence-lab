@@ -199,7 +199,7 @@ def individualize(item: Dict[str, Any], att_xi: List[Dict[str, Any]], att_row: O
         if rival:
             for k in ("momento", "pressao") if item.get("dimensao") != "aereo" else ("cruzamento", "momento"):
                 if rival.get(k):
-                    steps.append("Momento: " + rival[k] + ".")
+                    steps.append("Momento: " + str(rival[k]) + ".")
                     break
         head = _pick([f"{an} contra {dn}: {tone}.", f"Confronto {an} × {dn} — {tone}.",
                       f"Pelo lado de {dn}, {an} {tone.replace('é a', 'tem a').replace('é uma', 'tem uma')}."], an + dn)

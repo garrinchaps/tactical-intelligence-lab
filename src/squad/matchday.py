@@ -32,6 +32,15 @@ SECTOR = {"GK": "gol", "CB": "defesa", "LB": "defesa", "RB": "defesa", "LWB": "d
           "CM": "meio", "AM": "meio", "LM": "meio", "RM": "meio", "LW": "ataque", "RW": "ataque", "ST": "ataque"}
 
 
+
+def _rpt(role) -> str:
+    """Rodada 27o-b: nome da posição em minúsculas; posição vazia (NaN) não quebra a tela ("float has no lower")."""
+    if not isinstance(role, str) or not role.strip():
+        return "posição não informada"
+    from src.squad.formations import ROLE_PT
+
+    return str(ROLE_PT.get(role, role)).lower()
+
 def _names_sql(names: Sequence[str]) -> Tuple[str, list]:
     return ",".join("?" * len(names)), list(names)
 
@@ -551,11 +560,11 @@ def reasons(row: Dict[str, Any], slot_role: str, bench: pd.DataFrame, n_games: i
         share = round(100 * pos[slot_role] / tot) if tot else None
         src = row.get("origem_posicao") or ""
         if "Transfermarkt" in src and not row.get("titular_temporada"):
-            out.append(f"posição de cadastro: {ROLE_PT.get(slot_role, slot_role).lower()} (sem jogos recentes com escalação)")
+            out.append(f"posição de cadastro: {_rpt(slot_role)} (sem jogos recentes com escalação)")
         elif share is not None:
-            out.append(f"{ROLE_PT.get(slot_role, slot_role).lower()} em {share}% das vezes que começou jogando")
+            out.append(f"{_rpt(slot_role)} em {share}% das vezes que começou jogando")
     elif row.get("papel") and row["papel"] != slot_role:
-        out.append(f"adaptado: costuma jogar de {ROLE_PT.get(row['papel'], row['papel']).lower()}")
+        out.append(f"adaptado: costuma jogar de {_rpt(row['papel'])}")
     if row.get("gols") or row.get("assistencias"):
         out.append(f"{row.get('gols', 0)} gol(s) e {row.get('assistencias', 0)} assistência(s) na temporada")
     out.append(f"qualidade {row.get('qualidade')} · fase {row.get('fase')}")
@@ -593,13 +602,13 @@ def sector_weaknesses(info: Dict[str, Any], team: str) -> List[Dict[str, Any]]:
             per_game = len(g) / max(g["match_id"].nunique(), 1)
             if per_game <= 1.2 and k >= 3:
                 out.append({"setor": SECTOR.get(role, ""), "tipo": "instável",
-                            "texto": f"a posição de {ROLE_PT.get(role, role).lower()} não tem dono: {k} titulares diferentes "
+                            "texto": f"a posição de {_rpt(role)} não tem dono: {k} titulares diferentes "
                                      f"nos últimos {g['match_id'].nunique()} jogos ({', '.join(g['jogador'].unique()[:4])})",
                             "peso": k})
     cards = pl[pl["amarelos"] >= 2]
     for r in cards.itertuples():
         out.append({"setor": r.setor, "tipo": "cartões", "peso": r.amarelos,
-                    "texto": f"{r.nome} ({ROLE_PT.get(r.papel, r.papel or '').lower()}) levou {r.amarelos} amarelos nos "
+                    "texto": f"{r.nome} ({_rpt(r.papel)}) levou {r.amarelos} amarelos nos "
                              f"últimos jogos: atacar o 1x1 em cima dele"})
     return sorted(out, key=lambda d: -d["peso"])
 
@@ -683,7 +692,10 @@ def xi_for(info: Dict[str, Any], formation: Optional[str], mode: str = "provavel
         if r:
             p["porque"] = reasons(r, role, bench, G)
             if chem_note.get(i):
-                p["porque"] = (p["porque"] + " · " if p["porque"] else "") + chem_note[i]
+                if isinstance(p["porque"], list):          # rodada 27o-b: era list + str ("can only concatenate")
+                    p["porque"] = p["porque"] + [chem_note[i]]
+                else:
+                    p["porque"] = (p["porque"] + " · " if p["porque"] else "") + chem_note[i]
             p["destaques"] = (info.get("destaques") or {}).get(r["nome"])
         xi.append(p)
     return xi, form

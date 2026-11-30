@@ -8,6 +8,7 @@ from __future__ import annotations
 from src.data_hub.gender import comp_sql
 import hashlib
 import json
+from collections import Counter
 import math
 import re
 import sqlite3
@@ -3010,9 +3011,17 @@ def fix_club_leagues(universe: pd.DataFrame) -> pd.DataFrame:
         top = vc.sort_values(["k", "n"], ascending=[True, False]).drop_duplicates("k")
         mode = dict(zip(top["k"], top["l"]))
         share = dict(zip(top["k"], top["s"]))
+    # rodada 27o-b: a liga da TEMPORADA ATUAL pelos jogos (o cadastro do Transfermarkt ainda punha o Ceará e o Fortaleza
+    # na Série A em 2026, quando jogaram a Série B). Usa os últimos jogos dos atletas do clube: competição nacional (não
+    # copa) dos jogos pelo PRÓPRIO clube nos 300 dias antes do jogo mais recente dele; vale com ≥ 5 jogos.
+    current = current_season_leagues(u)
     new = liga.copy()
     for i in u.index:
         k = key[i]
+        cur = current.get(k.split("|")[0])
+        if cur:
+            new[i] = cur
+            continue
         m = mode.get(k)
         if not m:
             if cup[i] and liga[i]:
@@ -3926,7 +3935,10 @@ def merge_cross_source_duplicates(u: pd.DataFrame) -> pd.DataFrame:
     uj = d.get("ultimos_jogos", pd.Series(None, index=d.index)).to_dict()
     th = d.get("times_hist", pd.Series("", index=d.index)).to_dict()
     clube = d.get("clube", pd.Series("", index=d.index)).to_dict()
-    for e in d.index[fid.isna() & (mins > 0)]:
+    has_games = pd.Series({k: bool(_safe_str(v)) and _safe_str(v) not in ("[]", "nan") for k, v in
+                           d.get("ultimos_jogos", pd.Series(None, index=d.index)).to_dict().items()})
+    for e in d.index[fid.isna() & ((mins > 0) | has_games.reindex(d.index).fillna(False).astype(bool))]:
+        # rodada 27o-b: a linha do clube ANTIGO pode ter 0 min no ano (Kaiki saiu do Cruzeiro) — os jogos dela valem
         te = set(core[e].split())
         if not te:
             continue
@@ -3984,3 +3996,149 @@ def merge_cross_source_duplicates(u: pd.DataFrame) -> pd.DataFrame:
         prior.setdefault(i, []).extend(v)
     d["apelidos_core"] = pd.Series({i: "|".join(dict.fromkeys(v)) for i, v in prior.items()}).reindex(d.index)
     return d.drop(index=list(drop))
+
+
+# ================================================================================================ rodada 27o-b
+NICK = {"joe": "joseph", "dan": "daniel", "danny": "daniel", "ben": "benjamin", "tom": "thomas", "tommy": "thomas",
+        "alex": "alexander", "matt": "matthew", "mike": "michael", "sam": "samuel", "nick": "nicholas",
+        "chris": "christopher", "will": "william", "ed": "edward", "eddie": "edward", "jim": "james", "jamie": "james",
+        "andy": "andrew", "rob": "robert", "bob": "robert", "bobby": "robert", "steve": "steven", "tony": "anthony",
+        "zach": "zachary", "jake": "jacob", "josh": "joshua", "nico": "nicolas", "dani": "daniel", "pepe": "jose",
+        "fede": "federico", "max": "maximilian", "kike": "enrique", "nacho": "ignacio", "paco": "francisco"}
+
+
+def _tok(name: Any) -> List[str]:
+    return [re.sub(r"[^a-z0-9]", "", t) for t in player_core(_safe_str(name)).split() if re.sub(r"[^a-z0-9]", "", t)]
+
+
+def name_match(a: Any, b: Any) -> bool:
+    """Mesmo nome escrito de outro jeito: sem espaço/apóstrofo ("N'Dicka" × "Ndicka"), apelido de prenome ("Joe" ×
+    "Joseph", "Dan" × "Daniel"), ordem trocada ("Lee Kang-In" × "Kang-In Lee") ou um nome dentro do outro."""
+    ta, tb = _tok(a), _tok(b)
+    if not ta or not tb:
+        return False
+    if "".join(ta) == "".join(tb) or sorted(ta) == sorted(tb):
+        return True
+    if len(ta) >= 2 and len(tb) >= 2 and ta[-1] == tb[-1]:
+        fa, fb = NICK.get(ta[0], ta[0]), NICK.get(tb[0], tb[0])
+        if fa == fb or fa.startswith(fb) or fb.startswith(fa):
+            return True
+    sa, sb = set(ta), set(tb)
+    return (sa < sb or sb < sa) and len(min(sa, sb, key=len)) >= 2
+
+
+def merge_identity_gaps(u: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 27o-b — linhas com números (id da FotMob) mas sem idade/valor (Joseph Gomez, Dan Burn, Evan N'Dicka…)
+    e o cadastro do MESMO atleta escrito de outro jeito. Junta quando:
+      (a) mesmo clube + mesma família (goleiro × linha) + `name_match` + candidato ÚNICO no clube; ou
+      (b) cadastro em OUTRO clube (Transfermarkt ainda com o clube antigo) + nome idêntico RARO (só essas duas linhas
+          no mercado inteiro) + mesma família + idade/país compatíveis + os jogos da linha do cadastro terminam antes
+          dos jogos da linha com id começarem (transferência: Kaiki Cruzeiro → Como).
+    Ids diferentes do mesmo provedor nunca se juntam."""
+    if u is None or u.empty or "nome" not in u:
+        return u
+    d = u.copy()
+    fid = pd.to_numeric(d.get("fotmob_id", pd.Series(np.nan, index=d.index)), errors="coerce")
+    tid = d.get("transfermarkt_id", pd.Series(None, index=d.index)).map(_safe_str).replace({"nan": "", "None": ""})
+    age = pd.to_numeric(d.get("idade", pd.Series(np.nan, index=d.index)), errors="coerce")
+    fam = d.get("papel", pd.Series("", index=d.index)).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
+    club = d.get("clube", pd.Series("", index=d.index)).fillna("").astype(str).map(lambda c: team_core(c) if c.strip() else "")
+    nat = d.get("nacionalidade", pd.Series("", index=d.index)).map(_country_core)
+    core = d["nome"].map(player_core)
+    counts = core.value_counts().to_dict()
+    uj = d.get("ultimos_jogos", pd.Series(None, index=d.index)).to_dict()
+    need = d.index[fid.notna() & (age.isna() | (tid == ""))]
+    donors = d.index[fid.isna()]
+    by_club: Dict[str, List[Any]] = {}
+    for j in donors:
+        if club[j]:
+            by_club.setdefault(club[j], []).append(j)
+    by_core: Dict[str, List[Any]] = {}
+    for j in donors:
+        by_core.setdefault(core[j], []).append(j)
+    drop, aliases = set(), {}
+
+    def compatible(i, j) -> bool:
+        if fam[i] != fam[j]:
+            return False
+        if pd.notna(age[i]) and pd.notna(age[j]) and abs(age[i] - age[j]) > 1.2:
+            return False
+        if nat[i] and nat[j] and nat[i] != nat[j]:
+            return False
+        if tid[i] and tid[j] and tid[i] != tid[j]:
+            return False
+        return True
+
+    for i in need:
+        if i in drop:
+            continue
+        cands = [j for j in by_club.get(club[i], []) if j not in drop and compatible(i, j) and name_match(d.at[i, "nome"],
+                                                                                                        d.at[j, "nome"])]
+        if len(cands) != 1:
+            cands = []
+            rare = [j for j in by_core.get(core[i], []) if j not in drop and club[j] != club[i] and compatible(i, j)]
+            if len(rare) == 1 and counts.get(core[i], 0) == 2:
+                gi, gj = _games(uj.get(i)), _games(uj.get(rare[0]))
+                if gi and gj and max(t for t, _ in gj) <= min(t for t, _ in gi) + 15:
+                    cands = rare
+                elif not gj and (pd.notna(age[rare[0]]) or tid[rare[0]]):
+                    th = {x for x in _safe_str(d.at[i, "times_hist"]).split("|") if x} if "times_hist" in d else set()
+                    if club[rare[0]] in th:
+                        cands = rare
+        if len(cands) != 1:
+            continue
+        j = cands[0]
+        _absorb(d, i, j)
+        if core[j] != core[i]:
+            aliases.setdefault(i, []).append(core[j])
+        drop.add(j)
+    if not drop:
+        return u
+    if aliases:
+        prior = d.get("apelidos_core", pd.Series("", index=d.index)).fillna("").astype(str)
+        for i, v in aliases.items():
+            d.at[i, "apelidos_core"] = "|".join(dict.fromkeys([x for x in prior[i].split("|") if x] + v))
+    return d.drop(index=list(drop))
+
+
+def current_season_leagues(u: pd.DataFrame, min_games: int = 5, window_days: int = 300) -> Dict[str, str]:
+    """núcleo do clube → liga nacional da temporada atual, pelos jogos dos atletas pelo próprio clube."""
+    if u is None or u.empty or "ultimos_jogos" not in u or "clube" not in u:
+        return {}
+    try:
+        from src.scout.evaluation import canonical_league
+    except Exception:                                       # noqa: BLE001
+        def canonical_league(x):
+            return x
+    games: Dict[str, Dict[str, Tuple[int, str]]] = {}
+    for club, raw in zip(u["clube"].fillna("").astype(str), u["ultimos_jogos"]):
+        if not club or not isinstance(raw, str) or len(raw) < 5:
+            continue
+        cc = _tc_memo(club)
+        try:
+            lst = json.loads(raw)
+        except Exception:                                   # noqa: BLE001
+            continue
+        for g in lst if isinstance(lst, list) else []:
+            if not isinstance(g, dict):
+                continue
+            comp = _safe_str(g.get("competition_name"))
+            if not comp or is_cup_competition(comp) or _tc_memo(_safe_str(g.get("team_name"))) != cc:
+                continue
+            try:
+                t = date.fromisoformat(str(g.get("match_date"))[:10]).toordinal()
+            except ValueError:
+                continue
+            games.setdefault(cc, {})[f"{t}|{_safe_str(g.get('team_name'))}|{comp}"] = (t, comp)
+    out: Dict[str, str] = {}
+    for cc, gs in games.items():
+        if not gs:
+            continue
+        last = max(t for t, _ in gs.values())
+        recent = [canonical_league(c) for t, c in gs.values() if t >= last - window_days]
+        if not recent:
+            continue
+        top, n = Counter(recent).most_common(1)[0]
+        if n >= min_games and n >= .6 * len(recent):
+            out[cc] = top
+    return out

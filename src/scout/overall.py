@@ -154,7 +154,7 @@ REFERENCE_TARGETS.update({
 # deve mudar). Alvos de consenso para a correção de vieses (idade, liga, minutos, posição) — corrigem a escala do grupo
 REFERENCE_TARGETS.update({
     "Lucas Daniel Romero": 78, "Lucas Romero": 78, "Matheus Pereira": 81, "Kaio Jorge": 79, "Gerson": 78,
-    "Fabrício Bruno": 78, "Zé Lucas": 70, "Melk": 69, "Lorenzo": 65, "Pedro Morisco": 77, "Jonathan Jesus": 76,
+    "Fabrício Bruno": 78, "Zé Lucas": 70, "Melk": 69, "Lorenzo": 65, "Pedro Morisco": 77, "Jonathan Jesus": 79,
     "Agustín Giay": 76, "Vitor Roque": 78, "Danilo": 79, "Gabriel Bontempo": 78, "Breno Bidon": 76,
     "Vitão": 74, "Gustavo Henrique": 70, "Kaiki Bruno": 79, "Kaiki": 79, "Mauro Coronel": 72,
     "Rômulo": 72, "Gabriel Mec": 74, "Kauã Prates": 73,
@@ -179,6 +179,8 @@ REFERENCE_TARGETS.update({
     # rodada 27o: lista mundial do usuário (Douglas Luiz/Foden/Rabiot/Curtis Jones altos; Raphinha +2; Gabriel ≥ Saliba)
     "Douglas Luiz": 79, "Phil Foden": 85, "Adrien Rabiot": 81, "Curtis Jones": 78, "Raphinha": 91,
     "Gabriel|Arsenal": 88, "William Saliba": 87,
+    # rodada 27o-b: convocados da seleção principal, top 3 do Brasil na posição (pedido do usuário); Lautaro 87–88
+    "Otávio|Cruzeiro": 73, "Jonathan Jesus|Cruzeiro": 79, "Lautaro Martínez": 87,
 })
 POTENTIAL_TARGETS.update({"Melk": 84})
 REFERENCE_CEILINGS.update({"Daniel Batz": 73, "Alex Alves": 66})
@@ -214,11 +216,16 @@ def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFram
         if "|" in name:
             nm, cl = name.split("|", 1)
             c, k = player_core(nm), _tc(cl)
-            hit = [i for i in core.index[core == c] if club_core.get(i, "") == k]
-            if not hit and "apelidos_core" in d:
-                hit = [i for i in d.index if club_core.get(i, "") == k and
-                       c in str(d.at[i, "apelidos_core"] or "").split("|")]
-            return hit[:1] if len(hit) >= 1 and len(set(hit)) == 1 else []
+            in_club = [i for i in d.index if club_core.get(i, "") == k]
+            hit = [i for i in in_club if core.get(i) == c]
+            if "apelidos_core" in d:
+                hit += [i for i in in_club if c in str(d.at[i, "apelidos_core"] or "").split("|")]
+            # rodada 27o-b: "Otávio" também é o "Otavio Costa" do mesmo clube (nome contido); vale a linha que JOGA
+            hit += [i for i in in_club if set(c.split()) <= set(str(core.get(i, "")).split())]
+            hit = list(dict.fromkeys(hit))
+            if not hit:
+                return []
+            return [max(hit, key=lambda i: m12[i])]
         c = player_core(name)
         hit = core.index[core == c]
         if len(hit) == 0:

@@ -151,6 +151,15 @@ def squad_compare(row: Dict[str, Any], roster: pd.DataFrame, key: str) -> None:
     same = roster[roster["papel"] == role].copy()
     cand = pd.DataFrame([{"nome": row.get("nome"), "qualidade": row.get("qualidade"),
                           "potencial": row.get("potencial", row.get("potencial_teto")), "cand": True}])
+    try:                                  # rodada 27o-b: o próprio atleta não aparece duas vezes ("Otávio" × "Otávio Costa")
+        from src.scout.engine import name_match
+
+        al = set(str(row.get("apelidos_core") or "").split("|"))
+        same = same[~same["nome"].map(lambda n: name_match(n, row.get("nome")) or
+                                      __import__("src.data_lake.ids", fromlist=["player_core"]).player_core(str(n)) in al)]
+    except Exception:
+        pass
+    same = same.drop_duplicates("nome")
     same = same.assign(cand=False, potencial=same.get("potencial", same.get("potencial_teto")))
     t = pd.concat([same[["nome", "qualidade", "potencial", "cand"]], cand], ignore_index=True)
     t["q"] = pd.to_numeric(t["qualidade"], errors="coerce")

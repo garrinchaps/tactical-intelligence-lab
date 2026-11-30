@@ -123,3 +123,52 @@ def test_national_team_rows_only_players_country():
 
     f = pd.DataFrame({"clube": ["Barcelona", "Spain", "Brazil", "Spain U21"], "match_id": [1, 2, 3, 4]})
     assert set(_national_rows(f, "spain")["match_id"]) == {2, 4} and _national_rows(f, "").empty
+
+
+def test_identity_gaps_nicknames_and_rare_transfer():
+    from src.scout.engine import merge_identity_gaps, name_match
+
+    assert name_match("Joseph Gomez", "Joe Gomez") and name_match("Evan N'Dicka", "Evan Ndicka")
+    assert name_match("Lee Kang-In", "Kang-In Lee") and not name_match("Gabriel Jesus", "Gabriel Martinelli")
+    u = pd.DataFrame([
+        {"nome": "Joseph Gomez", "clube": "Liverpool", "papel": "CB", "fotmob_id": 1, "idade": None, "minutos_12m": 1411},
+        {"nome": "Joe Gomez", "clube": "Liverpool FC", "papel": "CB", "fotmob_id": None, "idade": 29, "transfermarkt_id": 9,
+         "valor_mercado_eur": 2e7, "minutos_12m": 0},
+        {"nome": "Kaiki", "clube": "Como", "papel": "LB", "fotmob_id": 2, "idade": None, "minutos_12m": 3892,
+         "ultimos_jogos": _games("Como", "2026-08-20")},
+        {"nome": "Kaiki", "clube": "Cruzeiro", "papel": "LB", "fotmob_id": None, "idade": 23, "transfermarkt_id": 7,
+         "valor_mercado_eur": 1.4e7, "minutos_12m": 0, "ultimos_jogos": _games("Cruzeiro", "2026-01-10", 12)},
+    ])
+    out = merge_identity_gaps(u)
+    assert len(out) == 2
+    g = out[out["nome"] == "Joseph Gomez"].iloc[0]
+    k = out[out["nome"] == "Kaiki"].iloc[0]
+    assert g["idade"] == 29 and k["idade"] == 23 and k["clube"] == "Como" and k["valor_mercado_eur"] == 1.4e7
+
+
+def test_find_player_name_variants(monkeypatch):
+    from src.scout import snapshot as S
+
+    u = pd.DataFrame([{"nome": "Kang-In Lee", "clube": "Paris Saint-Germain", "qualidade": 80, "minutos_12m": 1500},
+                      {"nome": "Gabriel", "clube": "Arsenal", "qualidade": 86, "minutos_12m": 3000},
+                      {"nome": "Gabriel", "clube": "Flamengo", "qualidade": 70, "minutos_12m": 2000}])
+    from src.data_lake.ids import player_core
+
+    u["_core"] = u["nome"].map(player_core)
+    monkeypatch.setattr(S, "cached_universe", lambda: u)
+    S._MEMO.clear()
+    assert S.find_player("lee kang in", ["Lee Kang-In"], "Atlético de Madrid")["qualidade"] == 80
+    assert S.find_player("magalhaes", ["Magalhães"], "Arsenal")["qualidade"] == 86
+    S._MEMO.clear()
+
+
+def test_club_league_follows_current_season():
+    from src.scout.engine import fix_club_leagues
+
+    gm = json.dumps([{"match_date": f"2026-0{m}-1{d}", "team_name": "Ceará", "competition_name": "Brasileirão Série B"}
+                     for m in range(4, 9) for d in range(2)] +
+                    [{"match_date": "2025-05-10", "team_name": "Ceará", "competition_name": "Brasileirão Série A"}])
+    u = pd.DataFrame([{"nome": "Melk", "clube": "Ceará", "clube_liga": "Brasileirão Série A", "ultimos_jogos": gm},
+                      {"nome": "Outro", "clube": "Ceará", "clube_liga": "Brasileirão Série A", "ultimos_jogos": "[]"}])
+    out = fix_club_leagues(u)
+    assert set(out["clube_liga"]) == {"Brasileirão Série B"}

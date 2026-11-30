@@ -92,7 +92,26 @@ def source_gap(what: str, source: Optional[str], hint: str = "", icon: str = "�
 
 
 def error_state(title: str, exc: Exception, hint: str = "") -> None:
-    empty_state(title, f"{type(exc).__name__}: {exc}", icon="⚠️", hint=hint, error=True)
+    """Rodada 27o-b: mostra ONDE o erro aconteceu (arquivo:linha) e grava o rastro em data/erros_tela.log — basta colar
+    na conversa para a correção ser direta."""
+    import traceback
+
+    where = ""
+    try:
+        tb = traceback.extract_tb(exc.__traceback__)
+        own = [f for f in tb if "site-packages" not in f.filename] or tb
+        if own:
+            f = own[-1]
+            where = f" · em {f.filename.replace(chr(92), '/').split('/src/')[-1]}:{f.lineno}"
+        from pathlib import Path
+
+        Path("data").mkdir(exist_ok=True)
+        with open("data/erros_tela.log", "a", encoding="utf-8") as fh:
+            fh.write(f"--- {title}\n" + "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-3000:] + "\n")
+    except Exception:
+        pass
+    empty_state(title, f"{type(exc).__name__}: {exc}{where}", icon="⚠️", hint=hint or
+                "O rastro completo foi salvo em data/erros_tela.log.", error=True)
 
 
 def metric_card(label: str, value, prov: Optional[ProvenanceRecord], badge_text: str = "", status: str = "neu",

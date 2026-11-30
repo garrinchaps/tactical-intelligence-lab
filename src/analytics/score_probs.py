@@ -124,7 +124,7 @@ def advance(m: np.ndarray, lh: float, la: float, agg_home: int = 0) -> Dict[str,
 def guess_kind(db, home_names, away_names, competition: str, kickoff: str) -> str:
     if first_leg(db, home_names, away_names, competition, kickoff):
         return "volta"
-    c = (competition or "").lower()
+    c = str(competition if isinstance(competition, str) else "").lower()
     return "unico" if any(w in c for w in CUP_WORDS) else "pontos"
 
 
