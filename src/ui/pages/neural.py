@@ -265,6 +265,14 @@ def _assistant_train_status() -> None:
         res = pd.DataFrame(stt["resultado"])
         st.success("Experimentos concluídos." + (" Uma versão nova foi promovida." if res["promoted"].any() else
                                                 " Nenhuma superou a versão em uso (ela continua)."))
+        st.markdown(
+            "**Como ler esta tabela:** cada linha é UMA rede treinada. *Experimento* = a arquitetura (A = 1 neurônio, B = 8 "
+            "neurônios…); *Tentativa* = repetição com outra semente; *Perda (prova)* = o erro nas perguntas separadas para "
+            "teste — **quanto MENOR, melhor**. *Promovida = sim* quer dizer que aquela rede errou menos que a que estava em "
+            "uso e passou a ser usada. ⚠️ Este módulo (escolher quais números mostrar) aprende com as respostas que você "
+            "avalia com 👍/👎 — com poucas avaliações a prova tem 1–2 perguntas e o número oscila muito (por isso às vezes "
+            "aparece '—'). O módulo que você controla de ponta a ponta, com milhares de exemplos, é o **🧭 Entender a "
+            "pergunta (rede neural)**.")
         styled_dataframe(res.rename(columns={"experimento": "Experimento", "tentativa": "Tentativa", "version": "Versão",
                                              "promoted": "Promovida", "acerto_1o_fato": "Acerto do 1º fato",
                                              "perda_validacao": "Perda (prova)", "reason": "Resultado"}),
@@ -418,7 +426,8 @@ def render(ctx=None) -> None:
     from src.ui.gate import is_owner
 
     parts = ["📚 A matéria aplicada", "🎓 Treinar a IA", "ℹ️ Sistema (informativo)"]
-    view = st.segmented_control("Parte", parts, default="📚 A matéria aplicada", key="bastidores_view2",
+    view = st.segmented_control("Parte", parts, default=None if "bastidores_view2" in st.session_state else
+                                "📚 A matéria aplicada", key="bastidores_view2",
                                 label_visibility="collapsed")
     if view == "🎓 Treinar a IA":                      # rodada 27n: tudo o que se treina, num lugar só
         _train_hub(ctx)
@@ -431,16 +440,17 @@ def render(ctx=None) -> None:
     render_course()
 
 
-TRAIN_PARTS = ["🧠 Treinar tudo", "🧭 Entender a pergunta", "💬 Respostas (guiado)", "✍️ Redação (modelo de linguagem)",
-               "🎯 Rede de perigo"]
+TRAIN_PARTS = ["🧭 Entender a pergunta (rede neural)", "🧠 Treinar tudo", "💬 Respostas (guiado)",
+               "✍️ Redação (modelo de linguagem)", "🎯 Rede de perigo"]
 
 
 def _train_hub(ctx=None) -> None:
     st.markdown("Cada módulo da IA tem a sua aba: **o que ele faz, como aprende, como treinar e como avaliar**. "
                 "\"Treinar tudo\" roda os módulos em sequência, em segundo plano, sem travar a tela.")
-    part = st.segmented_control("Módulo", TRAIN_PARTS, default=TRAIN_PARTS[0], key="bastidores_train_part",
+    part = st.segmented_control("Módulo", TRAIN_PARTS, default=None if "bastidores_train_part" in st.session_state
+                                else TRAIN_PARTS[0], key="bastidores_train_part",
                                 label_visibility="collapsed")
-    if part == "🧭 Entender a pergunta":
+    if part == "🧭 Entender a pergunta (rede neural)":
         from src.ui.pages.intent_view import render as render_intent
 
         render_intent()

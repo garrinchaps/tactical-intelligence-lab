@@ -1002,6 +1002,30 @@ Rodada 27n (30/11/2026, testes verdes — ver contagem no commit) — Assistente
   modelo (≈ 65, alvo da rodada 27b) está abaixo; `python -m src.tools.onde_esta "Lorenzo"` mostra os números.
 - Sites táticos (Instagram prancheta.ec etc.) continuam inacessíveis daqui — conteúdo colado pelo usuário pode virar exemplos.
 
+Rodada 27o (30/11/2026, 631 testes verdes) — IA que entende de verdade + controle total do treino + correções da lista:
+- ✅ Entender a pergunta: `lab_ai/intent_data.py` (gramática própria → ~4.500 perguntas com erros de digitação; nomes do
+  jogo viram marcadores xtimex/xjogadorx/xtecnicox; `REAL_TEST` = 46 perguntas reais do usuário NUNCA usadas no treino)
+  + `lab_ai/intent_nn.py` (rede neural do zero em NumPy: camadas/neurônios, ReLU/tanh/sigmoide, dropout, He/Xavier,
+  SGD/Momentum/Adam, η + decaimento, lote, épocas, paciência, L2, suavização de rótulos, pesos por classe, dimensão do
+  hashing, pistas; curvas por época, matriz de confusão, acerto por intenção; `diagnose`/`suggest_next` sugerem o próximo
+  experimento com o porquê; `genetic_search` = AG nos hiperparâmetros com população, gerações, torneio, cruzamento,
+  MUTAÇÃO e elitismo; treino em thread com status). Em uso fica quem acerta mais a prova real (rede 98% × Naive Bayes
+  93% na base de dev; antes 66%). 23 intenções (novas: resultado/pênaltis, anular jogador, o que o jogador poderia ter
+  feito melhor, por que fez os gols, comparar dois jogadores, ajuste tático por período). Bastidores › Treinar a IA ›
+  "🧭 Entender a pergunta (rede neural)" com 7 abas (Testar, Treinar com controle total, Resultado, AG, Histórico,
+  Ensinar, Como funciona); etapa no "Treinar tudo". Status com nova tentativa no Windows (PermissionError do .tmp).
+- ✅ Cérebro com LANCES: jogadores e nota do laboratório pelos lances (`ensure_players`, `match_ratings`) — "o Messi jogou
+  bem?" não dá mais "não encontrei"; disputa de pênaltis fora das finalizações (a França aparecia com 24 chutes e xG 5,9)
+  e lida como resultado (Argentina 4 x 2 nos pênaltis, campeã); gol de pênalti identificado; o chute do gol casa pelo
+  jogador e minuto (80' do Mbappé não é mais o pênalti do 79'); "maior defeito" conta pênaltis cometidos e vantagem
+  perdida; defesa pelos corredores dos chutes e dribles sofridos; padrões de jogada traduzidos.
+- ✅ Kaiki: a junção entre fontes olhava só os últimos 15 jogos (todos do Como × todos do Cruzeiro, nunca em comum) — agora
+  vale o histórico de clubes da linha com id sem choque de datas (`merge_cross_source_duplicates`). Otávio: referência
+  "Nome|Clube" pesa 90% (antes 60% → 65). Alvos: Douglas Luiz 79, Foden 85, Rabiot 81, Curtis Jones 78, Raphinha 91,
+  Gabriel|Arsenal 88. Fotografia v26 (`scout_v26`), identidade `r27o`.
+- ✅ Jogador › Jogos: jogos pela SELEÇÃO do país dele e jogos só com estatísticas (FotMob/ESPN) também aparecem.
+- Pendente: tela Escalação ainda com pior caso de 48 s no PC (`squad._squad`); medir de novo após esta versão.
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

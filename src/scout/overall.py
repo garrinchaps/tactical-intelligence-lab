@@ -176,11 +176,15 @@ REFERENCE_TARGETS.update({
     "Thiago Almada": 82, "Leandro Paredes": 82,
     # rodada 27n: nomes de uma palavra só, com o clube (sem risco de homônimo)
     "Otávio|Cruzeiro": 71, "Kaiki|Como": 77,
+    # rodada 27o: lista mundial do usuário (Douglas Luiz/Foden/Rabiot/Curtis Jones altos; Raphinha +2; Gabriel ≥ Saliba)
+    "Douglas Luiz": 79, "Phil Foden": 85, "Adrien Rabiot": 81, "Curtis Jones": 78, "Raphinha": 91,
+    "Gabriel|Arsenal": 88, "William Saliba": 87,
 })
 POTENTIAL_TARGETS.update({"Melk": 84})
 REFERENCE_CEILINGS.update({"Daniel Batz": 73, "Alex Alves": 66})
 
 ANCHOR_WEIGHT = .6      # peso da referência de consenso na nota final de quem está na lista (o resto = números dele)
+ANCHOR_WEIGHT_CLUB = .9  # rodada 27o: "Nome|Clube" é correção nominal do usuário (Otávio 65 → ~70 com 60% não chegava)
 
 
 def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFrame:
@@ -230,7 +234,8 @@ def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFram
         for i in rows_for(name):
             if pd.isna(q[i]) or abs(float(q[i]) - target) <= 1:
                 continue
-            q[i] = round((1 - ANCHOR_WEIGHT) * float(q[i]) + ANCHOR_WEIGHT * target)
+            w = ANCHOR_WEIGHT_CLUB if "|" in name else ANCHOR_WEIGHT
+            q[i] = round((1 - w) * float(q[i]) + w * target)
             src[i] = (src[i] + " · ajustada pela referência de consenso (lista de calibração)").strip(" ·")
     for name, cap in REFERENCE_CEILINGS.items():
         for i in rows_for(name):

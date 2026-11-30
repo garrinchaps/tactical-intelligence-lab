@@ -45,7 +45,7 @@ def player_summary(p: Dict[str, Any], team: str = "") -> str:
         if mins <= 20:
             head += " — pouco tempo em campo, então os números dizem pouco"
     if rating is not None:
-        head += f", nota {rating:.1f} da FotMob".replace(".", ",")
+        head += (f", nota {rating:.1f} " + str(p.get("fonte_nota") or "da FotMob")).replace(".", ",", 1)
     head += "."
     attack: List[str] = []
     g, a = _n(p.get("totalGoals")), _n(p.get("goalAssists"))
@@ -56,7 +56,7 @@ def player_summary(p: Dict[str, Any], team: str = "") -> str:
     sh = _n(p.get("totalShots"))
     if sh:
         on = _n(p.get("shotsOnTarget")) or 0
-        attack.append(f"{_i(sh)} finalização" + ("ões" if sh > 1 else "") + f" ({_i(on)} no gol)")
+        attack.append(f"{_i(sh)} " + ("finalizações" if sh > 1 else "finalização") + f" ({_i(on)} no gol)")
     if _n(p.get("xg")):
         attack.append(f"xG {_i(p.get('xg'))}")
     if _n(p.get("chances_created")):

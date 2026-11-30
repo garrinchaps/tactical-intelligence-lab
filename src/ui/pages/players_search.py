@@ -449,14 +449,19 @@ def render(_ctx=None) -> None:
                 from src.data_hub.player_resolver import merge_match_rows
 
                 pm = merge_match_rows(pm)
+            nat_key = _player_country((profile_scout or {}).get("nacionalidade"))
             if not pm.empty and "team_name" in pm:
                 # Nunca mantém partidas de nome homônimo sem um clube atual confirmado.
-                pm = (_same_club_rows(pm.rename(columns={"team_name": "clube"}), profile_club)
-                      .rename(columns={"clube": "team_name"}) if profile_club else pm.iloc[0:0])
+                # rodada 27o: jogos pela SELEÇÃO do país dele também ficam (Yamal pela Espanha)
+                full = pm.rename(columns={"team_name": "clube"})
+                same = _same_club_rows(full, profile_club) if profile_club else full.iloc[0:0]
+                pm = pd.concat([same, _national_rows(full, nat_key)]).drop_duplicates("match_id") \
+                    .rename(columns={"clube": "team_name"}) if profile_club else pm.iloc[0:0]
+            bg_all = _box_games(tuple(source_names), profile_club, _pv(profile_club), nat_key)
             if pm.empty:
                 # rodada 27e: sem jogos com lances, mostra os jogos com ESTATÍSTICAS dele (FotMob/ESPN) — antes a aba ficava
                 # vazia para quase todo jogador do Brasil
-                bg = _box_games(tuple(source_names), profile_club, _pv(profile_club))
+                bg = bg_all
                 if bg.empty:
                     empty_state("Nenhum jogo deste atleta com números na base", "", "🗓️",
                                 "Os jogos aparecem quando a FotMob/ESPN trazem os números por jogador da partida.")
@@ -484,6 +489,14 @@ def render(_ctx=None) -> None:
                     if b.button("Analisar →", key=f"pl_open_{r['match_id']}_{i}", width="stretch", type="primary"):
                         st.session_state["team_focus"] = r["team_name"]
                         nav.open_view("jogo", match_id=int(r["match_id"]))
+                # rodada 27o: os jogos que só têm ESTATÍSTICAS (FotMob/ESPN — seleção, Copa do Rei…) também aparecem
+                if not bg_all.empty:
+                    seen = {(str(d)[:10]) for d in pm["match_date"]}
+                    near = {str((pd.Timestamp(d) + pd.Timedelta(days=k)).date()) for d in seen for k in (-1, 0, 1)}
+                    rest = bg_all[~bg_all["match_date"].astype(str).str[:10].isin(near)]
+                    if not rest.empty:
+                        st.markdown(f"##### Outros jogos com estatísticas ({len(rest)}) — inclui seleção e copas")
+                        _box_games_view(rest)
     with t2:
         if t2.open is not False:          # rodada 27e: só monta a aba aberta (página mais rápida)
             try:
@@ -645,8 +658,26 @@ def dedupe_same_match(r: pd.DataFrame) -> pd.DataFrame:
     return d.loc[kept].drop(columns=["_rich"]).sort_values("match_date", ascending=False)
 
 
+def _player_country(nat) -> str:
+    try:
+        from src.squad.planner import _country_key
+
+        return _country_key(str(nat or "")) if nat and str(nat).lower() not in ("nan", "none") else ""
+    except Exception:                       # noqa: BLE001
+        return ""
+
+
+def _national_rows(frame: pd.DataFrame, country: str) -> pd.DataFrame:
+    """Rodada 27o: jogos pela seleção do PAÍS do atleta (sem país conhecido, nenhuma seleção — homônimo não entra)."""
+    if frame is None or frame.empty or not country or "clube" not in frame:
+        return frame.iloc[0:0] if frame is not None else pd.DataFrame()
+    from src.squad.planner import national_team_key as _ntk
+
+    return frame[frame["clube"].map(lambda x: _ntk(str(x or "")) == country)]
+
+
 @st.cache_data(show_spinner=False, ttl=6 * 3600, max_entries=200)
-def _box_games(names: tuple, club: str, version: str) -> pd.DataFrame:
+def _box_games(names: tuple, club: str, version: str, country: str = "") -> pd.DataFrame:
     """Jogos do atleta com números por jogador (FotMob/ESPN), dos últimos 3 anos, só do clube pedido (homônimo de
     outro clube não entra) e sem repetir a mesma partida de duas fontes."""
     import json
@@ -672,9 +703,7 @@ def _box_games(names: tuple, club: str, version: str) -> pd.DataFrame:
     if club:
         same = _same_club_rows(r, club)
         try:
-            from src.squad.planner import national_team_key as _ntk
-
-            nat = r[r["clube"].map(lambda x: bool(_ntk(str(x or ""))))]       # jogos pela seleção também contam
+            nat = _national_rows(r, country)                    # jogos pela seleção DO PAÍS dele também contam
         except Exception:
             nat = r.iloc[0:0]
         r = pd.concat([same, nat]).drop_duplicates("match_id") if not same.empty else r

@@ -47,6 +47,13 @@ INTENTS: Dict[str, str] = {
     "formacao": "Esquema, desenho tático, formação",
     "calendario": "Quando é o próximo jogo / calendário",
     "veredito": "Continuação: detalhe isso, explique melhor, dê um veredito, e o outro time?",
+    # rodada 27o
+    "jogador_melhorar": "O que um jogador poderia ter feito melhor / onde errou",
+    "jogador_gols": "Por que/como um jogador marcou (tantos) gols",
+    "anular_jogador": "Como anular/parar/marcar um jogador",
+    "comparar_jogadores": "Comparar dois jogadores no jogo",
+    "resultado": "Quem ganhou, placar final, campeão, pênaltis",
+    "ajuste_tatico": "Mudança tática num momento (2º tempo, prorrogação, depois do gol)",
 }
 
 SEED: List[Tuple[str, str]] = [
@@ -251,7 +258,10 @@ def add_example(question: str, intent: str) -> None:
 
 
 def dataset() -> List[Tuple[str, str]]:
-    return list(SEED) + user_examples()
+    """Rodada 27o: ~4.500 perguntas geradas pela gramática (intent_data) + os exemplos escritos + os ensinados."""
+    from src.intelligence.lab_ai.intent_data import generate
+
+    return generate() + list(SEED) + user_examples()
 
 
 def train(alphas: Sequence[float] = (0.1, 0.25, 0.5, 1.0), val_frac: float = 0.2, seed: int = 11) -> Dict[str, Any]:
@@ -284,11 +294,18 @@ def train(alphas: Sequence[float] = (0.1, 0.25, 0.5, 1.0), val_frac: float = 0.2
         if p != y:
             errors.append({"pergunta": q, "certo": y, "previsto": p})
     final = NaiveBayes(best["alpha"]).fit(tr + va)        # campeão com tudo, depois de escolher α
+    from src.intelligence.lab_ai.intent_data import REAL_TEST, mask
+    from src.intelligence.lab_ai.intent_nn import _REAL_NAMES as _RN
+
+    _rp = [final.predict(mask(q_, _RN["teams"], _RN["players"], _RN["coaches"]))[0] for q_, _ in REAL_TEST]
+    acc_real = round(sum(a == y_ for a, (_, y_) in zip(_rp, REAL_TEST)) / len(REAL_TEST), 4)
+    erros_real = [{"pergunta": q_, "certo": y_, "previsto": a} for a, (q_, y_) in zip(_rp, REAL_TEST) if a != y_]
     prev = info()
     promoted = prev is None or best["acerto_validacao"] >= prev.get("acerto_validacao", 0) - 1e-9 or \
         prev.get("exemplos") != len(data)
     res = {"alpha": best["alpha"], "acerto_treino": best["acerto_treino"], "acerto_validacao": best["acerto_validacao"],
            "exemplos": len(data), "exemplos_seus": len(user_examples()), "intencoes": len(by), "grade": grid,
+           "acerto_real": acc_real, "erros_real": erros_real,
            "confusao": {y: dict(c) for y, c in conf.items()}, "erros_validacao": errors[:30], "promovido": promoted,
            "quando": time.strftime("%Y-%m-%d %H:%M:%S"),
            "pistas": {y: final.top_features(y, 6) for y in labels if y in final.counts}}
@@ -331,8 +348,29 @@ def model() -> NaiveBayes:
     return m
 
 
-def classify(question: str) -> Tuple[str, float, Dict[str, float]]:
-    return model().predict(question)
+def classify(question: str, teams=(), players=(), coaches=()) -> Tuple[str, float, Dict[str, float]]:
+    """Rodada 27o: troca os nomes do jogo por marcadores e usa o modelo EM USO — a rede neural campeã quando ela
+    acerta mais a prova real que o Naive Bayes; senão o Naive Bayes."""
+    from src.intelligence.lab_ai import intent_nn as NN
+    from src.intelligence.lab_ai.intent_data import mask
+
+    q = mask(question, teams, players, coaches)
+    if in_use() == "rede":
+        r = NN.predict(q)
+        if r is not None:
+            return r
+    return model().predict(q)
+
+
+def in_use() -> str:
+    """'rede' ou 'naive_bayes' — quem acerta mais a PROVA REAL (perguntas do usuário nunca vistas no treino)."""
+    from src.intelligence.lab_ai import intent_nn as NN
+
+    nn = NN.champion_meta()
+    nb = info() or {}
+    if nn and (nn.get("acerto_real") or 0) >= (nb.get("acerto_real") or 0):
+        return "rede"
+    return "naive_bayes"
 
 
 def history(last: int = 30) -> List[Dict[str, Any]]:

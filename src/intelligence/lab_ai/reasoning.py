@@ -68,6 +68,8 @@ class Game:
     lineups: pd.DataFrame = field(default_factory=pd.DataFrame)
     has_events: bool = False
     pt: Callable[[str], str] = lambda x: x
+    shootout: List[Dict[str, Any]] = field(default_factory=list)      # rodada 27o: disputa de pênaltis (lances)
+    events: Optional[pd.DataFrame] = None                              # rodada 27o: lances do jogo (quando há)
 
     @property
     def teams(self) -> List[str]:
@@ -182,14 +184,25 @@ def build_game(meta: Dict[str, Any], df: Optional[pd.DataFrame], box: Optional[D
                 g.extra = json.loads(row[0]) if row and row[0] else {}
         except Exception:
             pass
+    if g.has_events:
+        g.events = df
+        try:
+            per = pd.to_numeric(df.get("period"), errors="coerce")
+            so = df[(df["type_name"] == "Shot") & (per == 5)]
+            g.shootout = [{"team": r.team_name, "player": getattr(r, "player_name", None),
+                           "gol": getattr(r, "shot_outcome_name", None) == "Goal"} for r in so.itertuples(index=False)]
+        except Exception:
+            g.shootout = []
     if g.shots.empty and g.has_events:
-        s = df[df["type_name"] == "Shot"]
+        # rodada 27o: a disputa de pênaltis (período 5) NÃO é finalização de jogo — antes inflava chutes e xG
+        s = df[(df["type_name"] == "Shot") & (pd.to_numeric(df.get("period"), errors="coerce").fillna(1) <= 4)]
         if not s.empty:
             g.shots = pd.DataFrame({"team_name": s["team_name"], "player_name": s.get("player_name"), "minute": s["minute"],
                                     "x": s["x"], "y": s["y"],
                                     "xg": pd.to_numeric(s.get("shot_statsbomb_xg"), errors="coerce"),
                                     "outcome": s.get("shot_outcome_name"), "situation": s.get("play_pattern_name"),
-                                    "shot_type": s.get("shot_body_part_name")})
+                                    "shot_type": s.get("shot_body_part_name"),
+                                    "kind": s.get("shot_type_name") if "shot_type_name" in s else None})
     return g
 
 
@@ -1299,7 +1312,11 @@ def r_story(g: Game, q: str, focus: str) -> Answer:
 
 
 SIT = {"RegularPlay": "jogada trabalhada", "FastBreak": "contra-ataque", "SetPiece": "bola parada",
-       "FromCorner": "escanteio", "Penalty": "pênalti", "FreeKick": "falta direta", "ThrowInSetPiece": "lateral"}
+       "FromCorner": "escanteio", "Penalty": "pênalti", "FreeKick": "falta direta", "ThrowInSetPiece": "lateral",
+       # rodada 27o: padrões de jogada do StatsBomb (lances)
+       "Regular Play": "jogada trabalhada", "From Counter": "contra-ataque", "From Corner": "escanteio",
+       "From Free Kick": "falta", "From Throw In": "lateral", "From Goal Kick": "tiro de meta",
+       "From Keeper": "saída do goleiro", "From Kick Off": "saída de bola", "Other": ""}
 
 
 def r_advice(g: Game, q: str, focus: str) -> Answer:

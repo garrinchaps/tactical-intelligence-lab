@@ -147,7 +147,17 @@ def train_all(db, progress: Optional[Callable[[str], None]] = None, heavy: bool 
         return (f"{'PROMOVIDO' if r['promovido'] else 'mantido'} · acerto na prova {100 * r['acerto_validacao']:.0f}% "
                 f"({r['exemplos']} exemplos, {r['exemplos_seus']} ensinados por você) · α {r['alpha']}")
 
-    step("Assistente — entender a pergunta (intenções)", intents)
+    def intents_nn() -> str:
+        from src.intelligence.lab_ai import intent_nn as NN
+
+        sug = NN.suggest_next()
+        r = NN.train_once(sug["params"])
+        return (f"{'PROMOVIDA' if r['promovida'] else 'mantida a anterior'} · prova real {100 * (r['acerto_real'] or 0):.0f}% "
+                f"· validação {100 * (r['acerto_validacao'] or 0):.0f}% · camadas {r['params']['camadas']} "
+                f"({sug['porques'][-1]})")
+
+    step("Assistente — entender a pergunta (Naive Bayes, comparação)", intents)
+    step("Assistente — entender a pergunta (rede neural, parâmetros sugeridos pela IA)", intents_nn)
     step("Assistente — modelo de linguagem (redação)", language_model)
     step("Assistente — seletor de fatos (👍/👎)", selector)
     if heavy:
@@ -175,8 +185,10 @@ def train_status() -> Optional[Dict[str, Any]]:
 def _write_status(d: Dict[str, Any]) -> None:
     STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = STATUS_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(STATUS_PATH)
+    tmp.write_text(json.dumps(d, ensure_ascii=False, default=str), encoding="utf-8")
+    from src.intelligence.lab_ai.intent_nn import _replace     # rodada 27o: "Acesso negado" no Windows → tenta de novo
+
+    _replace(tmp, STATUS_PATH)
 
 
 def start_background(db, heavy: bool = False) -> bool:

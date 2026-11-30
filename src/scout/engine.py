@@ -3924,6 +3924,8 @@ def merge_cross_source_duplicates(u: pd.DataFrame) -> pd.DataFrame:
     drop, aliases = set(), {}
     gcache: Dict[Any, Any] = {}
     uj = d.get("ultimos_jogos", pd.Series(None, index=d.index)).to_dict()
+    th = d.get("times_hist", pd.Series("", index=d.index)).to_dict()
+    clube = d.get("clube", pd.Series("", index=d.index)).to_dict()
     for e in d.index[fid.isna() & (mins > 0)]:
         te = set(core[e].split())
         if not te:
@@ -3954,6 +3956,20 @@ def merge_cross_source_duplicates(u: pd.DataFrame) -> pd.DataFrame:
                 gcache[p] = _games(uj.get(p))
             if _shared_games(ge, gcache[p]) >= max(2, .5 * len(ge)):
                 ok.append(p)
+        if not ok:
+            # rodada 27o: TRANSFERÊNCIA — os "últimos 15 jogos" de cada linha são de clubes diferentes (Kaiki: 15 pelo
+            # Como × 15 pelo Cruzeiro), então nunca há jogo em comum. Vale o HISTÓRICO de clubes da linha com id: se só
+            # um candidato já jogou pelo clube da linha sem id, e nunca jogou por outro clube nas mesmas datas, é ele.
+            ce = _tc_memo(_safe_str(clube.get(e)))
+            if ce:
+                lo, hi = min(t for t, _ in ge), max(t for t, _ in ge)
+                for p in cands:
+                    hist = {x for x in _safe_str(th.get(p)).split("|") if x}
+                    if ce not in hist:
+                        continue
+                    clash = any(lo <= t <= hi and tc and tc != ce for t, tc in gcache[p])
+                    if not clash:
+                        ok.append(p)
         if len(ok) != 1:
             continue
         p = ok[0]

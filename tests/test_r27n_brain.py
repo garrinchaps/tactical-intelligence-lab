@@ -47,13 +47,19 @@ def _iso(tmp_path, monkeypatch):
     monkeypatch.setattr(I, "HISTORY_PATH", tmp_path / "h.jsonl")
     monkeypatch.setattr(I, "EXAMPLES_PATH", tmp_path / "e.jsonl")
     I._MEMO.clear()
+    from src.intelligence.lab_ai import intent_nn as NN
+
+    for k, v in (("DIR", tmp_path / "nn"), ("HIST", tmp_path / "nn" / "h.jsonl"), ("CHAMP", tmp_path / "nn" / "c.npz"),
+                 ("CHAMP_META", tmp_path / "nn" / "c.json"), ("STATUS", tmp_path / "nn" / "s.json")):
+        monkeypatch.setattr(NN, k, v)
+    NN._MEMO.clear()
     return I
 
 
 def test_intent_classifier_understands_user_questions(tmp_path, monkeypatch):
     I = _iso(tmp_path, monkeypatch)
     res = I.train()
-    assert res["acerto_validacao"] >= .6 and res["exemplos"] >= 150
+    assert res["acerto_validacao"] >= .8 and res["exemplos"] >= 3000 and res["acerto_real"] >= .85
     cases = {"quem fez o gol e em que minuto da partida": "gols",
              "onde o esztudiantes deveria ter ido melhor?": "erros_time",
              "onde o palmeiras marcava pior?": "defesa_fragil",

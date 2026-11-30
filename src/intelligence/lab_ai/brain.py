@@ -120,8 +120,7 @@ def h_goals(g: Game, q: str, team: str, memory) -> Optional[str]:
                 f"minuto dos gols.")
     s = g.shots if g.shots is not None else pd.DataFrame()
     rows, sh, sa = [], 0, 0
-    SIT = {"RegularPlay": "jogada trabalhada", "FastBreak": "contra-ataque", "SetPiece": "bola parada",
-           "FromCorner": "escanteio", "Penalty": "pênalti", "FreeKick": "falta", "ThrowInSetPiece": "lateral"}
+    SIT = R.SIT
     for e in goals:
         if e.get("team") == g.home:
             sh += 1
@@ -138,15 +137,29 @@ def h_goals(g: Game, q: str, team: str, memory) -> Optional[str]:
             if "outcome" in hit:
                 hit = hit[hit["outcome"].astype(str).str.contains("Goal|Gol", case=False, na=False)] if \
                     hit["outcome"].astype(str).str.contains("Goal|Gol", case=False, na=False).any() else hit
+            if "player_name" in hit and e.get("player") and (hit["player_name"] == e.get("player")).any():
+                hit = hit[hit["player_name"] == e.get("player")]
+            if not hit.empty:                        # rodada 27o: o chute do MESMO minuto (79' pênalti × 80' voleio)
+                dmin = (pd.to_numeric(hit["minute"], errors="coerce") - (_f(e.get("minute")) or 0)).abs()
+                hit = hit.loc[dmin.sort_values(kind="stable").index]
+                used = getattr(g, "_used_shots", set())
+                free = [i for i in hit.index if i not in used]
+                hit = hit.loc[free] if free else hit
+                g._used_shots = used | {hit.index[0]}
             if not hit.empty:
                 h = hit.iloc[0]
                 sit = SIT.get(str(h.get("situation") or ""), "")
-                body = {"Header": "de cabeça", "LeftFoot": "de pé esquerdo", "RightFoot": "de pé direito"}.get(
+                if str(h.get("kind") or "") == "Penalty" or str(h.get("situation") or "") == "Penalty":
+                    sit = "pênalti"
+                elif str(h.get("kind") or "") == "Free Kick":
+                    sit = "cobrança de falta direta"
+                body = {"Header": "de cabeça", "LeftFoot": "de pé esquerdo", "RightFoot": "de pé direito",
+                        "Head": "de cabeça", "Left Foot": "de pé esquerdo", "Right Foot": "de pé direito"}.get(
                     str(h.get("shot_type") or ""), "")
                 xg = _f(h.get("xg"))
                 inside = _f(h.get("x")) is not None and _f(h.get("x")) >= 102
-                extra = ", ".join(x for x in (sit, body, "de dentro da área" if inside else ("de fora da área" if _f(h.get("x"))
-                                                                                            else ""),
+                extra = ", ".join(x for x in (sit, body, "" if sit == "pênalti" else ("de dentro da área" if inside else (
+                    "de fora da área" if _f(h.get("x")) else "")),
                                               f"chance de {xg * 100:.0f}% (xG {fmt(xg)})" if xg is not None else "") if x)
                 if extra:
                     bits.append(extra)
@@ -166,6 +179,8 @@ def find_player(g: Game, q: str) -> Tuple[Optional[pd.Series], List[str], List[s
     lu = g.lineups
     if lu is not None and not lu.empty:
         names += [n for n in lu["player_name"].dropna().astype(str) if n not in names]
+    if g.events is not None and "player_name" in g.events:
+        names += [n for n in g.events["player_name"].dropna().astype(str).unique() if n not in names]
     words = [w for w in re.sub(r"[^a-z ]", " ", _fold(q)).split() if len(w) >= 3 and w not in STOP]
     tnames = {w for t in g.teams for w in re.sub(r"[^a-z ]", " ", _fold(t) + " " + _fold(g.pt(t))).split()}
     words = [w for w in words if not any(_sim(w, t) >= .8 for t in tnames)]
@@ -210,13 +225,13 @@ def h_player(g: Game, q: str, team: str, memory) -> Optional[str]:
     from src.intelligence.player_line import player_summary
 
     d = {k: v for k, v in row.to_dict().items() if not (isinstance(v, float) and pd.isna(v))}
-    d.update(jogador=name, minutos=d.get("minutes"), nota=d.get("rating"))
+    d.update(jogador=name, minutos=d.get("minutes"), nota=d.get("rating"), fonte_nota=_rating_src(g))
     txt = player_summary(d, g.pt(str(row.get("team") or "")))
     tp = _players(g, row.get("team"))
     tp = tp[tp["minutes"].fillna(0) >= 20].dropna(subset=["rating"]).sort_values("rating", ascending=False)
     if not tp.empty and name in set(tp["player"]):
         pos = list(tp["player"]).index(name) + 1
-        txt += f"\n\n_Na nota da fonte, foi o {pos}º de {len(tp)} do {g.pt(str(row.get('team')))} com 20+ minutos._"
+        txt += f"\n\n_Na nota ({_rating_src(g)}), foi o {pos}º de {len(tp)} do {g.pt(str(row.get('team')))} com 20+ minutos._"
     return txt
 
 
@@ -237,11 +252,11 @@ def h_best(g: Game, q: str, team: str, memory) -> Optional[str]:
     from src.intelligence.player_line import player_summary
 
     d = {k: v for k, v in top.to_dict().items() if not (isinstance(v, float) and pd.isna(v))}
-    d.update(jogador=top["player"], minutos=d.get("minutes"), nota=d.get("rating"))
+    d.update(jogador=top["player"], minutos=d.get("minutes"), nota=d.get("rating"), fonte_nota=_rating_src(g))
     return (f"**Resposta direta:** {'o pior' if worst else 'o melhor'} em campo pela nota foi **{top['player']}** "
             f"({g.pt(top['team'])}, {fmt(top['rating'], 1)}).\n\n**Ranking:**\n" + "\n".join(f"- {r}" for r in rows)
             + "\n\n" + player_summary(d, g.pt(top["team"]))
-            + "\n\n_Limite: nota da fonte (FotMob), só quem jogou 20+ minutos._")
+            + f"\n\n_Limite: {_rating_src(g)}, só quem jogou 20+ minutos._")
 
 
 # ------------------------------------------------------------------------------------------------- comparações do time
@@ -329,6 +344,20 @@ def h_errors(g: Game, q: str, team: str, memory) -> Optional[str]:
         return None
     o = g.other(team)
     res = "venceu" if g.winner == team else ("perdeu" if g.winner == o else "empatou")
+    extra = []
+    sh = g.shots
+    if sh is not None and not sh.empty and "kind" in sh:
+        pens = sh[(sh["team_name"] == o) & sh["kind"].astype(str).eq("Penalty")]
+        if len(pens):
+            extra.append((3.5, f"cometeu {len(pens)} pênalti(s) — {int(pens['outcome'].astype(str).eq('Goal').sum())} "
+                               f"viraram gol do rival"))
+    try:
+        stt = R.game_state(g)
+        if stt["lead"].get(team, 0) >= 20 and g.winner != team:
+            extra.append((3, f"ficou ~{stt['lead'][team]:.0f} min na frente e não segurou a vantagem"))
+    except Exception:
+        pass
+    d = sorted(extra + d, key=lambda x: -x[0])
     nums = [x for _, x in d[:6]]
     reading = []
     cg = _conceded_goals(g, team)
@@ -336,7 +365,7 @@ def h_errors(g: Game, q: str, team: str, memory) -> Optional[str]:
         reading.append("Gols sofridos: " + "; ".join(cg) + ".")
     lows = _low_players(g, team)
     if lows:
-        reading.append("Atuações mais baixas (nota da fonte, 45+ min): " + "; ".join(lows) + ".")
+        reading.append(f"Atuações mais baixas ({_rating_src(g)}, 45+ min): " + "; ".join(lows) + ".")
     main = d[0][1].split(":")[0] if d else "detalhes do jogo"
     direct = (f"{g.pt(team)} {res} ({g.score()}) e o que mais pesou contra foi **{main}**"
               + (f", seguido de {d[1][1].split(':')[0]}" if len(d) > 1 else "") + ".")
@@ -401,21 +430,39 @@ def weak_defense(g: Game, team: str) -> Tuple[List[str], List[str], List[str]]:
                            f"do meio da área — zagueiros e volantes não fecharam o corredor central.")
             how.append("Atacar por dentro: passe vertical para o atacante entre os zagueiros e chegada do meia na meia-lua.")
     sides = _attack_sides(g, o)
+    if not sides and g.has_events and g.shots is not None and not g.shots.empty:   # rodada 27o: corredor pelos lances
+        a = g.shots[g.shots["team_name"] == o]
+        y = pd.to_numeric(a.get("y"), errors="coerce").dropna()
+        if len(y) >= 4:
+            vc = y.map(_lane).value_counts(normalize=True) * 100
+            sides = {k: float(vc.get(k, 0)) for k in ("esquerda", "meio", "direita")}
     if sides:
         lado = max(sides, key=sides.get)
         nums.append(f"Por onde {g.pt(o)} atacou: esquerda {fmt(sides['esquerda'], 0)}% · meio {fmt(sides['meio'], 0)}% · "
                     f"direita {fmt(sides['direita'], 0)}%")
-        if sides[lado] >= 40:
-            lado_def = {"esquerda": "direito", "direita": "esquerdo", "meio": "central"}[lado]
+        wide = {k: v for k, v in sides.items() if k != "meio"}
+        wl = max(wide, key=wide.get)
+        if sides[lado] >= 40 and lado != "meio":
+            lado_def = {"esquerda": "direito", "direita": "esquerdo"}[lado]
             reading.append(f"O lado mais atacado foi a **{lado}** de {g.pt(o)} — o setor **{lado_def}** da defesa de "
                            f"{g.pt(team)} ({sides[lado]:.0f}% das ações de ataque).")
             how.append(f"Sobrecarregar a {lado}: lateral + ponta + meia do mesmo lado para criar 2 contra 1 sobre o "
                        f"lateral {lado_def} deles.")
+        elif lado == "meio" and wide[wl] >= 1.6 * max(1.0, min(wide.values())):
+            lado_def = {"esquerda": "direito", "direita": "esquerdo"}[wl]
+            reading.append(f"O ataque de {g.pt(o)} foi sobretudo por dentro ({sides['meio']:.0f}%); entre os lados, a "
+                           f"**{wl}** dele rendeu mais — setor **{lado_def}** da defesa de {g.pt(team)}.")
     if g.has("crosses_accurate") and g.v("crosses_accurate", o) >= 5:
         nums.append(f"Cruzamentos certos de {g.pt(o)}: {fmt(g.v('crosses_accurate', o), 0)}")
     if g.has("aerials_won") and g.v("aerials_won", o) > g.v("aerials_won", team):
         nums.append(f"Duelos aéreos: {g.pt(o)} {fmt(g.v('aerials_won', o), 0)} × {fmt(g.v('aerials_won', team), 0)}")
         how.append("Bola alta na área e na segunda trave: perderam no alto.")
+    if g.events is not None and "player_name" in g.events:
+        dpe = g.events[(g.events["type_name"] == "Dribbled Past") & (g.events["team_name"] == team)]
+        if len(dpe) >= 2:
+            vc = dpe["player_name"].value_counts().head(3)
+            reading.append("Quem mais foi driblado (lances): " + "; ".join(f"{k} {v}x" for k, v in vc.items()) + ".")
+            how.append(f"Buscar o 1 contra 1 em cima de {vc.index[0]}.")
     p = _players(g, team)
     if not p.empty and "dribbled_past" in p:
         dp = p.assign(dp=_num(p, "dribbled_past")).sort_values("dp", ascending=False)
@@ -450,6 +497,9 @@ def h_weak_defense(g: Game, q: str, team: str, memory) -> Optional[str]:
     md = _block(direct, nums, reading[1:] if reading else [])
     if how:
         md += "\n\n**Como o rival poderia ter explorado mais:**\n" + "\n".join(f"- {h}" for h in how)
+    if g.has_events:
+        return md + "\n\n_Limite: pelos lances (chutes, corredores, dribles sofridos); a linha de cada defensor sem bola " \
+                    "não é medida._"
     return md + ("\n\n_Limite: corredores e mapa de chutes da fonte; sem lances com coordenadas não medimos a linha de "
                  "cada defensor._")
 
@@ -797,23 +847,457 @@ def h_formation(g, q, team, memory):
     return R.r_formation(g, _fold(q), team)
 
 
+# ================================================================================================ rodada 27o
+def _rating_src(g: Game) -> str:
+    return "nota do laboratório, pelos lances" if getattr(g, "_lab_rating", False) else "nota da fonte (FotMob)"
+
+
+EV_MAP = {"equipe": "team", "jogador": "player", "minutos": "minutes", "nota": "rating", "gols": "totalGoals",
+          "assistencias": "goalAssists", "finalizacoes": "totalShots", "finalizacoes_no_alvo": "shotsOnTarget",
+          "xg": "xg", "passes_decisivos": "chances_created", "passes_certos": "accurate_passes",
+          "passes": "accurate_passes_total", "dribles": "dribbles_succeeded", "toques": "touches",
+          "perdas_de_posse": "dispossessed", "desarmes": "matchstats.headers.tackles", "interceptacoes": "interceptions",
+          "recuperacoes": "recoveries", "faltas_cometidas": "foulsCommitted", "faltas_sofridas": "was_fouled",
+          "posicao": "position"}
+
+
+def ensure_players(g: Game) -> None:
+    """Jogo com LANCES não traz a tabela por jogador da FotMob: monta a mesma tabela pelos lances (nota do laboratório)."""
+    if (g.players is not None and not g.players.empty) or g.events is None:
+        return
+    try:
+        from src.metrics.player_rating import match_ratings
+
+        t = match_ratings(g.events)
+    except Exception:
+        return
+    if t is None or t.empty:
+        return
+    g.players = t.rename(columns=EV_MAP)
+    g._lab_rating = True
+
+
+def all_names(g: Game) -> List[str]:
+    names: List[str] = []
+    if g.players is not None and not g.players.empty:
+        names += list(g.players["player"].dropna().astype(str))
+    if g.lineups is not None and not g.lineups.empty and "player_name" in g.lineups:
+        names += list(g.lineups["player_name"].dropna().astype(str))
+    if g.events is not None and "player_name" in g.events:
+        names += list(g.events["player_name"].dropna().astype(str).unique())
+    return list(dict.fromkeys(names))
+
+
+def coaches(g: Game) -> List[str]:
+    lu = g.lineups
+    if lu is None or lu.empty or "coach" not in lu:
+        return []
+    return [str(c) for c in lu["coach"].dropna().unique() if str(c).strip()]
+
+
+def players_in(g: Game, q: str) -> List[str]:
+    """Todos os jogadores citados na pergunta (na ordem), tolerando erro de digitação e nome curto ('messi')."""
+    words = [w for w in re.sub(r"[^a-z ]", " ", _fold(q)).split() if len(w) >= 3 and w not in STOP]
+    tnames = {w for t in g.teams for w in re.sub(r"[^a-z ]", " ", _fold(t) + " " + _fold(g.pt(t))).split()}
+    words = [w for w in words if not any(_sim(w, t) >= .8 for t in tnames)]
+    out = []
+    for w in words:
+        best, sc = None, 0.0
+        for n in all_names(g):
+            for x in re.sub(r"[^a-z ]", " ", _fold(n)).split():
+                if len(x) >= 3:
+                    v = _sim(w, x)
+                    if v > sc:
+                        best, sc = n, v
+        if best and sc >= .8 and best not in out:
+            out.append(best)
+    return out
+
+
+def _pteam(g: Game, name: str) -> Optional[str]:
+    p = _players(g)
+    if not p.empty and (p["player"] == name).any():
+        return str(p.loc[p["player"] == name, "team"].iloc[0])
+    if g.events is not None and "player_name" in g.events:
+        t = g.events.loc[g.events["player_name"] == name, "team_name"].dropna()
+        if not t.empty:
+            return str(t.mode().iloc[0])
+    lu = g.lineups
+    if lu is not None and not lu.empty and (lu["player_name"] == name).any():
+        return str(lu.loc[lu["player_name"] == name, "team_name"].iloc[0])
+    return None
+
+
+def _prow(g: Game, name: str) -> Dict[str, Any]:
+    p = _players(g)
+    if p.empty or not (p["player"] == name).any():
+        return {}
+    return {k: v for k, v in p[p["player"] == name].iloc[0].to_dict().items() if not (isinstance(v, float) and pd.isna(v))}
+
+
+def _lane(y: float) -> str:
+    return "esquerda" if y < 26.7 else ("direita" if y > 53.3 else "meio")
+
+
+DEF_SIDE = {"esquerda": "o lado DIREITO da defesa adversária", "direita": "o lado ESQUERDO da defesa adversária",
+            "meio": "o meio (entre os zagueiros e os volantes)"}
+
+
+# ------------------------------------------------------------------------------------------------- resultado / pênaltis
+def h_result(g: Game, q: str, team: str, memory) -> Optional[str]:
+    so = g.shootout or []
+    nums = [f"Placar: {g.score()}" + (" (com prorrogação)" if g.events is not None and
+                                      (pd.to_numeric(g.events.get("period"), errors="coerce") >= 3).any() else "")]
+    final_hint = bool(re.search(r"\bfinal\b", _fold(" ".join(str(v) for v in g.meta.values() if isinstance(v, str))))) or \
+        bool(re.search(r"campe|titulo|final", _fold(q)))
+    if g.winner:
+        direct = f"**{g.pt(g.winner)}** venceu: {g.score()}."
+        if final_hint:
+            direct += f" Se esta é a final, {g.pt(g.winner)} ficou com o título."
+        return _block(direct, nums, [])
+    if so:
+        tally = {t: sum(1 for x in so if x["team"] == t and x["gol"]) for t in g.teams}
+        win = max(g.teams, key=lambda t: tally[t]) if tally[g.home] != tally[g.away] else None
+        seq = "; ".join(f"{x['player']} ({g.pt(x['team'])}) {'✅' if x['gol'] else '❌'}" for x in so)
+        direct = (f"empate em {g.score()} no tempo de jogo; nos pênaltis **{g.pt(win)}** venceu "
+                  f"{tally[win]} x {tally[g.other(win)]}." if win else f"empate em {g.score()}; pênaltis empatados na fonte.")
+        if win and final_hint:
+            direct += f" **{g.pt(win)} foi campeã(o).**"
+        nums.append("Cobranças, na ordem: " + seq)
+        misses = [x for x in so if not x["gol"]]
+        reading = ["Erraram: " + ", ".join(f"{x['player']} ({g.pt(x['team'])})" for x in misses) + "."] if misses else []
+        return _block(direct, nums, reading)
+    return _block(f"empate em {g.score()}.", nums, [], "se o jogo foi para os pênaltis, esta fonte não registra a disputa "
+                  "(só os lances do StatsBomb trazem as cobranças).")
+
+
+# ------------------------------------------------------------------------------------------------- jogador: gols
+def _player_shots(g: Game, name: str) -> pd.DataFrame:
+    s = g.shots
+    if s is None or s.empty or "player_name" not in s:
+        return pd.DataFrame()
+    return s[s["player_name"] == name].copy()
+
+
+def h_player_goals(g: Game, q: str, team: str, memory) -> Optional[str]:
+    who = players_in(g, q)
+    if not who:
+        return h_player(g, q, team, memory)
+    name = who[0]
+    sh = _player_shots(g, name)
+    if sh.empty:
+        return f"**Resposta direta:** não há finalizações de **{name}** registradas neste jogo ({g.score()})."
+    sh["xg"] = pd.to_numeric(sh.get("xg"), errors="coerce")
+    sh["gol"] = sh["outcome"].astype(str).str.contains("Goal|Gol", case=False, na=False)
+    sh["pen"] = sh.get("kind", pd.Series("", index=sh.index)).astype(str).eq("Penalty") | \
+        sh.get("situation", pd.Series("", index=sh.index)).astype(str).eq("Penalty")
+    goals = sh[sh["gol"]]
+    rows = []
+    for r in sh.sort_values("minute").itertuples():
+        tags = []
+        if r.pen:
+            tags.append("pênalti")
+        else:
+            sit = R.SIT.get(str(getattr(r, "situation", "") or ""), "")
+            if sit:
+                tags.append(sit)
+            x, y = _f(getattr(r, "x", None)), _f(getattr(r, "y", None))
+            if x is not None:
+                tags.append("dentro da área" if x >= 102 and 18 <= (y or 40) <= 62 else "de fora da área")
+        rows.append(f"{minute(r.minute)} · {'⚽ GOL' if r.gol else str(r.outcome)} · xG {fmt(r.xg)}"
+                    + (f" · {', '.join(tags)}" if tags else ""))
+    n, gl, xg = len(sh), int(sh["gol"].sum()), float(sh["xg"].sum())
+    pens = int((goals["pen"]).sum())
+    npxg = float(sh.loc[~sh["pen"], "xg"].sum())
+    reading = []
+    if pens:
+        reading.append(f"{pens} dos {gl} gols foram de **pênalti** (cada um vale ~0,78 de xG): metade do trabalho foi "
+                       f"sofrer/converter penalidade, não criar a chance.")
+    if gl - xg >= .8:
+        reading.append(f"Fez {gl} gols com xG {fmt(xg)}: **acima do esperado** — finalização de qualidade (ou goleiro mal).")
+    elif xg - gl >= .8:
+        reading.append(f"xG {fmt(xg)} para {gl} gol(s): desperdiçou chances boas.")
+    inside = sum(1 for r in rows if "dentro da área" in r)
+    if inside:
+        reading.append(f"{inside} das {n - int(sh['pen'].sum())} finalizações de bola rolando saíram de dentro da área: "
+                       f"ele aparece onde o gol acontece.")
+    gm = sorted(float(x) for x in goals["minute"].dropna())
+    for a, b in zip(gm, gm[1:]):
+        if b - a <= 3:
+            reading.append(f"Dois gols em ~{int(b - a) or 1} minuto(s) ({int(a)}' e {int(b)}'): o rival não se reorganizou "
+                           f"depois do primeiro.")
+    direct = (f"**{name}** fez {gl} gol(s) em {n} finalização(ões) (xG {fmt(xg)}" +
+              (f"; sem pênaltis, xG {fmt(npxg)}" if pens else "") + ").")
+    return _block(direct, rows, reading, "xG = chance média de gol daquele chute; pênalti ~0,78. A leitura do 'porquê' vem "
+                  "dos números (local, tipo de jogada, minutos); o movimento sem bola não é medido.")
+
+
+# ------------------------------------------------------------------------------------------------- jogador: melhorar
+def h_player_improve(g: Game, q: str, team: str, memory) -> Optional[str]:
+    who = players_in(g, q)
+    if not who:
+        return h_player(g, q, team, memory)
+    name = who[0]
+    d = _prow(g, name)
+    if not d:
+        return h_player(g, q, team, memory)
+    items: List[Tuple[float, str, str]] = []
+
+    def n(k):
+        return _f(d.get(k)) or 0
+
+    if n("totalShots") >= 2 and n("shotsOnTarget") / max(n("totalShots"), 1) < .4:
+        items.append((2, f"finalizou {fmt(n('totalShots'), 0)} vezes e acertou o gol só {fmt(n('shotsOnTarget'), 0)}",
+                      "escolher melhor a finalização: buscar o passe a mais ou chutar de posição melhor"))
+    if n("xg") - n("totalGoals") >= .5:
+        items.append((2.5, f"xG {fmt(n('xg'))} para {fmt(n('totalGoals'), 0)} gol(s) — deixou gol na mesa",
+                      "converter as chances claras (frieza no 1 contra 1)"))
+    tot, acc = n("accurate_passes_total"), n("accurate_passes")
+    if tot >= 15 and acc / tot < .78:
+        items.append((1.5, f"acertou {fmt(acc, 0)} de {fmt(tot, 0)} passes ({100 * acc / tot:.0f}%)",
+                      "dar o passe mais simples quando pressionado; arriscar só no último terço"))
+    if n("dispossessed") >= 3:
+        items.append((2, f"perdeu a bola {fmt(n('dispossessed'), 0)} vezes",
+                      "soltar a bola em 1–2 toques quando dois marcadores chegam; proteger com o corpo"))
+    if n("passes_errados") >= 8:
+        items.append((1, f"{fmt(n('passes_errados'), 0)} passes errados", "reduzir o passe forçado na intermediária"))
+    if n("duelos_perdidos") >= 4:
+        items.append((1.5, f"perdeu {fmt(n('duelos_perdidos'), 0)} duelos", "ganhar a posição antes do contato"))
+    if n("foulsCommitted") >= 3:
+        items.append((1, f"cometeu {fmt(n('foulsCommitted'), 0)} faltas", "marcar de lado, sem dar o bote de frente"))
+    if n("dribbles_succeeded") == 0 and n("touches") >= 40 and str(d.get("setor", "")) == "ataque":
+        items.append((1, "não completou drible", "variar o 1 contra 1 (mudar de ritmo, não só de direção)"))
+    if n("matchstats.headers.tackles") + n("interceptions") + n("recoveries") <= 2 and n("minutes") >= 60:
+        items.append((1, "quase não participou sem a bola (desarmes + interceptações + recuperações ≤ 2)",
+                      "pressionar o primeiro passe do rival quando perde a bola (5 segundos de pressão)"))
+    # perdas que viraram chance do rival (lances)
+    try:
+        if g.events is not None:
+            from src.intelligence.lab_ai import player_intel as PI
+
+            facts = PI.match_intel(g.events, name).get("afirmacoes") or []
+            for f_ in facts:
+                t = str(f_.get("texto") or "")
+                if "viraram finaliza" in t and not re.search(r"\b0 delas\b", t):
+                    items.append((2.5, t.rstrip("."), "proteger a bola no próprio campo — ali a perda vira chance do rival"))
+    except Exception:
+        pass
+    if not items:
+        return (f"**Resposta direta:** pelos números, **{name}** não teve um defeito claro neste jogo"
+                + (f" (nota {fmt(d.get('rating'), 1)})" if d.get("rating") is not None else "") + " — o que melhorar "
+                "estaria em detalhes que a estatística não mede (posicionamento, timing do movimento).")
+    items.sort(key=lambda x: -x[0])
+    rows = [f"**{a[0].upper() + a[1:]}** → {b}." for _, a, b in items[:5]]
+    direct = f"o que mais pesou contra **{name}** foi: {items[0][1]}."
+    return _block(direct, rows, [], "pelos números do jogo dele; a decisão em cada lance (opção de passe livre, "
+                  "movimento sem bola) só o vídeo confirma.")
+
+
+# ------------------------------------------------------------------------------------------------- anular jogador
+def h_neutralize(g: Game, q: str, team: str, memory) -> Optional[str]:
+    who = players_in(g, q)
+    if not who:
+        return None
+    name = who[0]
+    his = _pteam(g, name) or ""
+    opp = g.other(his) if his in g.teams else ""
+    d = _prow(g, name)
+    nums, plan, reading = [], [], []
+
+    def n(k):
+        return _f(d.get(k)) or 0
+
+    if d:
+        nums.append(f"{fmt(n('minutes'), 0)} min · {fmt(n('totalGoals'), 0)} gol(s) · {fmt(n('totalShots'), 0)} finalizações "
+                    f"(xG {fmt(n('xg'))}) · {fmt(n('chances_created'), 0)} passes para finalização · "
+                    f"{fmt(n('dribbles_succeeded'), 0)} dribles certos · {fmt(n('touches'), 0)} toques")
+    ev = g.events
+    if ev is not None and "player_name" in ev:
+        me = ev[ev["player_name"] == name]
+        rec = ev[(ev.get("pass_recipient_name") == name)] if "pass_recipient_name" in ev else ev.iloc[0:0]
+        rec = rec[rec["pass_outcome_name"].isna()] if "pass_outcome_name" in rec else rec
+        if not me.empty:
+            act = me[me["type_name"].isin(["Ball Receipt*", "Carry", "Dribble", "Shot", "Pass"])].dropna(subset=["x", "y"])
+            if not act.empty:
+                lanes = act["y"].map(_lane).value_counts(normalize=True)
+                lane = lanes.idxmax()
+                adv = act[act["x"] >= 80]
+                z14 = adv[(adv["x"].between(80, 102)) & (adv["y"].between(26.7, 53.3))]
+                nums.append("Onde ele joga: " + " · ".join(f"{k} {v * 100:.0f}%" for k, v in lanes.items())
+                            + f" · {len(adv)} ações no terço final ({len(z14)} na entrada da área, a 'zona 14')")
+                plan.append(f"**Fechar o corredor dele:** {lanes.max() * 100:.0f}% das ações foram pela {lane} — isso é "
+                            f"{DEF_SIDE[lane]}. Lateral + volante do lado fazem a dobra; o ponta volta para fechar a "
+                            f"linha de passe por fora.")
+                if len(z14) >= 5:
+                    plan.append(f"**Tirar a entrada da área:** {len(z14)} ações dele na zona 14 — um volante fixo na "
+                                f"frente da zaga, sem sair na pressão, e a linha de 4 curta (sem espaço entre zagueiro e "
+                                f"volante).")
+            drb = me[me["type_name"] == "Dribble"]
+            if len(drb):
+                ok = drb["dribble_outcome_name"].eq("Complete").sum() if "dribble_outcome_name" in drb else None
+                if ok is not None:
+                    nums.append(f"Dribles: {int(ok)} certos de {len(drb)}")
+                    if len(drb) >= 3:
+                        plan.append("**Não dar o bote de frente:** marcar de lado, mandando-o para o pé ruim/linha de "
+                                    "fundo, com cobertura pronta atrás (ele tenta o 1 contra 1).")
+        if not rec.empty:
+            feeders = rec["player_name"].value_counts().head(3)
+            nums.append("Quem mais passou para ele: " + ", ".join(f"{k} ({v})" for k, v in feeders.items()))
+            top = feeders.index[0]
+            plan.append(f"**Cortar a fonte:** {top} deu {feeders.iloc[0]} passes certos para ele — pressionar {top} "
+                        f"quando recebe e fechar a linha de passe entre os dois (marcação na sombra).")
+        if "under_pressure" in me:
+            pr = me[me["type_name"] == "Pass"]
+            if len(pr) >= 10:
+                up = pr[pr["under_pressure"].fillna(False).astype(bool)]
+                if len(up) >= 4:
+                    a1 = 100 * up["pass_outcome_name"].isna().mean()
+                    a0 = 100 * pr[~pr["under_pressure"].fillna(False).astype(bool)]["pass_outcome_name"].isna().mean()
+                    nums.append(f"Passe pressionado {a1:.0f}% certo × sem pressão {a0:.0f}%")
+                    if a1 + 8 < a0:
+                        plan.append("**Pressioná-lo na recepção:** sob pressão ele acerta bem menos — chegar junto no "
+                                    "primeiro toque, sem deixá-lo girar.")
+        if opp and "player_name" in ev:
+            dp = ev[(ev["type_name"] == "Dribbled Past") & (ev["team_name"] == opp)]
+            if not dp.empty:
+                worst = dp["player_name"].value_counts().head(2)
+                reading.append(f"Em {g.pt(opp)}, quem mais foi driblado no jogo: " +
+                               ", ".join(f"{k} ({v}x)" for k, v in worst.items()) +
+                               " — evitar deixar esse jogador sozinho no lado dele.")
+    elif d:
+        if n("dribbles_succeeded") >= 3:
+            plan.append("**Dobrar a marcação no 1 contra 1:** completou vários dribles — marcação de lado e cobertura.")
+        if n("chances_created") >= 3:
+            plan.append("**Cortar o último passe:** criou várias finalizações — volante perto dele quando recebe de costas.")
+        if n("totalShots") >= 4:
+            plan.append("**Encurtar a distância de chute:** finalizou muito — não deixar o espaço da meia-lua livre.")
+    if not plan:
+        return None
+    sh = _player_shots(g, name)
+    if not sh.empty:
+        pen = sh.get("kind", pd.Series("", index=sh.index)).astype(str).eq("Penalty").sum()
+        if pen:
+            reading.append(f"{int(pen)} finalização(ões) dele foram de pênalti — a falta dentro da área custou caro; "
+                           f"marcar sem derrubar (corpo, não perna).")
+    direct = (f"para anular **{name}** ({g.pt(his)}), {g.pt(opp) if opp else 'o rival'} deveria: "
+              + re.sub(r"\*\*", "", plan[0]).split(":")[0].lower() + " — e os outros ajustes abaixo.")
+    md = _block(direct, nums, reading)
+    md += "\n\n**Plano para anulá-lo:**\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(plan, 1))
+    return md + "\n\n_Limite: pelos lances/estatísticas do jogo; o movimento sem bola e a comunicação da defesa não são medidos._"
+
+
+# ------------------------------------------------------------------------------------------------- comparar jogadores
+def h_compare(g: Game, q: str, team: str, memory) -> Optional[str]:
+    who = players_in(g, q)
+    if len(who) < 2:
+        return h_player(g, q, team, memory)
+    a, b = who[:2]
+    da, db_ = _prow(g, a), _prow(g, b)
+    keys = [("rating", "Nota", 1), ("minutes", "Minutos", 0), ("totalGoals", "Gols", 0), ("goalAssists", "Assistências", 0),
+            ("totalShots", "Finalizações", 0), ("xg", "xG", 2), ("chances_created", "Passes para finalização", 0),
+            ("dribbles_succeeded", "Dribles certos", 0), ("touches", "Toques", 0), ("dispossessed", "Perdas de bola", 0)]
+    rows = [f"{lab}: {a} {fmt(da.get(k), dec)} × {fmt(db_.get(k), dec)} {b}" for k, lab, dec in keys
+            if da.get(k) is not None or db_.get(k) is not None]
+    ra, rb = _f(da.get("rating")), _f(db_.get("rating"))
+    if ra is not None and rb is not None and ra != rb:
+        best = a if ra > rb else b
+        direct = f"**{best}** foi melhor pela nota ({fmt(max(ra, rb), 1)} × {fmt(min(ra, rb), 1)}; {_rating_src(g)})."
+    else:
+        direct = f"comparação de {a} e {b} neste jogo:"
+    return _block(direct, rows, [])
+
+
+# ------------------------------------------------------------------------------------------------- ajuste por período
+def _period(q: str) -> Tuple[float, float, str]:
+    fq = _fold(q)
+    if "prorrog" in fq:
+        return 90, 125, "na prorrogação"
+    if re.search(r"fim do jogo|final do jogo|acrescimo|ultimos minutos", fq):
+        return 75, 95, "no fim do jogo"
+    if re.search(r"primeiro tempo|1o tempo", fq):
+        return 0, 45, "no primeiro tempo"
+    return 45, 95, "no segundo tempo"
+
+
+def h_adjust(g: Game, q: str, team: str, memory) -> Optional[str]:
+    a, b, label = _period(q)
+    if label == "na prorrogação" and not (g.events is not None and
+                                          (pd.to_numeric(g.events.get("period"), errors="coerce") >= 3).any()) and \
+            not any((_f(e.get("minute")) or 0) > 95 for e in g.timeline):
+        return f"**Resposta direta:** este jogo não teve prorrogação ({g.score()})."
+    w = R._window_stats(g, a, b)
+    gl = [e for e in g.timeline if e.get("type") == "Goal" and a <= (_f(e.get("minute")) or -1) < b]
+    subs = [e for e in g.timeline if e.get("type") == "Substitution" and a <= (_f(e.get("minute")) or -1) < b]
+    nums = [f"Chutes {label}: " + (R._fmt_window(g, w) or "sem mapa de chutes nesse trecho")]
+    if gl:
+        nums.append("Gols " + label + ": " + "; ".join(f"{minute(e.get('minute'))} {e.get('player')} ({g.pt(e.get('team') or '')})"
+                                                        for e in gl))
+    if subs:
+        nums.append("Trocas " + label + ": " + "; ".join(f"{minute(e.get('minute'))} {g.pt(e.get('team') or '')}: entra "
+                                                          f"{e.get('player')}" for e in subs))
+    tilt = {}
+    if g.events is not None:
+        m = pd.to_numeric(g.events["minute"], errors="coerce")
+        part = g.events[(m >= a) & (m < b)]
+        pas = part[part["type_name"] == "Pass"]
+        for t in g.teams:
+            tilt[t] = int(((pas["team_name"] == t) & (pd.to_numeric(pas["x"], errors="coerce") >= 80)).sum())
+        if sum(tilt.values()):
+            nums.append("Passes no terço final " + label + ": " + " × ".join(f"{g.pt(t)} {tilt[t]}" for t in g.teams))
+    named = named_teams(g, q)
+    targets = named if len(named) == 1 and not re.search(r"cada time|os dois|ambos", _fold(q)) else g.teams
+    plans = []
+    for t in targets:
+        o = g.other(t)
+        mine, theirs = w.get(t) or {}, w.get(o) or {}
+        tips = []
+        if theirs.get("xg", 0) > mine.get("xg", 0) + .3 or theirs.get("chutes", 0) > mine.get("chutes", 0) + 2:
+            tips.append(f"fechar o meio e baixar o bloco 5 m: {g.pt(o)} chutou {fmt(theirs.get('chutes'), 0)} vezes "
+                        f"(xG {fmt(theirs.get('xg'))}) {label}")
+        if mine.get("chutes", 0) <= 2:
+            tips.append(f"criar mais: só {fmt(mine.get('chutes'), 0)} chute(s) {label} — um meia a mais na área e "
+                        f"cruzamento rasteiro para trás")
+        if tilt and tilt.get(t, 0) < .6 * max(1, tilt.get(o, 0)):
+            tips.append(f"recuperar o campo: {tilt.get(t, 0)} × {tilt.get(o, 0)} passes no terço final — saída mais longa "
+                        f"no pivô e pressão no primeiro passe deles")
+        tired = [e for e in g.timeline if e.get("type") == "Substitution" and e.get("team") == t]
+        if len(tired) < 5 and label in ("na prorrogação", "no fim do jogo"):
+            tips.append(f"usar as trocas que sobravam ({5 - len(tired)}) em quem já estava cansado, de preferência nos "
+                        f"lados (onde mais se corre)")
+        lead = (g.goals(t) or 0) - (g.goals(o) or 0)
+        if not tips:
+            tips.append("manter o plano — os números do trecho foram equilibrados")
+        plans.append(f"**{g.pt(t)}:** " + "; ".join(tips) + ".")
+    direct = f"{label}, o ajuste mais claro: " + re.sub(r"\*\*[^*]+\*\*\s*", "", plans[0]).split(";")[0].rstrip(".") + "."
+    md = _block(direct, nums, [])
+    md += "\n\n**Ajuste por time:**\n" + "\n".join(f"- {x}" for x in plans)
+    return md + "\n\n_Limite: leitura pelos números daquele trecho do jogo; cansaço e instrução do técnico não são medidos._"
+
+
 HANDLERS: Dict[str, Callable] = {
     "gols": h_goals, "jogador": h_player, "melhor": h_best, "cenario": h_scenario, "porque_resultado": h_why,
     "erros_time": h_errors, "defesa_fragil": h_weak_defense, "explorar": h_explore, "tecnico": h_coach,
     "proximo_plano": h_next_plan, "substituicoes": h_subs, "sub_faltou": h_missing_sub, "intervalo": h_halftime,
     "formacao": h_formation, "veredito": h_verdict,
+    "resultado": h_result, "jogador_gols": h_player_goals, "jogador_melhorar": h_player_improve,
+    "anular_jogador": h_neutralize, "comparar_jogadores": h_compare, "ajuste_tatico": h_adjust,
 }
 DEFAULT_TEAM = {"porque_resultado": "winner", "melhor": "winner"}
+TEAM_INTENTS = ("erros_time", "defesa_fragil", "tecnico", "sub_faltou", "intervalo", "proximo_plano", "explorar",
+                "ajuste_tatico")
 
 
 def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=None, pt: Callable[[str], str] = lambda x: x,
             memory: Optional[Dict[str, Any]] = None, min_conf: float = MIN_CONF) -> Optional[Dict[str, Any]]:
-    """Resposta do cérebro ou None (intenção incerta, tipo que outro motor resolve, ou o jogo não tem os números)."""
-    y, p, probs = INTENT.classify(question)
-    if not y or y in SKIP or p < min_conf:
-        return None
+    """Resposta do cérebro ou None (intenção incerta, tipo que outro motor resolve, ou o jogo não tem os números).
+    Rodada 27o: monta o jogo ANTES de classificar — os nomes do jogo viram marcadores (xtimex/xjogadorx/xtecnicox)."""
     g = R.build_game(meta, df, box, db, pt)
     if not g.teams:
+        return None
+    ensure_players(g)
+    teams = list(g.teams) + [pt(t) for t in g.teams]
+    y, p, probs = INTENT.classify(question, teams, all_names(g), coaches(g))
+    if not y or y in SKIP or p < min_conf:
         return None
     team = pick_team(g, question, focus, memory, DEFAULT_TEAM.get(y, "loser"))
     h = HANDLERS.get(y)
@@ -824,7 +1308,7 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
     except Exception as exc:
         R._log_error("cerebro_" + y, exc)
         md = None
-    if not md and y in ("erros_time", "defesa_fragil", "tecnico", "sub_faltou", "intervalo", "proximo_plano", "explorar"):
+    if not md and y in TEAM_INTENTS:
         sc = R.scenario(g)                    # sem o número específico: cenário + veredito, nunca a tabela genérica
         md = ((sc + "\n\n") if sc else "") + verdict(g, team) + \
             f"\n\n_Não achei os números específicos dessa pergunta neste jogo ({meta.get('data_source') or 'fonte'})._"
