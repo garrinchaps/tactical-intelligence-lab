@@ -174,6 +174,8 @@ REFERENCE_TARGETS.update({
     "Jarrod Bowen": 81, "Ivan Toney": 79, "Deniz Undav": 79, "Lionel Messi": 84, "Neymar": 79, "Lucas Paquetá": 80,
     "Manuel Locatelli": 81, "James Garner": 78, "Waldemar Anton": 79, "Christos Tzolis": 79,
     "Thiago Almada": 82, "Leandro Paredes": 82,
+    # rodada 27n: nomes de uma palavra só, com o clube (sem risco de homônimo)
+    "Otávio|Cruzeiro": 71, "Kaiki|Como": 77,
 })
 POTENTIAL_TARGETS.update({"Melk": 84})
 REFERENCE_CEILINGS.update({"Daniel Batz": 73, "Alex Alves": 66})
@@ -198,7 +200,21 @@ def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFram
     pot = _col(d, "potencial") if ("potencial" in d and potential) else None
     src = d.get("fonte_qualidade", pd.Series("", index=d.index)).fillna("").astype(str).copy()
 
+    from src.data_lake.ids import team_core as _tc
+
+    club_core = d["clube"].fillna("").astype(str).map(lambda x: _tc(x) if x.strip() else "") if "clube" in d \
+        else pd.Series("", index=d.index)
+
     def rows_for(name: str):
+        # rodada 27n: "Nome|Clube" — nome de uma palavra só (Otávio) com o clube não confunde homônimo
+        if "|" in name:
+            nm, cl = name.split("|", 1)
+            c, k = player_core(nm), _tc(cl)
+            hit = [i for i in core.index[core == c] if club_core.get(i, "") == k]
+            if not hit and "apelidos_core" in d:
+                hit = [i for i in d.index if club_core.get(i, "") == k and
+                       c in str(d.at[i, "apelidos_core"] or "").split("|")]
+            return hit[:1] if len(hit) >= 1 and len(set(hit)) == 1 else []
         c = player_core(name)
         hit = core.index[core == c]
         if len(hit) == 0:
@@ -840,7 +856,10 @@ def brazil_bump(u: pd.DataFrame, q: pd.Series) -> pd.Series:
         # rodada 27k: o usuário apontou o contrário — goleiros da Série A/B INFLADOS (Carlos Miguel 83, Volpi 82,
         # Tadeu 80). Goleiro agora recebe só metade do ajuste do Brasil, sem o +2.
         gk = fam.eq("GK") & (a | b)
-        bump[gk] = bump[gk] * .5
+        # rodada 27n: o goleiro titular JOVEM (até 23) não leva a metade — os inflados eram os veteranos/reservas
+        age_ = pd.to_numeric(u.get("idade"), errors="coerce") if "idade" in u else pd.Series(np.nan, index=u.index)
+        young_starter = gk & (age_ <= 23) & (m12 >= 1800)
+        bump[gk & ~young_starter] = bump[gk & ~young_starter] * .5
     bump[(q < 55) | q.isna()] = 0.0
     out = pd.Series(np.where(q > BR_BUMP_CAP, q, np.minimum(q + bump, np.maximum(q, BR_BUMP_CAP))), index=q.index)
     return out.round(0)

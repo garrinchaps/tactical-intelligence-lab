@@ -452,6 +452,30 @@ def player_cut(per_match: pd.DataFrame, dates: pd.DataFrame, recorte: str) -> pd
     return m[m["season_name"].astype(str) == season.iloc[0]] if not season.empty else m.head(0)
 
 
+def _current_club(core: str, fallback: str = "") -> str:
+    """Clube atual do atleta pela ficha do Scout: o de mais minutos no último ano entre as fichas com esse nome (se o
+    clube do cadastro bater com uma delas, fica ela — homônimo não troca de clube)."""
+    try:
+        from src.data_lake.ids import player_core, team_core
+        from src.scout import snapshot as S
+
+        u = S.cached_universe()
+        idx = S._index()
+        rows = idx.get("core", {}).get(player_core(core), []) if idx else []
+        if u is None or not rows:
+            return ""
+        sub = u.loc[rows]
+        if fallback:
+            tm = sub[sub.get("clube_tm", pd.Series("", index=sub.index)).fillna("").astype(str).map(
+                lambda c: team_core(c) == team_core(fallback))]
+            if len(tm) == 1:
+                return str(tm.iloc[0].get("clube") or "")
+        m = pd.to_numeric(sub.get("minutos_12m"), errors="coerce").fillna(0)
+        return str(sub.loc[m.idxmax()].get("clube") or "") if len(sub) else ""
+    except Exception:
+        return ""
+
+
 def _player_pick(label: str, key: str):
     from src.ui.context import get_service
     from src.ui.pages.players_search import player_index
@@ -466,6 +490,10 @@ def _player_pick(label: str, key: str):
         st.caption("Nenhum jogador com esse nome.")
         return None, []
     opts = found.to_dict("records")
+    for o in opts:                                   # rodada 27n: clube ATUAL pela ficha do Scout (jogos recentes)
+        cur = _current_club(o.get("core") or "", o.get("clube") or "")
+        if cur:
+            o["clube"] = cur
     r = st.selectbox("Escolha", opts, key=f"{key}_pick", label_visibility="collapsed",
                      format_func=lambda x: f"{x['nome']}" + (f" · {x['clube']}" if x.get("clube") else "")
                      + (f" · {int(x['jogos'])} jogos indexados" if pd.notna(x.get("jogos")) and x.get("jogos") else ""))
@@ -499,12 +527,20 @@ def name_variants(db, names) -> list:
     from src.data_lake.ids import player_core
 
     if "map" not in _NAME_VARIANTS:
-        try:
-            with db.connect() as conn:
-                allnames = [r[0] for r in conn.execute("SELECT DISTINCT player_name FROM match_player_stats "
-                                                       "WHERE player_name IS NOT NULL")]
+        allnames = []
+        try:                                         # rodada 27n: nomes do índice (em memória), sem varrer 2 mi de linhas
+            from src.ui.pages.players_search import _player_index_version, player_index
+
+            allnames = player_index(_player_index_version(db.stable_version()))["nome"].dropna().astype(str).unique().tolist()
         except Exception:
             allnames = []
+        if not allnames:
+            try:
+                with db.connect() as conn:
+                    allnames = [r[0] for r in conn.execute("SELECT DISTINCT player_name FROM match_player_stats "
+                                                           "WHERE player_name IS NOT NULL")]
+            except Exception:
+                allnames = []
         m: Dict[str, list] = {}
         for n in allnames:
             m.setdefault(player_core(n), []).append(n)

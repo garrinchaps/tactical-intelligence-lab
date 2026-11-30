@@ -148,7 +148,7 @@ def _speed_panel() -> None:
                        "os jogos/times abertos por último (data/recent_views.json). Quem entra depois encontra pronto.")
             styled_dataframe(pd.DataFrame([{"Passo": x["nome"], "Situação": x["status"], "Segundos": x.get("s")}
                                            for x in ws["steps"]]), hide_index=True, width="stretch")
-    rows = P.read()
+    rows = P.read(current_only=True)
     if not rows:
         st.info("Ainda sem medições — navegue pelo app e volte aqui.")
         return
@@ -211,15 +211,15 @@ def _brain_panel() -> None:
          "o que o treino faz": "usa a régua nova automaticamente"},
     ])
     styled_dataframe(mods, hide_index=True, width="stretch")
+    heavy = st.checkbox("Incluir as etapas pesadas (rede de perigo e réguas da base)", value=False, key="brain_heavy",
+                        help="Leem milhões de lances do banco: no PC podem levar de 10 a 40 minutos. Sem elas, o treino "
+                             "geral leva segundos (entender a pergunta, redação e seletor de fatos).")
     if st.button("🧠 Treinar tudo agora", type="primary", width="stretch", key="brain_train_all") and not _vb("O treino"):
         from src.ui.context import get_service
 
-        box = st.empty()
-        res = LB.train_all(get_service().db, progress=lambda m: box.info(f"Treinando: {m}"))
-        box.empty()
-        styled_dataframe(pd.DataFrame(res), hide_index=True, width="stretch")
-        st.success("Treino geral concluído. Cada módulo mostra o resultado acima (rejeitar uma versão também é resultado: "
-                   "o app só troca o que ficou melhor).")
+        if not LB.start_background(get_service().db, heavy=heavy):
+            st.info("Já existe um treino rodando — acompanhe abaixo.")
+    _train_all_status()
     rows = LB.table()
     with st.expander(f"O que a IA já aprendeu com seus votos ({len(rows)} tipos de análise)"):
         if rows:
@@ -227,6 +227,26 @@ def _brain_panel() -> None:
             st.caption("Peso 1,00 = neutro. Acima de 1 sobe na lista; abaixo de 1 desce. Começa neutro e muda devagar.")
         else:
             st.caption("Ainda sem votos. Dê 👍/👎 nas respostas do Assistente e nos confrontos do pré-jogo.")
+
+
+@st.fragment(run_every=2)
+def _train_all_status() -> None:
+    """Rodada 27n: andamento do "Treinar tudo" (roda em segundo plano)."""
+    import pandas as pd
+
+    from src.intelligence import lab_brain as LB
+
+    stt = LB.train_status()
+    if not stt:
+        return
+    if stt.get("estado") == "rodando":
+        st.info(f"⏳ Treinando: {stt.get('atual', '')} · {stt.get('segundos', 0):.0f} s — pode usar o app enquanto isso.")
+    elif stt.get("estado") == "erro":
+        st.error(f"O treino parou com erro: {stt.get('erro')}")
+    elif stt.get("resultado"):
+        st.success(f"Treino geral concluído em {stt.get('segundos', 0):.0f} s (rejeitar uma versão também é resultado: o "
+                   "app só troca o que ficou melhor).")
+        styled_dataframe(pd.DataFrame(stt["resultado"]), hide_index=True, width="stretch")
 
 
 @st.fragment(run_every=3)
@@ -397,36 +417,62 @@ def render(ctx=None) -> None:
          "realmente decidem o que o programa mostra. Nada aqui é ilustração solta: os números vêm do app.")
     from src.ui.gate import is_owner
 
-    parts = ["📚 A matéria aplicada", "🎓 Treinar a IA (guiado)", "🧠 IA única (treinar tudo)",
-             "🎯 Rede de perigo (treino)", "⏱️ Velocidade do app"] + (["👥 Contas"] if is_owner() else [])
-    view = st.segmented_control("Parte", parts, default="📚 A matéria aplicada", key="bastidores_view",
+    parts = ["📚 A matéria aplicada", "🎓 Treinar a IA", "ℹ️ Sistema (informativo)"]
+    view = st.segmented_control("Parte", parts, default="📚 A matéria aplicada", key="bastidores_view2",
                                 label_visibility="collapsed")
-    if view == "👥 Contas":                            # rodada 21: quem criou conta / entrou pelo link
-        from src.ui.pages.accounts_view import render_accounts
-
-        render_accounts()
+    if view == "🎓 Treinar a IA":                      # rodada 27n: tudo o que se treina, num lugar só
+        _train_hub(ctx)
         return
-    if view == "🎓 Treinar a IA (guiado)":            # rodada 20: liberado também para quem entra pelo link
+    if view == "ℹ️ Sistema (informativo)":             # rodada 27n: o que não é a matéria nem o treino fica aqui, no canto
+        _system_corner(is_owner())
+        return
+    from src.ui.pages.course_view import render_course
+
+    render_course()
+
+
+TRAIN_PARTS = ["🧠 Treinar tudo", "🧭 Entender a pergunta", "💬 Respostas (guiado)", "✍️ Redação (modelo de linguagem)",
+               "🎯 Rede de perigo"]
+
+
+def _train_hub(ctx=None) -> None:
+    st.markdown("Cada módulo da IA tem a sua aba: **o que ele faz, como aprende, como treinar e como avaliar**. "
+                "\"Treinar tudo\" roda os módulos em sequência, em segundo plano, sem travar a tela.")
+    part = st.segmented_control("Módulo", TRAIN_PARTS, default=TRAIN_PARTS[0], key="bastidores_train_part",
+                                label_visibility="collapsed")
+    if part == "🧭 Entender a pergunta":
+        from src.ui.pages.intent_view import render as render_intent
+
+        render_intent()
+    elif part == "💬 Respostas (guiado)":
         from src.ui.pages.ai_trainer import render_trainer
 
         render_trainer()
-        return
-    if view == "⏱️ Velocidade do app":
-        _speed_panel()
-        return
-    if view == "🧠 IA única (treinar tudo)":
-        _brain_panel()
-        st.markdown("---")
-        _lab_ai_panel()
-        _assistant_misses()
-        _learning_activity_panel()
-        return
-    if view != "🎯 Rede de perigo (treino)":
-        from src.ui.pages.course_view import render_course
+    elif part == "✍️ Redação (modelo de linguagem)":
+        from src.ui.pages.lm_view import render as render_lm
 
-        render_course()
-        return
-    _danger_section(ctx)
+        render_lm("bst_lm")
+    elif part == "🎯 Rede de perigo":
+        _danger_section(ctx)
+    else:
+        _brain_panel()
+        with st.expander("Seletor de fatos do Assistente (versões, parâmetros e experimentos)"):
+            _lab_ai_panel()
+
+
+def _system_corner(owner: bool) -> None:
+    st.caption("Informações de funcionamento do app — não fazem parte da matéria nem do treino.")
+    with st.expander("⏱️ Velocidade do app", expanded=False):
+        _speed_panel()
+    with st.expander("❓ Perguntas que caíram no panorama (viram casos de teste)"):
+        _assistant_misses()
+    with st.expander("📈 Atividade de aprendizado (votos e respostas)"):
+        _learning_activity_panel()
+    if owner:
+        with st.expander("👥 Contas"):
+            from src.ui.pages.accounts_view import render_accounts
+
+            render_accounts()
 
 
 def _danger_section(ctx=None) -> None:

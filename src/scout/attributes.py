@@ -96,10 +96,15 @@ def compute(u: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+GK_GROUPS = {"Reflexos": ["Defesas (goleiro)"], "Jogo aéreo": ["Cabeceamento"], "Pés": ["Passe", "Lançamentos"],
+             "Segurança": ["Segurança com a bola"]}
+
+
 def groups(row: Dict[str, Any]) -> Dict[str, Optional[float]]:
     """Média dos atributos de cada grupo (1–100) — base do radar; grupo sem medida = None."""
     res = {}
-    for g, names in GROUPS.items():
+    is_gk = str(row.get("_fam") or "") == "GK" or str(row.get("papel") or "").upper() == "GK"
+    for g, names in (GK_GROUPS if is_gk else GROUPS).items():
         vals = [row.get(f"atr_{n}") for n in names]
         vals = [float(v) for v in vals if v is not None and not (isinstance(v, float) and np.isnan(v))]
         res[g] = round(float(np.mean(vals)), 1) if vals else None
@@ -207,14 +212,20 @@ def verdict(score: Any) -> Tuple[Optional[int], str]:
 def pros_cons(row: Dict[str, Any], fam_label: str = "da posição") -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
     """Prós e contras (ícone, texto) a partir dos atributos medidos, do pé, da altura, da fase e do realismo."""
     pros, cons = [], []
+    is_gk = str(row.get("_fam") or "") == "GK" or str(row.get("papel") or "").upper() == "GK"
+    gk_name = {"Defesas (goleiro)": "Reflexos e defesas", "Cabeceamento": "Saídas e jogo aéreo",
+               "Passe": "Jogo com os pés", "Lançamentos": "Reposição longa", "Segurança com a bola": "Segurança"}
     for name in ATTRS:
         v = row.get(f"atr_{name}")
         if v is None or (isinstance(v, float) and np.isnan(v)):
             continue
+        if is_gk and name not in gk_name:
+            continue
+        label = gk_name.get(name, name) if is_gk else name
         if v >= 75:
-            pros.append((ICON.get(name, "✅"), f"{name}: {int(v)}/100 — entre os melhores {fam_label}"))
+            pros.append((ICON.get(name, "✅"), f"{label}: {int(v)}/100 — entre os melhores {fam_label}"))
         elif v <= 28:
-            cons.append((ICON.get(name, "⚠️"), f"{name}: {int(v)}/100 — bem abaixo {fam_label}"))
+            cons.append((ICON.get(name, "⚠️"), f"{label}: {int(v)}/100 — bem abaixo {fam_label}"))
     tr = row.get("caracteristicas_top") or row.get("caracteristicas")
     if isinstance(tr, str) and tr:
         for t in [x.strip() for x in tr.replace(";", ",").split(",") if x.strip()][:3]:

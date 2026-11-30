@@ -24,8 +24,37 @@ _LOCK = threading.Lock()
 _RECENT: deque = deque(maxlen=400)
 
 
+_VER: Dict[str, str] = {}
+
+
+def app_version() -> str:
+    """Rodada 27n: commit atual (lido de .git, sem subprocesso) — cada medição fica marcada com a versão do app."""
+    if "v" in _VER:
+        return _VER["v"]
+    v = ""
+    try:
+        head = Path(".git/HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref:"):
+            ref = head.split(" ", 1)[1].strip()
+            f = Path(".git") / ref
+            if f.exists():
+                v = f.read_text(encoding="utf-8").strip()
+            else:
+                pk = Path(".git/packed-refs")
+                for ln in (pk.read_text(encoding="utf-8").splitlines() if pk.exists() else []):
+                    if ln.endswith(" " + ref):
+                        v = ln.split(" ", 1)[0]
+        else:
+            v = head
+    except OSError:
+        v = ""
+    _VER["v"] = v[:7]
+    return _VER["v"]
+
+
 def record(kind: str, name: str, seconds: float, **extra: Any) -> None:
-    row = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "tipo": kind, "nome": name, "s": round(float(seconds), 3), **extra}
+    row = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "tipo": kind, "nome": name, "s": round(float(seconds), 3),
+           "v": app_version(), **extra}
     _RECENT.append(row)
     try:
         with _LOCK:
@@ -57,7 +86,17 @@ def timed(name: str | None = None) -> Callable:
     return deco
 
 
-def read(last: int = 5000) -> List[Dict[str, Any]]:
+def read(last: int = 5000, current_only: bool = False) -> List[Dict[str, Any]]:
+    """current_only: só as medições desta versão do app (antes de atualizar, o histórico mistura versões antigas)."""
+    rows = _read(last)
+    if current_only:
+        v = app_version()
+        cur = [r for r in rows if r.get("v") == v]
+        return cur if cur else rows
+    return rows
+
+
+def _read(last: int) -> List[Dict[str, Any]]:
     try:
         lines = PATH.read_text(encoding="utf-8").splitlines()[-last:]
     except OSError:

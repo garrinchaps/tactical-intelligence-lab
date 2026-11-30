@@ -178,7 +178,7 @@ def main() -> int:
     try:
         from src.ui import perf
 
-        rows = perf.read(5000)
+        rows = perf.read(5000, current_only=True)
         if rows:
             import pandas as pd
 

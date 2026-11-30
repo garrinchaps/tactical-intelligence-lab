@@ -54,28 +54,64 @@ def attr_color(v: Any) -> str:
     return GREEN if v >= 78 else CYAN if v >= 58 else "#CBD5E1" if v >= 38 else AMBER if v >= 22 else RED
 
 
+# rodada 27n: atributos POR POSIÇÃO (como no FM) — o que importa para a função primeiro; goleiro com nomes de goleiro
+POS_KEYS = {
+    "CB": ["Desarme", "Antecipação", "Cabeceamento", "Passe", "Lançamentos", "Segurança com a bola", "Trabalho defensivo"],
+    "FB": ["Cruzamentos", "Desarme", "Trabalho defensivo", "Drible", "Passe", "Antecipação", "Visão de jogo"],
+    "MID": ["Passe", "Antecipação", "Desarme", "Visão de jogo", "Lançamentos", "Segurança com a bola", "Técnica"],
+    "AM": ["Visão de jogo", "Passe", "Drible", "Finalização", "Técnica", "Segurança com a bola"],
+    "WIDE": ["Drible", "Cruzamentos", "Finalização", "Visão de jogo", "Técnica", "Trabalho defensivo"],
+    "ST": ["Finalização", "Cabeceamento", "Drible", "Técnica", "Visão de jogo", "Segurança com a bola"],
+}
+GK_LABELS = [("Defesas (goleiro)", "Reflexos e defesas"), ("_GKS", "Defesa de chutes (vs esperado)"),
+             ("Cabeceamento", "Saídas e jogo aéreo"), ("Passe", "Jogo com os pés (passe curto)"),
+             ("Lançamentos", "Reposição longa"), ("Segurança com a bola", "Segurança (sem erros)"), ("_GKD", "Saída de bola")]
+
+
 def attr_table(row: Dict[str, Any], gk: bool = False) -> None:
     from src.scout import attributes as AT
 
-    tech = ["Finalização", "Cabeceamento", "Cruzamentos", "Passe", "Lançamentos", "Drible", "Técnica", "Desarme"]
-    ment = ["Antecipação", "Visão de jogo", "Segurança com a bola", "Trabalho defensivo"]
-    phys = ["Explosão (sprints)"]
-    if gk:
-        tech, ment = ["Defesas (goleiro)", "Cabeceamento", "Passe", "Lançamentos"], ["Segurança com a bola"]
+    fam = str(row.get("_fam") or "")
+    if not fam:
+        try:
+            from src.scout.overall import FAMILY
 
-    def col(title, names, extra=()):
-        rows = []
-        for n in names:
-            v = row.get(f"atr_{n}")
-            ok = v is not None and v == v
-            rows.append(f'<div class="fm-attr"><span>{_e(n)}</span><b style="color:{attr_color(v)}">'
-                        f'{int(v) if ok else "—"}</b></div>')
-        rows += [f'<div class="fm-attr na"><span>{_e(n)}</span><b>não obs.</b></div>' for n in extra]
-        return f'<div class="fm-attr-col"><div class="fm-attr-h">{_e(title)}</div>{"".join(rows)}</div>'
-    st.markdown('<div class="fm-attrs">' + col("TÉCNICOS", tech) + col("MENTAIS (medidos)", ment, AT.NOT_OBSERVABLE[:3])
-                + col("FÍSICOS", phys, ["Velocidade", "Resistência"]) + '</div>', unsafe_allow_html=True)
+            fam = FAMILY.get(str(row.get("papel") or "").upper(), "")
+        except Exception:
+            fam = ""
+    if gk or fam == "GK":
+        fam = "GK"
+
+    def val(name):
+        if name.startswith("_"):
+            return row.get(f"atr2_{name[1:]}")
+        return row.get(f"atr_{name}")
+
+    def cell(label, v):
+        ok = v is not None and v == v
+        return (f'<div class="fm-attr"><span>{_e(label)}</span><b style="color:{attr_color(v)}">'
+                f'{int(v) if ok else "—"}</b></div>')
+
+    def col(title, rows_html):
+        return f'<div class="fm-attr-col"><div class="fm-attr-h">{_e(title)}</div>{"".join(rows_html)}</div>'
+
+    na = [f'<div class="fm-attr na"><span>{_e(n)}</span><b>não obs.</b></div>' for n in AT.NOT_OBSERVABLE[:3]]
+    phys_na = [f'<div class="fm-attr na"><span>{_e(n)}</span><b>não obs.</b></div>' for n in ("Velocidade", "Resistência")]
+    if fam == "GK":
+        main = [cell(lbl, val(k)) for k, lbl in GK_LABELS]
+        html_ = col("GOLEIRO", main) + col("MENTAIS", na) + col("FÍSICOS", phys_na)
+    else:
+        key = POS_KEYS.get(fam) or ["Finalização", "Passe", "Drible", "Desarme", "Antecipação", "Visão de jogo"]
+        rest = [n for n in AT.ATTRS if n not in key and n not in ("Defesas (goleiro)", "Explosão (sprints)")]
+        title = {"CB": "ESSENCIAIS DO ZAGUEIRO", "FB": "ESSENCIAIS DO LATERAL", "MID": "ESSENCIAIS DO MEIO-CAMPO",
+                 "AM": "ESSENCIAIS DO MEIA", "WIDE": "ESSENCIAIS DO PONTA", "ST": "ESSENCIAIS DO ATACANTE"}.get(fam, "ESSENCIAIS")
+        html_ = (col(title, [cell(n, val(n)) for n in key])
+                 + col("OUTROS (medidos)", [cell(n, val(n)) for n in rest])
+                 + col("FÍSICO E MENTAL", [cell("Explosão (sprints)", val("Explosão (sprints)"))] + phys_na[:1] + na))
+    st.markdown('<div class="fm-attrs">' + html_ + '</div>', unsafe_allow_html=True)
     st.caption("1–100 = posição contra os jogadores da MESMA função no universo do Scout (números por 90 e % de acerto da "
-               "FotMob/ESPN), puxada para 50 com poucos minutos. 'não obs.' = nenhuma fonte aberta mede (não é chute).")
+               "FotMob/ESPN), puxada para 50 com poucos minutos. 'não obs.' = nenhuma fonte aberta mede (não é chute). "
+               "A coluna da esquerda é o que mais pesa para a posição.")
 
 
 def radar(groups: Dict[str, Optional[float]], key: str, title: str = "Análise de atributos", compare: Optional[Dict[str, Optional[float]]] = None):

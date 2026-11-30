@@ -974,6 +974,34 @@ Rodada 27m (29/11/2026, 620 testes verdes) — diagnóstico do PC, Otávio, font
   ponto estrutural do desenho) abre as respostas com vários temas. Painel ✍️ nos Bastidores (treino guiado) e etapa
   no "Treinar tudo".
 
+Rodada 27n (30/11/2026, testes verdes — ver contagem no commit) — Assistente que entende a pergunta, Bastidores, Otávio/Kaiki:
+- ✅ `lab_ai/intent.py`: classificador de INTENÇÃO feito do zero (Naive Bayes multinomial com palavras, pares e pedaços de
+  4 letras — tolera "esztudiantes", "diverente"); 17 intenções, ~170 exemplos próprios + os que o usuário ensina
+  (data/learning/intent_examples.jsonl, botão "🧭 Entendi como… / Ensinar a IA" embaixo de cada resposta); prova
+  estratificada 20%, grade de α, matriz de confusão, pistas por intenção, promoção só se não piorar.
+- ✅ `lab_ai/brain.py` (roda ANTES do restante do Assistente, confiança ≥ 55%): gols com minuto/assistência/situação/xG,
+  "como jogou X" (ou "não encontrei X" + nomes parecidos / ficou no banco), melhor/pior em campo, o que o time errou,
+  onde marcava pior (mapa de chutes, corredores, driblados; sem mapa diz o que não dá), como explorar, técnico (nome do
+  técnico → time pela escalação; "o que fez de diferente" compara desenho e XI com os 10 jogos anteriores da base),
+  troca que faltou (nota + momentum + trocas restantes), intervalo (1º tempo × 2º), plano para criar mais no próximo
+  jogo, por que venceu, veredito/"detalhe isso"/"e o outro time?" pela memória da conversa (`brain_mem`). Sem os números
+  da pergunta → cenário + veredito, nunca a tabela genérica. Dicas duplicadas do `r_advice` removidas.
+- ✅ Bastidores em 3 partes: 📚 A matéria aplicada · 🎓 Treinar a IA (🧠 Treinar tudo, 🧭 Entender a pergunta, 💬 Respostas
+  guiado, ✍️ Redação, 🎯 Rede de perigo) · ℹ️ Sistema (velocidade, perguntas sem alvo, atividade, contas — no canto).
+- ✅ "Treinar tudo" em segundo plano (`lab_brain.start_background`, data/learning/train_all_status.json, andamento a cada 2 s);
+  etapas pesadas (rede de perigo, réguas) só marcando a caixa; índice de busca saiu do treino (processo de fundo refaz).
+- ✅ Velocidade: consultas lentas só são registradas quando a TELA espera (scripts de atualização não entram); cada medição
+  leva a versão do app (`perf.app_version`) e o painel/diagnóstico mostram só a versão atual.
+- ✅ Notas/identidade: referências por "Nome|Clube" (Otávio|Cruzeiro 71, Kaiki|Como 77); goleiro jovem titular (≤ 23, 1.800+
+  min) com o ajuste do Brasil inteiro; junção entre fontes com vários candidatos decide pelos jogos em comum (Kaiki do
+  Cruzeiro/ESPN = Kaiki Bruno do Como). Rankings: idade e nacionalidade completadas pelo Scout, idade até 50, busca num
+  formulário (nome, posição, função, idade, minutos, "só times da temporada atual" — Fortaleza fora da Série A atual).
+  Comparar: rótulo com o clube ATUAL (Fred ≠ "Fenerbahce"). Visão geral do jogador com atributos POR POSIÇÃO (goleiro:
+  reflexos, saídas, jogo com os pés, reposição, segurança). Fotografia v25 (`scout_v25`), identidade `r27n`.
+- Lorenzo (Cuiabá) não some por ser Série B: a lista "chegar e jogar" exige ser melhor que o titular, e a nota dele no
+  modelo (≈ 65, alvo da rodada 27b) está abaixo; `python -m src.tools.onde_esta "Lorenzo"` mostra os números.
+- Sites táticos (Instagram prancheta.ec etc.) continuam inacessíveis daqui — conteúdo colado pelo usuário pode virar exemplos.
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

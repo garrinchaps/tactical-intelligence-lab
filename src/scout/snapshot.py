@@ -21,11 +21,12 @@ from typing import Any, Dict, Optional
 import numpy as np
 import pandas as pd
 
-SNAP_PATH = Path("data/processed/scout_universe_v24.pkl")   # v24 (r27m): números contra fama, piso da seleção principal
+SNAP_PATH = Path("data/processed/scout_universe_v25.pkl")   # v25 (r27n): referências por clube (Otávio), Kaiki unificado
+V24 = Path("data/processed/scout_universe_v24.pkl")
 V23 = Path("data/processed/scout_universe_v23.pkl")
 V22 = Path("data/processed/scout_universe_v22.pkl")
 META_PATH = Path("data/processed/scout_universe_v9.json")
-OLD_SNAPS = [V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
+OLD_SNAPS = [V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
              Path("data/processed/scout_universe.pkl")]
 
 
@@ -185,7 +186,7 @@ def newest_old() -> Optional[Path]:
     return None
 
 
-IDENTITY_VERSION = "r27k2"          # muda quando as regras de "mesmo atleta" mudam
+IDENTITY_VERSION = "r27n"          # muda quando as regras de "mesmo atleta" mudam
 
 
 def load() -> Optional[Dict[str, Any]]:
@@ -459,6 +460,10 @@ def quality_map() -> Dict[str, Dict[str, float]]:
     pot = u["potencial"] if "potencial" in u else u.get("potencial_teto", pd.Series(np.nan, index=u.index))
     qv, pv = pd.to_numeric(u.get("qualidade"), errors="coerce"), pd.to_numeric(pot, errors="coerce")
     out = {"q": dict(zip(key, qv)), "p": dict(zip(key, pv))}
+    # rodada 27n: idade e nacionalidade pela MESMA ficha (Rankings mostrava "None" para quem o cadastro não achava)
+    av = pd.to_numeric(u.get("idade"), errors="coerce") if "idade" in u else pd.Series(np.nan, index=u.index)
+    nv = u["nacionalidade"].where(u["nacionalidade"].notna(), None) if "nacionalidade" in u else pd.Series(None, index=u.index)
+    out["a"], out["n"] = dict(zip(key, av)), dict(zip(key, nv))
     # Os mesmos aliases usados pela busca manual também encontram o overall neste mapa.
     if "apelidos_core" in u:
         for i, aliases in u["apelidos_core"].items():
@@ -476,6 +481,8 @@ def quality_map() -> Dict[str, Dict[str, float]]:
     uniq = ~core.duplicated(keep=False)
     out["uq"] = dict(zip(core[uniq], qv[uniq]))
     out["up"] = dict(zip(core[uniq], pv[uniq]))
+    out["ua"] = dict(zip(core[uniq], av[uniq]))
+    out["un"] = dict(zip(core[uniq], nv[uniq]))
     _MEMO["qmap"], _MEMO["qmap_for"] = out, u
     return out
 

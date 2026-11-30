@@ -3939,16 +3939,24 @@ def merge_cross_source_duplicates(u: pd.DataFrame) -> pd.DataFrame:
                  and (te <= set(core[p].split()) or set(core[p].split()) <= te)
                  and not (age[e] is not None and age[p] is not None and abs(age[e] - age[p]) > 1.2)
                  and not (nat[e] and nat[p] and nat[e] != nat[p])]
-        if len(cands) != 1:
+        if not cands:
             continue
-        p = cands[0]
         if e not in gcache:
             gcache[e] = _games(uj.get(e))
-        if p not in gcache:
-            gcache[p] = _games(uj.get(p))
-        ge, gp = gcache[e], gcache[p]
-        if not ge or _shared_games(ge, gp) < max(2, .5 * len(ge)):
+        ge = gcache[e]
+        if not ge:
             continue
+        # rodada 27n: com 2+ candidatos ("Kaiki" × Kaiki do Como × "David Kaiki"), desempata pelos JOGOS EM COMUM — só é
+        # a mesma pessoa quem jogou as mesmas partidas; se sobrar exatamente um, junta
+        ok = []
+        for p in cands:
+            if p not in gcache:
+                gcache[p] = _games(uj.get(p))
+            if _shared_games(ge, gcache[p]) >= max(2, .5 * len(ge)):
+                ok.append(p)
+        if len(ok) != 1:
+            continue
+        p = ok[0]
         _absorb(d, p, e)
         aliases.setdefault(p, []).append(core[e])
         drop.add(e)

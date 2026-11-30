@@ -267,10 +267,24 @@ def _migration_key(path: Path):
 SLOW_SQL_S = 0.5
 
 
+_UI: Dict[str, bool] = {}
+
+
+def _in_streamlit() -> bool:
+    if "ui" not in _UI:
+        try:
+            from streamlit import runtime
+
+            _UI["ui"] = bool(runtime.exists())
+        except Exception:
+            _UI["ui"] = False
+    return _UI["ui"]
+
+
 def _log_slow(sql: str, seconds: float) -> None:
     """Rodada 27l: consulta que passou de 0,5 s vai para data/perf.jsonl (tipo "sql"); o diagnóstico lista as piores."""
-    if seconds < SLOW_SQL_S or os.getenv("TIL_IN_WORKER") == "1":
-        return
+    if seconds < SLOW_SQL_S or os.getenv("TIL_IN_WORKER") == "1" or not _in_streamlit():
+        return                       # rodada 27n: só o que a TELA espera (scripts de atualização não entram na lista)
     try:
         import re as _re
         import threading as _th

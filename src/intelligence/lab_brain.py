@@ -82,8 +82,10 @@ def table() -> List[Dict[str, Any]]:
     return rows
 
 
-def train_all(db, progress: Optional[Callable[[str], None]] = None) -> List[Dict[str, Any]]:
-    """Treina/atualiza todos os módulos treináveis, um depois do outro. Cada etapa falha sozinha sem parar as outras."""
+def train_all(db, progress: Optional[Callable[[str], None]] = None, heavy: bool = True) -> List[Dict[str, Any]]:
+    """Treina/atualiza todos os módulos treináveis, um depois do outro. Cada etapa falha sozinha sem parar as outras.
+    Rodada 27n: `heavy=False` pula a rede de perigo e as réguas (leem milhões de lances — dezenas de minutos no PC);
+    o índice de busca saiu daqui (o processo de fundo refaz 1×/dia)."""
     say = progress or (lambda m: None)
     out: List[Dict[str, Any]] = []
 
@@ -130,13 +132,6 @@ def train_all(db, progress: Optional[Callable[[str], None]] = None) -> List[Dict
         n2 = len(MU.reference(db, force=True))
         return f"régua dos jogos: {n1} números · régua dos confrontos: {n2} jogadores"
 
-    def player_index() -> str:
-        from src.ui.pages import players_search as PS
-
-        df = PS.build_player_index(db)
-        PS.save_player_index(df)
-        return f"índice de busca: {len(df)} jogadores"
-
     def language_model() -> str:
         from src.intelligence.lab_ai import lm as LM
 
@@ -145,13 +140,71 @@ def train_all(db, progress: Optional[Callable[[str], None]] = None) -> List[Dict
                 f"validação {r['ppl_validacao']:.1f} ({r['frases_treino'] + r['frases_validacao']} frases, "
                 f"{r['respostas_aprovadas']} aprovadas)")
 
+    def intents() -> str:
+        from src.intelligence.lab_ai import intent as INTENT
+
+        r = INTENT.train()
+        return (f"{'PROMOVIDO' if r['promovido'] else 'mantido'} · acerto na prova {100 * r['acerto_validacao']:.0f}% "
+                f"({r['exemplos']} exemplos, {r['exemplos_seus']} ensinados por você) · α {r['alpha']}")
+
+    step("Assistente — entender a pergunta (intenções)", intents)
     step("Assistente — modelo de linguagem (redação)", language_model)
     step("Assistente — seletor de fatos (👍/👎)", selector)
-    step("Rede de perigo (parâmetros sugeridos pela própria IA)", danger)
-    step("Réguas da base (jogos e confrontos)", rulers)
-    step("Índice de jogadores da busca", player_index)
+    if heavy:
+        step("Rede de perigo (parâmetros sugeridos pela própria IA)", danger)
+        step("Réguas da base (jogos e confrontos)", rulers)
     d = _load()
     d["treinos"] = (d.get("treinos") or [])[-19:] + [{"quando": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                                       "etapas": out}]
     _save(d)
     return out
+
+
+# ------------------------------------------------------------------------------------------------- treino em segundo plano
+STATUS_PATH = Path("data/learning/train_all_status.json")
+_JOB: Dict[str, Any] = {"thread": None}
+
+
+def train_status() -> Optional[Dict[str, Any]]:
+    try:
+        return json.loads(STATUS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _write_status(d: Dict[str, Any]) -> None:
+    STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATUS_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(STATUS_PATH)
+
+
+def start_background(db, heavy: bool = False) -> bool:
+    """Rodada 27n: "Treinar tudo" roda numa thread — a tela continua usável e mostra o andamento (antes travava minutos)."""
+    import threading
+
+    t = _JOB.get("thread")
+    if t is not None and t.is_alive():
+        return False
+    t0 = time.time()
+    st = {"estado": "rodando", "inicio": datetime.now(timezone.utc).isoformat(timespec="seconds"), "passos": [],
+          "pesado": heavy, "atual": "começando"}
+    _write_status(st)
+
+    def say(m: str) -> None:
+        st["atual"] = m
+        st["segundos"] = round(time.time() - t0, 1)
+        _write_status(st)
+
+    def run() -> None:
+        try:
+            res = train_all(db, progress=say, heavy=heavy)
+            st.update(estado="pronto", resultado=res, atual="", segundos=round(time.time() - t0, 1))
+        except Exception as exc:                        # noqa: BLE001
+            st.update(estado="erro", erro=f"{type(exc).__name__}: {exc}")
+        _write_status(st)
+
+    th = threading.Thread(target=run, name="til-treino-tudo", daemon=True)
+    _JOB["thread"] = th
+    th.start()
+    return True

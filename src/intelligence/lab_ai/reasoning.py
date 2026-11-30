@@ -1350,21 +1350,6 @@ def r_advice(g: Game, q: str, focus: str) -> Answer:
     if g.has("aerials_won") and g.v("aerials_won", team) >= 1.3 * max(1.0, g.v("aerials_won", o)):
         tips.append((1, f"**Usar o que funcionou:** ganhou o jogo aéreo ({fmt(g.v('aerials_won', team), 0)} × "
                         f"{fmt(g.v('aerials_won', o), 0)}) — mais bola parada ofensiva e cruzamento para a segunda trave."))
-    if g.has("shots_total") and g.has("xg") and g.v("shots_total", team) >= 10 and \
-            g.v("xg", team) / max(g.v("shots_total", team), 1) < .065:
-        tips.append((2, f"**Chutar de lugar melhor:** {fmt(g.v('shots_total', team), 0)} finalizações para só {fmt(g.v('xg', team))} "
-                        f"de xG — muito chute de fora ou travado. Rodar mais a bola até achar o passe para dentro da área."))
-    if g.has("possession_pct") and g.has("xg") and g.v("possession_pct", team) >= 58 and g.v("xg", team) < g.v("xg", o):
-        tips.append((3, f"**Posse com mais profundidade:** {fmt(g.v('possession_pct', team), 0)}% de bola e menos xG que o rival "
-                        f"({fmt(g.v('xg', team))} × {fmt(g.v('xg', o))}). Mais gente atacando o espaço atrás da linha e "
-                        f"menos passe lateral na intermediária."))
-    if g.has("shots_on_target") and g.has("shots_total") and g.v("shots_total", o) >= 6 and \
-            g.v("shots_on_target", o) / max(g.v("shots_total", o), 1) >= .5:
-        tips.append((2, f"**Pressão no chutador:** o rival acertou o gol em {fmt(g.v('shots_on_target', o), 0)} de "
-                        f"{fmt(g.v('shots_total', o), 0)} chutes — chegou livre para finalizar; o bote tem que ser antes do chute."))
-    if g.has("aerials_won") and g.v("aerials_won", team) >= 1.3 * max(1.0, g.v("aerials_won", o)):
-        tips.append((1, f"**Usar o que funcionou:** ganhou o jogo aéreo ({fmt(g.v('aerials_won', team), 0)} × "
-                        f"{fmt(g.v('aerials_won', o), 0)}) — mais bola parada ofensiva e cruzamento para a segunda trave."))
     reds = [r for r in st["reds"] if r.get("team") == o]
     if reds:
         tips.append((1, f"O rival teve expulsão ({reds[0].get('player') or '—'}): com um a mais, acelerar o jogo pelos lados."))

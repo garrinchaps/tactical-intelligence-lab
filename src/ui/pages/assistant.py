@@ -41,6 +41,27 @@ def _chat_text(value: Any) -> str:
 
 
 @st.fragment
+def _intent_box(i: int, brain: dict, question: str) -> None:
+    """Rodada 27n: mostra como a IA entendeu a pergunta e deixa CORRIGIR (vira exemplo de treino do classificador)."""
+    from src.intelligence.lab_ai import intent as INTENT
+
+    y = brain.get("intent")
+    with st.expander(f"🧭 Entendi como: {INTENT.INTENTS.get(y, y)} · confiança {100 * float(brain.get('confianca') or 0):.0f}%",
+                     expanded=False):
+        flag = f"_as_intent_fixed_{i}"
+        if st.session_state.get(flag):
+            st.success("Obrigado! A pergunta virou exemplo de treino — treine em Bastidores › 🎓 Treinar a IA › Entender a pergunta.")
+            return
+        opts = list(INTENT.INTENTS)
+        new = st.selectbox("Era outra coisa? Escolha o que você quis perguntar", opts, index=opts.index(y) if y in opts else 0,
+                           format_func=lambda k: INTENT.INTENTS[k], key=f"as_intent_sel_{i}")
+        if st.button("Ensinar a IA", key=f"as_intent_btn_{i}"):
+            INTENT.add_example(question, new)
+            st.session_state[flag] = True
+            st.rerun(scope="fragment")
+
+
+@st.fragment
 def _feedback_box(learning_id: str, kind: str, question: str) -> None:
     """Rodada 21: o 👍/👎 refaz só este pedaço (antes recarregava a conversa inteira)."""
     from src.intelligence.learning_hub import record_feedback
@@ -129,7 +150,28 @@ def _answer(question: str, current_context, use_llm: bool):
         # A frase só seleciona o contexto. Não antecipa estatísticas, gols ou sugestões.
         res["report_markdown"] = PL.match_intro({}, meta, [])
         res["engine_used"] = "confirmação da partida"
-    if not match_only and st.session_state.get("lab_ai_on", True):          # rodada 11: a NOSSA IA responde direto ou não acrescenta nada
+    brained = None
+    if not match_only and st.session_state.get("lab_ai_on", True):         # rodada 27n: o cérebro entende a intenção primeiro
+        try:
+            from src.intelligence.lab_ai import brain as BRAIN
+            from src.ui.names import pt as _ptb
+
+            mem = st.session_state.get("brain_mem") or {}
+            mem = mem if mem.get("match_id") == ctx.match_id else {}
+            brained = BRAIN.respond(question, meta, ctx.df, ctx.bundle.boxscore, ctx.target_team, db=get_service().db,
+                                    pt=_ptb, memory=mem)
+        except Exception as exc:
+            brained = None
+            res["lab_ai_error"] = f"{type(exc).__name__}: {exc}"
+        if brained is not None:
+            res["report_markdown"] = brained["markdown"]
+            res["engine_used"] = f"IA DO LABORATÓRIO (cérebro: {brained['intent']})"
+            res["lab_ai"] = {"direct": brained["intent"], "n_facts": 0}
+            res["brain"] = {k: brained[k] for k in ("intent", "confianca", "probs", "team")}
+            st.session_state["brain_mem"] = {"intent": brained["intent"] if brained["intent"] != "veredito"
+                                             else (mem.get("intent") or "veredito"),
+                                             "team": brained["team"], "match_id": ctx.match_id}
+    if not match_only and brained is None and st.session_state.get("lab_ai_on", True):  # rodada 11: a NOSSA IA responde direto ou não acrescenta nada
         try:
             from src.intelligence.lab_ai import direct as DIRECT
             from src.intelligence.lab_ai import engine as LAB
@@ -254,7 +296,8 @@ def render(current_context, match_bar) -> None:
     match_bar()
     analyst = DynamicTacticalAnalyst()
     def _go_train():
-        st.session_state["bastidores_view"] = "🎓 Treinar a IA (guiado)"
+        st.session_state["bastidores_view2"] = "🎓 Treinar a IA"
+        st.session_state["bastidores_train_part"] = "💬 Respostas (guiado)"
         from src.ui import nav as _nav
 
         _nav.open_view("treino")
@@ -299,6 +342,8 @@ def render(current_context, match_bar) -> None:
         with st.chat_message("assistant", avatar="⚽"):
             st.markdown(_chat_text(h.get("a")))
             learning_id = h.get("learning_id")
+            if h.get("brain"):
+                _intent_box(hi, h["brain"], str(h.get("q") or h.get("question") or ""))
             if learning_id and learning_id not in reviewed:
                 _feedback_box(learning_id, str(h.get("engine") or h.get("intent") or "resposta")[:60],
                               str(h.get("question") or h.get("q") or "")[:200])
@@ -327,5 +372,5 @@ def render(current_context, match_bar) -> None:
     history.append({"q": question, "a": res["report_markdown"],
                     "match_id": int(st.session_state.get("match_id") or 0),
                     "learning_id": res.get("interaction_id"), "engine": res.get("engine_used"),
-                    "intent": (res.get("scope") or {}).get("ask")})
+                    "intent": (res.get("scope") or {}).get("ask"), "brain": res.get("brain")})
     st.rerun()

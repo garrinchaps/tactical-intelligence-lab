@@ -59,9 +59,25 @@ def test_slow_query_is_logged(tmp_path, monkeypatch):
     monkeypatch.setattr(perf, "PATH", tmp_path / "perf.jsonl")
     monkeypatch.setattr(D, "SLOW_SQL_S", 0.0)
     monkeypatch.delenv("TIL_IN_WORKER", raising=False)
+    monkeypatch.setattr(D, "_in_streamlit", lambda: True)          # rodada 27n: só a tela registra
     p = tmp_path / "t.db"
     monkeypatch.setenv("TACTICAL_DB_PATH", str(p))
     db = D.DataHubDB(p)
     with db.connect() as c:
         c.execute("SELECT 1").fetchall()
     assert any(r.get("tipo") == "sql" for r in perf.read(50))
+
+
+def test_slow_query_outside_ui_is_not_logged(tmp_path, monkeypatch):
+    from src.data_hub import db as D
+    from src.ui import perf
+
+    monkeypatch.setattr(perf, "PATH", tmp_path / "perf.jsonl")
+    monkeypatch.setattr(D, "SLOW_SQL_S", 0.0)
+    monkeypatch.setattr(D, "_in_streamlit", lambda: False)
+    perf._RECENT.clear()
+    p = tmp_path / "t.db"
+    db = D.DataHubDB(p)
+    with db.connect() as c:
+        c.execute("SELECT 1").fetchall()
+    assert not any(r.get("tipo") == "sql" for r in perf.read(50))

@@ -83,9 +83,61 @@ def with_scout_quality(df: pd.DataFrame, name_col: str = "player_name", team_col
         k = core + "|" + out[team_col].fillna("").map(lambda c: team_core(str(c)))
         out["qualidade_scout"] = k.map(q).fillna(core.map(qm.get("uq", {}))).round(0)
         out["potencial_scout"] = k.map(pp).fillna(core.map(qm.get("up", {}))).round(0)
+        # rodada 27n: idade/nacionalidade que faltam vêm da ficha do Scout (FotMob, Transfermarkt, Wikidata)
+        age_s = pd.to_numeric(k.map(qm.get("a", {})), errors="coerce").fillna(
+            pd.to_numeric(core.map(qm.get("ua", {})), errors="coerce"))
+        if "idade" in out:
+            out["idade"] = pd.to_numeric(out["idade"], errors="coerce").fillna(age_s)
+        else:
+            out["idade"] = age_s
+        nat_s = k.map(qm.get("n", {})).fillna(core.map(qm.get("un", {})))
+        out["nacionalidade_scout"] = nat_s
     except Exception:
         pass
     return out
+
+
+@st.cache_data(show_spinner=False, ttl=6 * 3600, max_entries=4)
+def _season_teams(version: str) -> dict:
+    """Times de cada competição na temporada MAIS RECENTE (pelo catálogo): {liga canônica: {núcleos de time}}."""
+    from src.data_lake.ids import team_core
+    from src.ui.context import get_service
+
+    out: dict = {}
+    try:
+        with get_service().db.connect() as conn:
+            rows = conn.execute(
+                "SELECT competition_name, season_name, home_team_name, away_team_name, match_date FROM matches "
+                "WHERE match_date >= date('now', '-420 days') AND competition_name IS NOT NULL").fetchall()
+    except Exception:
+        return out
+    last: dict = {}
+    for comp, season, h, a, dt in rows:
+        k = EV.canonical_league(comp)
+        if season and (k not in last or str(dt) > last[k][1]):
+            last[k] = (season, str(dt))
+    for comp, season, h, a, dt in rows:
+        k = EV.canonical_league(comp)
+        if k in last and season == last[k][0]:
+            out.setdefault(k, set()).update({team_core(h), team_core(a)})
+    return out
+
+
+def _current_season_only(v: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 27n: Fortaleza aparecia na Série A pela janela de 12 meses (jogos do fim da temporada passada)."""
+    try:
+        from src.data_lake.ids import team_core
+        from src.ui.context import get_service
+
+        teams = _season_teams(str(get_service().db.stable_version())[:16])
+    except Exception:
+        return v
+    if not teams:
+        return v
+    comp = v["comp"].map(EV.canonical_league)
+    tc = v["team_name"].map(lambda t: team_core(str(t)))
+    keep = [(c not in teams) or (t in teams[c]) for c, t in zip(comp, tc)]
+    return v[keep]
 
 
 def render(_ctx=None) -> None:
@@ -102,30 +154,44 @@ def render(_ctx=None) -> None:
         st.info("Ainda não há jogos com números por jogador suficientes para avaliar. Baixe os detalhes da FotMob "
                 "(`python -m src.data_hub.sync --only fotmob_jogos --limite 3000`).")
         return
-    a, b, c = st.columns([1.6, 1.4, 1])
-    st.session_state.setdefault("rk_eval", "🌍 Geral entre ligas")   # rodada 22: visão conjunta (todas as ligas) por padrão
-    pick = a.selectbox("Avaliação", list(EVALS), key="rk_eval")
-    col, crit = EVALS[pick]
+    # rodada 27n: busca reorganizada em 3 perguntas (o que medir · onde · quem) num formulário — só recalcula ao aplicar
+    st.session_state.setdefault("rk_eval", "🌍 Geral entre ligas")   # visão conjunta (todas as ligas) por padrão
     comps = ev["comp"].value_counts()
-    # rodada 22: visão conjunta é o padrão — vazio = TODAS as competições (antes abria só na Série A)
-    chosen = b.multiselect("Competições", comps.index.tolist(), default=[], key="rk_comps",
-                           format_func=lambda c_: f"{c_} ({comps[c_]})", placeholder="todas as competições")
-    fam = c.selectbox("Posição", list(FAM), format_func=FAM.get, key="rk_fam")
-    d, e, f = st.columns(3)
-    funcs = sorted(ev.loc[ev["family"] == fam, "funcao"].dropna().unique()) if fam else []
-    func = d.selectbox("Função tática", ["Todas"] + funcs, key="rk_func", disabled=not fam)
-    min_min = e.slider("Minutos mínimos", 0, 3000, 0, 90, key="rk_min")
-    max_age = f.slider("Idade máxima", 16, 40, 40, key="rk_age")
+    with st.form("rk_form", border=True):
+        st.markdown("**1 · O que medir**")
+        pick = st.selectbox("Avaliação", list(EVALS), key="rk_eval", label_visibility="collapsed")
+        st.markdown("**2 · Onde**")
+        w1, w2 = st.columns([3, 1.4])
+        chosen = w1.multiselect("Competições (vazio = todas)", comps.index.tolist(), default=[], key="rk_comps",
+                                format_func=lambda c_: f"{c_} ({comps[c_]})", placeholder="todas as competições")
+        current = w2.checkbox("Só times da temporada atual", value=True, key="rk_current",
+                              help="Tira quem disputou a competição na temporada passada mas não está nela agora "
+                                   "(ex.: rebaixados que ainda aparecem pela janela de 12 meses).")
+        st.markdown("**3 · Quem**")
+        q1, q2, q3 = st.columns([1.4, 1.1, 1.3])
+        name_q = q1.text_input("Nome do jogador (opcional)", key="rk_name", placeholder="ex.: Matheus Pereira")
+        fam = q2.selectbox("Posição", list(FAM), format_func=FAM.get, key="rk_fam")
+        funcs = sorted(ev.loc[ev["family"] == fam, "funcao"].dropna().unique()) if fam else []
+        func = q3.selectbox("Função tática", ["Todas"] + funcs, key="rk_func",
+                            help="Escolha a posição e aplique para ver as funções dela.")
+        r1, r2 = st.columns(2)
+        age_rng = r1.slider("Idade", 15, 50, (15, 50), key="rk_age_rng")
+        min_min = r2.slider("Minutos mínimos no período", 0, 3000, 0, 90, key="rk_min")
+        st.form_submit_button("🔎 Aplicar", type="primary", use_container_width=False)
+
     def _reset_rk():
         for k in list(st.session_state.keys()):
             if str(k).startswith("rk_") and k != "rk_reset":
                 del st.session_state[k]
     st.button("↺ Redefinir critérios", key="rk_reset", on_click=_reset_rk)
+    col, crit = EVALS[pick]
     st.caption(f"Critério: {crit}. Em ‘🌍 Geral entre ligas’ o nível de cada competição é uma ESTIMATIVA (ver abaixo).")
     v = ev.copy()
     if chosen and col != "geral_entre_ligas":
         v = v[v["comp"].isin(chosen)]
-    elif not chosen and col != "geral_entre_ligas":
+    elif chosen:
+        v = v[v["comp"].isin(chosen)]
+    elif col != "geral_entre_ligas":
         st.caption("Todas as competições juntas: nesta avaliação cada nota é relativa à PRÓPRIA competição (P90 da Série C "
                    "não é igual a P90 da Premier League). Para comparar ligas de níveis diferentes use 🌍 Geral entre ligas.")
     if fam:
@@ -133,8 +199,17 @@ def render(_ctx=None) -> None:
     if func != "Todas":
         v = v[v["funcao"] == func]
     v = v[v["minutes"] >= min_min]
-    if max_age < 40:
-        v = v[v["idade"].fillna(99) <= max_age]
+    if name_q.strip():
+        from src.data_lake.ids import player_core as _pc
+
+        nq = _pc(name_q)
+        v = v[v["player_name"].map(lambda n: nq in _pc(str(n)))]
+    if current:
+        v = _current_season_only(v)
+    if age_rng != (15, 50):
+        v = with_scout_quality(v)                 # completa a idade pela ficha do Scout antes de filtrar
+        ages = pd.to_numeric(v["idade"], errors="coerce")
+        v = v[ages.between(age_rng[0], age_rng[1])]
     base_v = v
 
     def _one(df):
@@ -155,9 +230,11 @@ def render(_ctx=None) -> None:
     show = v.head(100).assign(**{"% min. do time": (100 * v["min_share"]).round(0),
                                  "idade": pd.to_numeric(v["idade"], errors="coerce").round(0)})
     show = with_scout_quality(show)          # rodada 24: a MESMA qualidade do Scout/elenco/página do jogador
-    table = show[["player_name", "team_name", "comp", "funcao", "idade", "qualidade_scout", "potencial_scout", "games",
+    show["nacionalidade_scout"] = show.get("nacionalidade_scout", pd.Series(None, index=show.index)).fillna("—")
+    table = show[["player_name", "team_name", "comp", "funcao", "idade", "nacionalidade_scout", "qualidade_scout",
+                  "potencial_scout", "games",
                   "minutes", "starts", "subs", "% min. do time", col, "desempenho_90", "confianca_amostra"]].rename(columns={
-        "qualidade_scout": "Qualidade", "potencial_scout": "Potencial",
+        "qualidade_scout": "Qualidade", "potencial_scout": "Potencial", "nacionalidade_scout": "Nacionalidade",
         "player_name": "Jogador", "team_name": "Time", "comp": "Competição", "funcao": "Função", "idade": "Idade",
         "games": "Jogos", "minutes": "Minutos", "starts": "Titular", "subs": "Entrou", col: pick.split(" ", 1)[1],
         "desempenho_90": "Desempenho/90", "confianca_amostra": "Amostra"})
