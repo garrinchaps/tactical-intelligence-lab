@@ -1090,6 +1090,14 @@ Rodada 27p (30/11/2026, 643 testes verdes) — auditoria do ChatGPT (20 itens) +
   sem memória virtual (app + processo de fundo + jogo); aumentar o arquivo de paginação ou fechar o app antes de jogar.
 - Branch × main: a `main` continua na v35; juntar exige decisão do usuário (não feito).
 
+Seminário final de IA (30/11/2026, apresentação 02/12) — `docs/seminario/ROTEIRO.md`:
+- Experimento da Copa 2022 refeito com XGBoost REAL (3.4.1; a linha "0,644" do artigo era um substituto — o relatório
+  `models/evaluation/protocol_report.md` já dizia "substituto"): AUC logística 0,648 ± 0,012, XGBoost 0,641 ± 0,004, rede
+  própria 0,651 ± 0,007; rede − logística +0,0045, IC 95% por bootstrap de partidas [−0,003; +0,012] = empate. Intenção:
+  rede 48/48 e Naive Bayes 47/48 na prova real; linguagem neural 49,1 × Kneser-Ney 57,5. Scripts reproduzíveis em
+  `scripts/seminario/` (saídas em data/processed/seminario), figuras em `docs/seminario/figuras/`, números em
+  `docs/seminario/resultados/`. Deck de 15 slides (12 + 3 de reserva) publicado como artefato com notas de fala.
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial
