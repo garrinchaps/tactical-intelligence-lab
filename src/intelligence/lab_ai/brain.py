@@ -1533,6 +1533,22 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
     teams = list(g.teams) + [pt(t) for t in g.teams]
     from src.intelligence.lab_ai import answer_judge as J
 
+    # rodada 27u: pergunta COMPOSTA de treinador (vários pedidos numa mensagem longa) → um pedido por vez
+    if not _split_done:
+        from src.intelligence.lab_ai import composite as CP
+
+        if CP.is_composite(question):
+            team_c = pick_team(g, question, focus, memory, "loser")
+            try:
+                rc = CP.answer(g, question, team_c, memory)
+            except Exception as exc:                       # noqa: BLE001
+                R._log_error("cerebro_composta", exc)
+                rc = None
+            if rc:
+                src = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
+                md = rc["markdown"] + f"\n\n_Fonte: {src}; {g.score()}._"
+                return {"markdown": md, "intent": "composta", "confianca": 1.0, "team": team_c, "probs": {},
+                        "fidelidade": round(J.score(question, md), 2), "partes": rc["n_parts"], "respondidas": rc["n_items"]}
     # rodada 27t: duas perguntas na mesma mensagem ("quem fez mais desarmes? e passes que rasgam linhas?") → uma cada
     if not _split_done:
         parts = split_questions(question)

@@ -987,8 +987,14 @@ def h_three_ways(g: Game, q: str, team: str, memory) -> Optional[str]:
     rows.append(f"**Pelas pontas** — laterais/alas de {g.pt(target)} driblados {drib_fb}x; aéreo {fmt(aer[0], 0)} × "
                 f"{fmt(aer[1], 0)}; ataque do rival por corredor: {side_txt}")
     sc["triangulações"] = .4 if g.has("crosses_accurate") else .3
-    rows.append("**Triangulações** — sem lances não dá para contar combinações (passe-devolução, terceiro homem): opção "
-                "plausível, mas sem evidência medida neste jogo")
+    tri = one_twos(g) if g.has_events else None
+    if tri:
+        sc["triangulações"] = .3 + min(.6, tri.get(g.other(target), 0) / 20)
+        rows.append("**Triangulações** — tabelas (A→B→A em até 10 s) pelos lances: " +
+                    " · ".join(f"{g.pt(t)} {n}" for t, n in tri.items()))
+    else:
+        rows.append("**Triangulações** — sem lances não dá para contar combinações (passe-devolução, terceiro homem): "
+                    "opção plausível, mas sem evidência medida neste jogo")
     best = max(sc, key=sc.get)
     alt = sorted(sc, key=sc.get, reverse=True)[1]
     return _block(f"para desmontar a defesa de {g.pt(target)}, a opção mais sustentada pelos números é **{best}**; "
@@ -1167,3 +1173,23 @@ OVERRIDES = [
     (GOOD_BAD, h_good_bad), (PASS_CREATION, h_pass_creation), (OFF_EFF, h_off_eff), (POS_CMP, h_position_compare),
     (SECTOR, h_sector_difficulty), (PLAYER_DIFF, h_player_diff), (CONTROL, h_control),
 ]
+
+
+def one_twos(g: Game) -> Optional[Dict[str, int]]:
+    """Tabelas pelos lances: passe certo A→B seguido de passe certo B→A do mesmo time em até 10 s (sem pênaltis)."""
+    df = g.events
+    if df is None or df.empty or "pass_recipient_name" not in df:
+        return None
+    d = df[(df["type_name"] == "Pass") & df["pass_outcome_name"].isna() & (df["period"].fillna(1) <= 4)]
+    d = d.assign(t=d["minute"].astype(float) * 60 + d["second"].astype(float)).sort_values(["period", "t"])
+    out = {t: 0 for t in g.teams}
+    for team, part in d.groupby("team_name"):
+        rows = list(zip(part["period"], part["t"], part["player_name"], part["pass_recipient_name"]))
+        for i, (per, t0, a, b) in enumerate(rows):
+            for per2, t1, a2, b2 in rows[i + 1:i + 3]:
+                if per2 != per or t1 - t0 > 10:
+                    break
+                if a2 == b and b2 == a:
+                    out[team] = out.get(team, 0) + 1
+                    break
+    return out

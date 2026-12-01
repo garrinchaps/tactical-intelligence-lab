@@ -1250,6 +1250,24 @@ Rodada 27t (01/12/2026, 681 testes verdes) — auditoria do Assistente (crítica
   com nascimento (aí o problema é a fotografia, não o download). Obs.: as saídas de `sem_dados` com "elenco não baixado"
   para 10.374 atletas eram da versão antiga (antes da correção da coluna `name` na 27s).
 
+Rodada 27u (01/12/2026, 685 testes verdes) — perguntas COMPOSTAS de treinador (documento de outra IA com 25 perguntas
+"storytelling" × 4 jogos):
+- Avaliação do documento: as respostas da outra IA têm bons limites honestos ("sem coordenadas não dá"), mas repetem o mesmo
+  parágrafo em várias perguntas, misturam fontes (números do Inter × Bragantino diferentes dos da FotMob) e respondem só
+  parte do que é pedido. Antes desta rodada o nosso Assistente: 10 das 25 sem resposta, o resto respondia um pedaço só.
+- ✅ `lab_ai/composite.py` (roda no cérebro antes de tudo quando a mensagem tem 45+ palavras e 2+ pedidos): separa os PEDIDOS
+  (frases com "?" e imperativas — explique, separe, compare, termine…; abre "quem A, quem B e quem C" e "separe A, B, C e D";
+  ignora o cenário de contexto e as restrições), manda cada pedido para a leitura certa (~45 regras sobre as leituras que já
+  existem + novas: hipótese principal × alternativa × o que refuta, quem repetiria o desempenho, auditoria das fontes —
+  total × mapa de chutes lado a lado —, treino com exercício e indicador, onde estão os chutes de maior xG, amostra para
+  "finalizador acima da média", dado que falta, perdas de bola por corredor pelos lances), sem repetir leitura nem número
+  dentro da resposta (assunto já respondido aponta "está no item N"). Sem lances, pedidos de corredor/perda/entre linhas
+  viram "Pedem lances com coordenadas" (nunca um corredor chutado). Fecha com limites citando o pedido, intervenção ligada
+  à pergunta e confiança pela cobertura. Tabelas (A→B→A em 10 s) contadas pelos lances em `analyst_plus.one_twos`.
+- Bateria `scripts/seminario/9_perguntas_compostas.py` (perguntas em `perguntas_compostas.json`): jogo FotMob 25/25
+  respondidas, fidelidade 0,94, 0 respostas iguais, 9 de 250 parágrafos em mais de uma resposta; final da Copa (lances)
+  25/25, 0,90, 0 iguais. Perguntas curtas (bateria 8) sem mudança: 48/48, 0,91. ~0,05 s por pergunta.
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial
