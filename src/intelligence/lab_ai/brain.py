@@ -784,12 +784,47 @@ def h_next_plan(g: Game, q: str, team: str, memory) -> Optional[str]:
 
 
 # ------------------------------------------------------------------------------------------------- resultado e veredito
+def _shootout_head(g: Game, q: str, team: str) -> str:
+    """Rodada 27q — "por que a Argentina foi campeã?" num jogo de 3 x 3 decidido nos pênaltis: a resposta tem de
+    separar o tempo de jogo (empate) da disputa (4 x 2) e dizer como o título foi decidido."""
+    so = R.shootout_summary(g)
+    if not so:
+        return ""
+    w, l = so["winner"], so["loser"]
+    final_hint = bool(re.search(r"campe|titulo|taca|final", _fold(q))) or \
+        bool(re.search(r"\bfinal\b", _fold(" ".join(str(v) for v in g.meta.values() if isinstance(v, str)))))
+    extra = g.events is not None and (pd.to_numeric(g.events.get("period"), errors="coerce") >= 3).any()
+    tempo = "em 120 minutos (com prorrogação)" if extra else "no tempo normal"
+    direct = (f"{g.pt(w)} {'ficou com o título' if final_hint else 'avançou'} nos **pênaltis "
+              f"({so['w']} x {so['l']})**, depois do empate em **{g.score()}** {tempo}. O título não saiu do placar do "
+              f"jogo: saiu da disputa de pênaltis.")
+    nums = []
+    if g.has("xg"):
+        nums.append(f"Chances no jogo (xG): {g.pt(g.home)} {fmt(g.v('xg', g.home))} × {g.pt(g.away)} "
+                    f"{fmt(g.v('xg', g.away))}")
+    lmiss = [p for p, t in so["misses"] if t == l]
+    wmiss = [p for p, t in so["misses"] if t == w]
+    if so["misses"]:
+        nums.append(f"Pênaltis: {g.pt(w)} converteu {so['w']}" + (f" (errou: {', '.join(map(str, wmiss))})" if wmiss else "")
+                    + f"; {g.pt(l)} converteu {so['l']}" + (f" (errou: {', '.join(map(str, lmiss))})" if lmiss else ""))
+    reading = []
+    if g.has("xg"):
+        better = g.home if g.v("xg", g.home) > g.v("xg", g.away) else g.away
+        reading.append(f"No jogo, quem criou mais foi {g.pt(better)}; "
+                       + ("o título confirmou o volume de chances." if better == w else
+                          "o título foi para quem criou menos — pênalti é loteria só em parte: goleiro e cobrança decidem."))
+    if lmiss:
+        reading.append(f"Na disputa, a diferença foram os erros de {g.pt(l)} ({', '.join(map(str, lmiss))}).")
+    return _block(direct, nums, reading) + "\n\n---\n\n"
+
+
 def h_why(g: Game, q: str, team: str, memory) -> Optional[str]:
     parts = [x for x in (R.r_story(g, _fold(q), team), R.r_deserved(g, _fold(q), team)) if x]
     sc = R.scenario(g)
-    if not parts and not sc:
+    head = _shootout_head(g, q, team)
+    if not parts and not sc and not head:
         return None
-    return ((f"**Leitura do cenário:** {sc}\n\n---\n\n" if sc else "") + "\n\n---\n\n".join(parts))
+    return head + ((f"**Leitura do cenário:** {sc}\n\n---\n\n" if sc else "") + "\n\n---\n\n".join(parts))
 
 
 def verdict(g: Game, team: str) -> str:
@@ -1390,22 +1425,60 @@ HANDLERS: Dict[str, Callable] = {
     "resultado": h_result, "jogador_gols": h_player_goals, "jogador_melhorar": h_player_improve,
     "anular_jogador": h_neutralize, "comparar_jogadores": h_compare, "ajuste_tatico": h_adjust,
 }
+from src.intelligence.lab_ai.themes import COMBINABLE, THEME_HANDLERS  # noqa: E402  (rodada 27q)
+
+HANDLERS.update(THEME_HANDLERS)
 DEFAULT_TEAM = {"porque_resultado": "winner", "melhor": "winner"}
 TEAM_INTENTS = ("erros_time", "defesa_fragil", "tecnico", "sub_faltou", "intervalo", "proximo_plano", "explorar",
                 "ajuste_tatico")
+
+
+_GAMES: Dict[Any, Game] = {}
+
+
+def _game_memo(meta: Dict[str, Any], df, box, db, pt) -> Game:
+    """Rodada 27q — o jogo montado (linha do tempo, chutes, notas por jogador) fica guardado para as próximas perguntas
+    sobre o MESMO jogo (antes refeito a cada pergunta: ~0,3 s). Chave: id do jogo + os mesmos objetos de dados."""
+    # o cache da tela devolve CÓPIAS (id muda a cada clique) → chave pelo conteúdo: tamanho e primeiro/último lance
+    def _fp(d):
+        try:
+            if d is None or getattr(d, "empty", True):
+                return None
+            c = "event_id" if "event_id" in d else d.columns[0]
+            return (len(d), str(d[c].iloc[0]), str(d[c].iloc[-1]))
+        except Exception:                                   # noqa: BLE001
+            return id(d)
+    bfp = tuple(sorted((str(k), _fp(v) if hasattr(v, "columns") else str(type(v))) for k, v in (box or {}).items()))
+    key = (meta.get("match_id"), meta.get("home_score"), meta.get("away_score"), _fp(df), bfp)
+    g = _GAMES.get(key)
+    if g is None:
+        g = R.build_game(meta, df, box, db, pt)
+        if g.teams:
+            ensure_players(g)
+        if len(_GAMES) >= 6:
+            _GAMES.pop(next(iter(_GAMES)))
+        _GAMES[key] = g
+    g.pt = pt
+    return g
 
 
 def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=None, pt: Callable[[str], str] = lambda x: x,
             memory: Optional[Dict[str, Any]] = None, min_conf: float = MIN_CONF) -> Optional[Dict[str, Any]]:
     """Resposta do cérebro ou None (intenção incerta, tipo que outro motor resolve, ou o jogo não tem os números).
     Rodada 27o: monta o jogo ANTES de classificar — os nomes do jogo viram marcadores (xtimex/xjogadorx/xtecnicox)."""
-    g = R.build_game(meta, df, box, db, pt)
+    g = _game_memo(meta, df, box, db, pt)
     if not g.teams:
         return None
-    ensure_players(g)
     teams = list(g.teams) + [pt(t) for t in g.teams]
     y, p, probs = INTENT.classify(question, teams, all_names(g), coaches(g))
-    if not y or y in SKIP or p < min_conf:
+    if y and y not in SKIP and p < min_conf:
+        # rodada 27q: dividida entre dois TEMAS vizinhos (ex.: pressão × transição) com as duas leituras somando ≥ 65%
+        # → responde pelos dois (abaixo), em vez de passar a pergunta adiante
+        r2 = sorted(probs.items(), key=lambda kv: -kv[1])[:2]
+        if not (len(r2) == 2 and p >= .3 and r2[0][0] in COMBINABLE and r2[1][0] in COMBINABLE
+                and r2[0][1] + r2[1][1] >= .65):
+            return None
+    if not y or y in SKIP:
         return None
     team = pick_team(g, question, focus, memory, DEFAULT_TEAM.get(y, "loser"))
     h = HANDLERS.get(y)
@@ -1422,6 +1495,19 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
             f"\n\n_Não achei os números específicos dessa pergunta neste jogo ({meta.get('data_source') or 'fonte'})._"
     if not md:
         return None
+    # rodada 27q: rede dividida entre dois temas vizinhos (ex.: "criação" × "construção") → a resposta cobre os dois
+    ranked = sorted(probs.items(), key=lambda kv: -kv[1])
+    if len(ranked) > 1:
+        y2, p2 = ranked[1]
+        if y in COMBINABLE and y2 in COMBINABLE and y2 != y and p2 >= .2 and p - p2 < .35:
+            h2 = HANDLERS.get(y2)
+            try:
+                md2 = h2(g, question, team, memory) if h2 else None
+            except Exception as exc:                 # noqa: BLE001
+                R._log_error("cerebro_" + y2, exc)
+                md2 = None
+            if md2:
+                md += f"\n\n---\n\n#### Também ligado à pergunta: {INTENT.INTENTS.get(y2, y2).lower()}\n\n{md2}"
     src = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
     return {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": y, "confianca": round(p, 3), "team": team,
             "probs": {k: round(v, 3) for k, v in sorted(probs.items(), key=lambda kv: -kv[1])[:3]}}

@@ -261,6 +261,7 @@ def train_once(params: Dict[str, Any], data: Optional[List[Tuple[str, str]]] = N
         net.W, net.b = best_state
     model = {"net": net, "labels": labels, "dim": dim, "kind": kind}
     rt = evaluate_real(model, real_test)
+    bt = evaluate_bank(model)                     # rodada 27q: prova do banco de perguntas do usuário (fora do treino)
     Pva = net.predict_proba(Xva) if len(va) else np.zeros((0, len(labels)))
     conf: Dict[str, Dict[str, int]] = {}
     for yt, yp in zip(Yva.argmax(1), Pva.argmax(1)):
@@ -272,6 +273,7 @@ def train_once(params: Dict[str, Any], data: Optional[List[Tuple[str, str]]] = N
            "acerto_validacao": curve[best[1]]["acerto_validacao"] if curve and best[1] >= 0 else None,
            "perda_validacao": curve[best[1]]["perda_validacao"] if curve and best[1] >= 0 else None,
            "acerto_real": rt["acerto"], "erros_real": rt["erros"], "por_intencao_real": rt["por_intencao"],
+           "acerto_banco": bt["acerto"], "erros_banco": bt["erros"][:40], "n_banco": bt["n"],
            "confusao": conf, "exemplos": len(data), "segundos": round(time.time() - t0, 1),
            "parametros_rede": int(sum(W.size + b.size for W, b in zip(net.W, net.b)))}
     res["diagnostico"] = diagnose(res)
@@ -280,8 +282,9 @@ def train_once(params: Dict[str, Any], data: Optional[List[Tuple[str, str]]] = N
         hist = history()
         res["id"] = len(hist) + 1
         champ = champion_meta()
-        better = champ is None or (res["acerto_real"], res["acerto_validacao"] or 0) > \
-            (champ.get("acerto_real", 0), champ.get("acerto_validacao") or 0)
+        # rodada 27q: desempate pela prova do banco de perguntas do usuário, depois a validação
+        better = champ is None or (res["acerto_real"] or 0, res.get("acerto_banco") or 0, res["acerto_validacao"] or 0) > \
+            (champ.get("acerto_real") or 0, champ.get("acerto_banco") or 0, champ.get("acerto_validacao") or 0)
         res["promovida"] = bool(better)
         if better:
             _save_model(model, res)
@@ -290,6 +293,23 @@ def train_once(params: Dict[str, Any], data: Optional[List[Tuple[str, str]]] = N
             fh.write(json.dumps(light, ensure_ascii=False) + "\n")
     res["_model"] = model
     return res
+
+
+def evaluate_bank(model) -> Dict[str, Any]:
+    """Rodada 27q — acerto na prova do banco (1/4 das perguntas do usuário, por intenção, nunca usadas no treino)."""
+    try:
+        from src.intelligence.lab_ai.intent_bank import split
+
+        te = split()[1]
+    except Exception:                                       # noqa: BLE001
+        return {"acerto": None, "erros": [], "n": 0}
+    if not te:
+        return {"acerto": None, "erros": [], "n": 0}
+    P = model["net"].predict_proba(vectorize([q for q, _ in te], model["dim"], model["kind"]))
+    pred = [model["labels"][i] for i in P.argmax(1)]
+    ok = [p_ == y for p_, (_, y) in zip(pred, te)]
+    return {"acerto": round(sum(ok) / len(ok), 4), "n": len(te),
+            "erros": [{"pergunta": q, "certo": y, "previsto": p_} for (q, y), p_, o in zip(te, pred, ok) if not o]}
 
 
 def evaluate_real(model, real_test) -> Dict[str, Any]:
@@ -336,10 +356,20 @@ _MEMO: Dict[str, Any] = {}
 
 
 def champion_meta() -> Optional[Dict[str, Any]]:
+    """Meta da rede campeã — None quando ela foi treinada com OUTRA lista de intenções (rodada 27q: as intenções novas
+    do banco de perguntas exigem treinar de novo; até lá vale o Naive Bayes, que se refaz sozinho)."""
     try:
-        return json.loads(CHAMP_META.read_text(encoding="utf-8"))
+        meta = json.loads(CHAMP_META.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    try:
+        from src.intelligence.lab_ai.intent import INTENTS
+
+        if set(meta.get("labels") or []) != set(INTENTS):
+            return None
+    except Exception:                                       # noqa: BLE001
+        pass
+    return meta
 
 
 def champion():
@@ -581,3 +611,27 @@ def start(kind: str, **kw) -> bool:
     _JOB["thread"] = th
     th.start()
     return True
+
+
+def retrain_all(tries: int = 3) -> Dict[str, Any]:
+    """Rodada 27q — refaz o entendimento das perguntas com a lista de intenções atual (Naive Bayes + rede neural, com
+    algumas configurações) e deixa em uso quem acerta mais a prova real (desempate: prova do banco). ~10–60 s."""
+    from src.intelligence.lab_ai import intent as I
+
+    nb = I.train()
+    grid = [{}, {"camadas": [128], "paciencia": 10, "epocas": 80},
+            {"camadas": [128], "paciencia": 10, "epocas": 80, "dim": 4096, "dropout": .2}][:max(1, tries)]
+    runs = []
+    for p in grid:
+        r = train_once(p, save=True)
+        runs.append({k: r.get(k) for k in ("params", "acerto_validacao", "acerto_real", "acerto_banco", "promovida",
+                                           "segundos")})
+    return {"naive_bayes": {k: nb.get(k) for k in ("acerto_validacao", "acerto_real", "acerto_banco")},
+            "rede": runs, "em_uso": I.in_use()}
+
+
+if __name__ == "__main__":
+    import sys as _sys
+
+    if "--treinar" in _sys.argv:
+        print(json.dumps(retrain_all(), ensure_ascii=False, indent=1, default=str))

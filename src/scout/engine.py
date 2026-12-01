@@ -916,12 +916,31 @@ _CLUB_SUFFIX = {"club", "clube", "esporte", "de", "do", "da", "futebol", "footba
                                 "recreativo", "associacao", "associação", "sociedade", "esportiva"}
 
 
+_CITY_QUALIFIER = {"st", "saint", "sankt", "san", "petersburg", "peterburg", "moscow", "moskva", "moskau", "olympique",
+                   "pfk", "fk", "fc", "sk", "nk", "afc", "cf", "ssc", "as", "us", "ac", "sc", "ec", "rc", "rcd", "kv",
+                   "krc", "1", "04", "05", "1899", "1909", "1846", "1860", "1907", "1910", "1913"}
+
+
+def _club_qkey(core: str) -> str:
+    """Núcleo do clube sem cidade/qualificador ("zenit st petersburg" → "zenit"); vazio volta ao núcleo."""
+    words = [w for w in str(core or "").split() if w not in _GENERIC_CLUB and w not in _CLUB_SUFFIX
+             and w not in _CITY_QUALIFIER]
+    return " ".join(words) if words else str(core or "")
+
+
 def _club_like(a: str, b: str) -> bool:
     """Rodada 27: mesmo clube com nome mais curto/mais longo ("real betis" × "real betis balompie",
     "zenit st petersburg" × "zenit sankt petersburg") — palavras próprias em comum, sem contar as genéricas."""
     if not a or not b:
         return False
     if a == b:
+        return True
+    # rodada 27q: cidade/qualificador no nome ("Zenit" × "Zenit St. Petersburg", "CSKA Moscow" × "PFK CSKA Moskva",
+    # "Marseille" × "Olympique Marseille") — sem essas palavras, os nomes têm de ser IGUAIS (Santos ≠ Santos Laguna,
+    # Nacional ≠ Atlético Nacional, Lokomotiv Moscow ≠ Lokomotiv Plovdiv continuam diferentes)
+    qa = {w for w in a.split() if w not in _GENERIC_CLUB and w not in _CLUB_SUFFIX and w not in _CITY_QUALIFIER}
+    qb = {w for w in b.split() if w not in _GENERIC_CLUB and w not in _CLUB_SUFFIX and w not in _CITY_QUALIFIER}
+    if qa and qa == qb:
         return True
     short, long_ = (a, b) if len(a) <= len(b) else (b, a)
     if long_.startswith(short + " "):           # só quando o que sobra é "enfeite" do nome (Balompié, Futebol Clube…)
@@ -3062,6 +3081,23 @@ def fix_club_leagues(universe: pd.DataFrame) -> pd.DataFrame:
                                                                            "super league", "superliga", "1. liga"})
         pais = u["clube_pais"].fillna("").astype(str)
         new = new.where(~(amb & pais.ne("")), pais + " — " + new)
+    # rodada 27q: "inadmissível errar a liga" (Barra FC na Série B). A liga atribuída tem de aparecer nos JOGOS do
+    # próprio clube: com ≥ 5 jogos na janela e nenhum na liga atribuída, vale a competição mais jogada pelo clube
+    # (estadual ou Série D, se for o caso).
+    try:
+        from src.scout.evaluation import canonical_league as _canon
+    except Exception:                                       # noqa: BLE001
+        def _canon(x):
+            return x
+    played = dict(_LAST_PLAYED)
+    if played:
+        for i in u.index:
+            cc = key[i].split("|")[0]
+            cnt = played.get(cc)
+            if not cnt or sum(cnt.values()) < 5 or not _safe_str(new[i]):
+                continue
+            if _canon(new[i]) not in cnt:
+                new[i] = cnt.most_common(1)[0][0]
     u["clube_liga"] = new
     if "origem" in u:
         pais = u.get("clube_pais", pd.Series(None, index=u.index))
@@ -3077,7 +3113,8 @@ def canonical_clubs(universe: pd.DataFrame) -> pd.DataFrame:
         return universe
     u = universe.copy()
     club = u["clube"].fillna("").astype(str)
-    core = club.map(lambda c: team_core(c) if c else "")
+    # rodada 27q: "Zenit" × "Zenit St. Petersburg" — sem cidade/qualificador o núcleo é o mesmo (região separa homônimos)
+    core = club.map(lambda c: _club_qkey(team_core(c)) if c else "")
     # rodada 25: núcleo igual em REGIÕES diferentes não é o mesmo clube ("Barcelona" da Espanha × "Barcelona SC" do
     # Equador — Raphinha e Pedri apareciam no Barcelona SC)
     liga = u.get("clube_liga", pd.Series("", index=u.index))
@@ -3379,8 +3416,8 @@ def merge_youth(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
         born = pd.Timestamp.today().year - pd.to_numeric(core.map(c["idade_max_base"]), errors="coerce")
         start = u["historico_temporadas"].map(_career_start_year)
         career_min = u["historico_temporadas"].map(_career_minutes)
-        name_only = ~pd.Series(same_club, index=u.index)
-        impossible = name_only & age.isna() & (
+        # rodada 27q: vale também com o MESMO clube (o Vitor Hugo veterano e o homônimo da base no mesmo clube)
+        impossible = age.isna() & (
             (start.notna() & born.notna() & (start < born + 15)) | (career_min > 9000))
         ok = ok & ~impossible
     for col in ("selecao_base_jogos", "selecao_base_comp", "selecao_base_nota", "selecao_base_pct", "selecao",
@@ -4162,6 +4199,143 @@ def merge_identity_gaps(u: pd.DataFrame) -> pd.DataFrame:
     return d.drop(index=list(drop))
 
 
+_COUNTRY_CODE = {
+    "brazil": "br", "brasil": "br", "argentina": "ar", "uruguay": "uy", "uruguai": "uy", "chile": "cl", "colombia": "co",
+    "colômbia": "co", "paraguay": "py", "paraguai": "py", "peru": "pe", "ecuador": "ec", "equador": "ec", "bolivia": "bo",
+    "bolívia": "bo", "venezuela": "ve", "mexico": "mx", "méxico": "mx", "united states": "us", "usa": "us",
+    "estados unidos": "us", "spain": "es", "espanha": "es", "england": "en", "inglaterra": "en", "italy": "it",
+    "itália": "it", "italia": "it", "germany": "de", "alemanha": "de", "france": "fr", "frança": "fr", "portugal": "pt",
+    "netherlands": "nl", "holanda": "nl", "países baixos": "nl", "turkey": "tr", "türkiye": "tr", "turquia": "tr",
+    "russia": "ru", "rússia": "ru", "ukraine": "ua", "ucrânia": "ua", "belgium": "be", "bélgica": "be",
+    "scotland": "sco", "escócia": "sco", "greece": "gr", "grécia": "gr", "saudi arabia": "sa", "arábia saudita": "sa",
+}
+_LEAGUE_EXTRA_COUNTRY = (("ru", ("russia", "rússia", "russian")), ("ua", ("ukrain", "ucrân")),
+                         ("be", ("pro league", "jupiler", "bélgica", "belgium")), ("sco", ("scottish", "escócia")),
+                         ("gr", ("greece", "grécia", "super league greece")), ("sa", ("saudi", "arábia")))
+
+
+def _country_code(name: Any) -> str:
+    raw = _safe_str(name).strip().lower()
+    return _COUNTRY_CODE.get(raw, _COUNTRY_CODE.get(_country_core(raw), ""))
+
+
+def _league_country(league: Any) -> str:
+    try:
+        from src.data_hub.gender import comp_country
+
+        c = comp_country(_safe_str(league))
+    except Exception:                                       # noqa: BLE001
+        c = None
+    if c:
+        return c
+    low = _safe_str(league).lower()
+    return next((code for code, keys in _LEAGUE_EXTRA_COUNTRY if any(k in low for k in keys)), "")
+
+
+_TM_IDENTITY_COLS = ("idade", "nascimento", "valor_mercado_eur", "valor_pico_3a_eur", "transfermarkt_id", "fim_contrato",
+                     "clube_id", "clube_tm")
+_YOUTH_COLS = ("selecao_base_jogos", "selecao_base_comp", "selecao_base_nota", "selecao_base_pct", "selecao",
+               "idade_max_base", "idade_estimada")
+
+
+def identity_sanity(u: pd.DataFrame, clubs: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+    """Rodada 27q — a ficha de UMA linha não pode misturar duas pessoas. Confere o cadastro (Transfermarkt / seleção de
+    base) contra os JOGOS da linha (que são da pessoa que joga):
+      R2 idade × carreira: temporadas com minutos desde antes dos 15 anos da idade da ficha = outra pessoa (o Vitor Hugo
+         zagueiro veterano com "18 anos" de um homônimo da base);
+      R1 clube × país: o clube do cadastro não aparece em nenhum jogo da linha, a linha joga (≥ 300 min no ano) por um
+         clube de OUTRO país e a nacionalidade do cadastro difere da observada OU os países dos clubes diferem
+         (o Emerson lateral do América-MG com idade, país e valor do Emerson Palmieri, italiano).
+    Em conflito, a parte que não é da pessoa que joga sai da linha (idade, nascimento, valor, id e clube do cadastro, ou
+    os dados de base) — vira lacuna — e o cadastro volta a ser uma linha própria sem jogos (nada é perdido). A idade e o
+    país passam a vir do elenco da FotMob (mesmo id do atleta), quando existe. Marca `identidade_conflito` com o motivo."""
+    if u is None or u.empty or "nome" not in u:
+        return u
+    d = u.copy()
+    today = pd.Timestamp.today()
+    age = pd.to_numeric(d.get("idade", pd.Series(np.nan, index=d.index)), errors="coerce")
+    est = d.get("idade_estimada", pd.Series("", index=d.index)).fillna("").astype(str).ne("")
+    hist = d.get("historico_temporadas", pd.Series(None, index=d.index))
+    start = hist.map(_career_start_year)
+    birth_year = today.year - age
+    r2 = age.notna() & start.notna() & (start < birth_year + 14)
+    mins = pd.to_numeric(d.get("minutos_12m", pd.Series(0, index=d.index)), errors="coerce").fillna(0)
+    club = d.get("clube", pd.Series("", index=d.index)).fillna("").astype(str)
+    ctm = d.get("clube_tm", pd.Series("", index=d.index)).map(_safe_str)
+    th = d.get("times_hist", pd.Series("", index=d.index)).map(_safe_str)
+    uj = d.get("ultimos_jogos", pd.Series(None, index=d.index))
+    tm_country: Dict[str, str] = {}
+    if clubs is not None and not clubs.empty and {"nome", "pais"} <= set(clubs.columns):
+        for n, pais in zip(clubs["nome"], clubs["pais"]):
+            if _safe_str(n):
+                tm_country.setdefault(_club_qkey(team_core(_safe_str(n))), _country_code(pais))
+    liga = d.get("clube_liga", pd.Series("", index=d.index)).fillna("").astype(str)
+    cpais = d.get("clube_pais", pd.Series("", index=d.index)).map(_safe_str)
+    nat_tm = d.get("nacionalidade", pd.Series("", index=d.index)).map(_country_code)
+    nat_obs = d.get("nacionalidade_fm", pd.Series("", index=d.index)).map(_country_code)
+    if "nacionalidade_observada" in d:
+        nat_obs = nat_obs.where(nat_obs.ne(""), d["nacionalidade_observada"].map(_country_code))
+    r1 = pd.Series(False, index=d.index)
+    cand = ctm.ne("") & club.ne("") & (mins >= 300)
+    for i in d.index[cand]:
+        a, b = team_core(ctm[i]), team_core(club[i])
+        if _club_like(a, b) or _club_qkey(a) == _club_qkey(b):
+            continue
+        played = {x for x in th[i].split("|") if x} | {t for _, t in _games(uj[i])}
+        if any(_club_like(a, x) or _club_qkey(a) == _club_qkey(x) for x in played):
+            continue                                        # transferência: o cadastro ainda mostra o clube anterior
+        c_tm = tm_country.get(_club_qkey(a), "")
+        c_now = _country_code(cpais[i]) or _league_country(liga[i])
+        nat_conf = bool(nat_tm[i]) and bool(nat_obs[i]) and nat_tm[i] != nat_obs[i]
+        country_conf = bool(c_tm) and bool(c_now) and c_tm != c_now
+        if nat_conf or country_conf:
+            r1.at[i] = True
+    bad_tm = (r2 & ~est) | r1
+    bad_youth = r2 & est
+    if not (bad_tm.any() or bad_youth.any()):
+        return u
+    split_rows = []
+    for i in d.index[bad_tm]:
+        if "transfermarkt_id" in d and _safe_str(d.at[i, "transfermarkt_id"]) not in ("", "nan", "None"):
+            row = {"nome": d.at[i, "nome"], "clube": ctm[i] or club[i], "sem_jogos_cadastro": True,
+                   "identidade_conflito": "cadastro separado de um homônimo que joga em outro clube",
+                   "minutos_12m": 0, "jogos_12m": 0, "historico_temporadas": "[]", "ultimos_jogos": "[]"}
+            for c in _TM_IDENTITY_COLS + ("nacionalidade", "posicao", "funcao", "papel", "funcao_legivel", "altura",
+                                          "pe", "_core", "core", "clube_liga", "clube_pais"):
+                if c in d and c not in row:
+                    row[c] = d.at[i, c]
+            row["clube_tm"] = ctm[i] or None
+            row["pid"] = f"tm:{_safe_str(d.at[i, 'transfermarkt_id'])}"
+            split_rows.append(row)
+    for i in d.index[bad_tm]:
+        why = "idade do cadastro não cabe na carreira" if r2[i] else "cadastro de outro clube/país (homônimo)"
+        for c in _TM_IDENTITY_COLS + _YOUTH_COLS:
+            if c in d:
+                d.at[i, c] = None
+        if "nacionalidade" in d:
+            d.at[i, "nacionalidade"] = d.at[i, "nacionalidade_fm"] if "nacionalidade_fm" in d else None
+        d.at[i, "identidade_conflito"] = why
+    for i in d.index[bad_youth]:
+        for c in _YOUTH_COLS + ("idade",):
+            if c in d:
+                d.at[i, c] = None
+        d.at[i, "identidade_conflito"] = "idade da seleção de base não cabe na carreira (homônimo)"
+    # idade e altura da pessoa que joga: elenco da FotMob (mesmo id do atleta)
+    fixed = bad_tm | bad_youth
+    if "nascimento_fm" in d:
+        bfm = pd.to_datetime(d["nascimento_fm"], errors="coerce")
+        ok = fixed & bfm.notna()
+        d.loc[ok, "nascimento"] = d.loc[ok, "nascimento_fm"]
+        d.loc[ok, "idade"] = ((today.normalize() - bfm[ok]).dt.days / 365.25).round(1)
+    if "valor_fm" in d:
+        vfm = pd.to_numeric(d["valor_fm"], errors="coerce")
+        ok = fixed & vfm.notna()
+        d.loc[ok, "valor_mercado_eur"] = vfm[ok]
+    if split_rows:
+        d = pd.concat([d, pd.DataFrame(split_rows)], ignore_index=True, sort=False)
+    return d
+
+
 def current_season_leagues(u: pd.DataFrame, min_games: int = 5, window_days: int = 300) -> Dict[str, str]:
     """núcleo do clube → liga nacional da temporada atual, pelos jogos dos atletas pelo próprio clube."""
     if u is None or u.empty or "ultimos_jogos" not in u or "clube" not in u:
@@ -4192,6 +4366,7 @@ def current_season_leagues(u: pd.DataFrame, min_games: int = 5, window_days: int
                 continue
             games.setdefault(cc, {})[f"{t}|{_safe_str(g.get('team_name'))}|{comp}"] = (t, comp)
     out: Dict[str, str] = {}
+    played: Dict[str, Counter] = {}
     for cc, gs in games.items():
         if not gs:
             continue
@@ -4199,7 +4374,13 @@ def current_season_leagues(u: pd.DataFrame, min_games: int = 5, window_days: int
         recent = [canonical_league(c) for t, c in gs.values() if t >= last - window_days]
         if not recent:
             continue
+        played[cc] = Counter(recent)
         top, n = Counter(recent).most_common(1)[0]
         if n >= min_games and n >= .6 * len(recent):
             out[cc] = top
+    _LAST_PLAYED.clear()
+    _LAST_PLAYED.update(played)
     return out
+
+
+_LAST_PLAYED: Dict[str, Counter] = {}   # núcleo do clube → competições (não copa) dos jogos do próprio clube na janela

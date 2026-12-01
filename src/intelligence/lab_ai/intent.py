@@ -55,6 +55,20 @@ INTENTS: Dict[str, str] = {
     "resultado": "Quem ganhou, placar final, campeão, pênaltis",
     "ajuste_tatico": "Mudança tática num momento (2º tempo, prorrogação, depois do gol)",
     "erros_chance": "Quais erros (perdas de bola, passes errados) viraram chance/gol do adversário",
+    # rodada 27q — banco de perguntas do usuário
+    "criacao": "Como um time criou as chances: corredores, tipo de jogada, quem criou",
+    "posse_construcao": "Posse, saída de bola, circulação, progressão e quem organizou",
+    "transicao": "Contra-ataques e transições: quem aproveitou as perdas e quem se reorganizou",
+    "pressao": "Pressão, marcação alta e recuperação de bola",
+    "meio_campo": "Meio-campo, duelos, segundas bolas e disputa territorial",
+    "finalizacao": "Eficiência, qualidade e volume das finalizações; chances desperdiçadas",
+    "goleiro": "Desempenho dos goleiros e gols evitados",
+    "bola_parada": "Escanteios, faltas e bolas paradas (atacar e defender)",
+    "gestao_placar": "Gestão do placar: como cada time jogou na frente/atrás e por período",
+    "comparar_times": "Qual time foi superior e no quê; comparação entre as equipes",
+    "escolha_jogadores": "Quem deveria jogar mais/menos, combinações, ranking de jogadores para uma função",
+    "alvo_jogador": "Qual jogador do rival é mais vulnerável / qual confronto provocar",
+    "dados_limites": "O que os dados permitem ou não concluir; o que falta medir",
 }
 
 SEED: List[Tuple[str, str]] = [
@@ -262,7 +276,9 @@ def dataset() -> List[Tuple[str, str]]:
     """Rodada 27o: ~4.500 perguntas geradas pela gramática (intent_data) + os exemplos escritos + os ensinados."""
     from src.intelligence.lab_ai.intent_data import generate
 
-    return generate() + list(SEED) + user_examples()
+    from src.intelligence.lab_ai.intent_bank import split
+
+    return generate() + list(SEED) + split()[0] + user_examples()
 
 
 def train(alphas: Sequence[float] = (0.1, 0.25, 0.5, 1.0), val_frac: float = 0.2, seed: int = 11) -> Dict[str, Any]:
@@ -301,12 +317,19 @@ def train(alphas: Sequence[float] = (0.1, 0.25, 0.5, 1.0), val_frac: float = 0.2
     _rp = [final.predict(mask(q_, _RN["teams"], _RN["players"], _RN["coaches"]))[0] for q_, _ in REAL_TEST]
     acc_real = round(sum(a == y_ for a, (_, y_) in zip(_rp, REAL_TEST)) / len(REAL_TEST), 4)
     erros_real = [{"pergunta": q_, "certo": y_, "previsto": a} for a, (q_, y_) in zip(_rp, REAL_TEST) if a != y_]
+    from src.intelligence.lab_ai.intent_bank import split as _bank_split
+
+    _bt = _bank_split()[1]                        # rodada 27q: prova do banco (perguntas do usuário fora do treino)
+    _bp = [final.predict(q_)[0] for q_, _ in _bt]
+    acc_bank = round(sum(a == y_ for a, (_, y_) in zip(_bp, _bt)) / max(len(_bt), 1), 4)
+    erros_banco = [{"pergunta": q_, "certo": y_, "previsto": a} for a, (q_, y_) in zip(_bp, _bt) if a != y_]
     prev = info()
     promoted = prev is None or best["acerto_validacao"] >= prev.get("acerto_validacao", 0) - 1e-9 or \
         prev.get("exemplos") != len(data)
     res = {"alpha": best["alpha"], "acerto_treino": best["acerto_treino"], "acerto_validacao": best["acerto_validacao"],
            "exemplos": len(data), "exemplos_seus": len(user_examples()), "intencoes": len(by), "grade": grid,
-           "acerto_real": acc_real, "erros_real": erros_real,
+           "acerto_real": acc_real, "erros_real": erros_real, "acerto_banco": acc_bank,
+           "erros_banco": erros_banco[:40], "n_banco": len(_bt), "intencoes_lista": sorted(by),
            "confusao": {y: dict(c) for y, c in conf.items()}, "erros_validacao": errors[:30], "promovido": promoted,
            "quando": time.strftime("%Y-%m-%d %H:%M:%S"),
            "pistas": {y: final.top_features(y, 6) for y in labels if y in final.counts}}
@@ -341,10 +364,20 @@ def model() -> NaiveBayes:
     if mt is not None:
         try:
             m = NaiveBayes.from_dict(json.loads(MODEL_PATH.read_text(encoding="utf-8"))["modelo"])
+            if set(m.counts) != set(INTENTS):     # rodada 27q: modelo de outra lista de intenções → refaz
+                m = None
         except Exception:
             m = None
     if m is None:
-        m = NaiveBayes(0.5).fit(dataset())
+        m = NaiveBayes(0.1).fit(dataset())
+        try:                                     # grava para as próximas aberturas (o treino completo refaz com a grade)
+            MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+            MODEL_PATH.write_text(json.dumps({"info": {"alpha": 0.1, "automatico": True, "exemplos": len(dataset()),
+                                                       "intencoes_lista": sorted(INTENTS)}, "modelo": m.to_dict()},
+                                             ensure_ascii=False), encoding="utf-8")
+            mt = MODEL_PATH.stat().st_mtime
+        except OSError:
+            pass
     _MEMO.update(mt=mt, m=m)
     return m
 

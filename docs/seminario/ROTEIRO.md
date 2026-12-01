@@ -45,6 +45,14 @@ Falar "nos apps que pesquisamos, não encontramos" (não "não existe"): platafo
 - Redação: modelo de linguagem neural 49,1 × Kneser-Ney 57,5 de perplexidade.
 - Cobertura: ~32 mil jogos com lances e ~64 mil com estatísticas.
 
+### Prova extra (rodada 27q, se perguntarem)
+
+- Croácia 1 x 1 Brasil (quartas da Copa 2022, lances StatsBomb): 297 perguntas do banco de treinador, 80,5% respondidas
+  com segurança, 5/5 fatos certos (pênaltis 4 x 2, Neymar 106', Petković 117', Livaković), nenhum número físico
+  inventado, 0,22 s. Banco de perguntas: rede própria acerta 44,5% do rótulo exato (60% entre os 2 primeiros) — os erros
+  são temas vizinhos, e aí a resposta cobre os dois.
+- Os números dos slides continuam os da prova original (limpa).
+
 ### Rede de perigo (um slide só)
 
 - AUC: logística 0,648 · XGBoost 0,641 · rede própria 0,651 · acaso 0,500 — empate entre os modelos (IC da diferença cruza o zero).

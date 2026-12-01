@@ -1102,6 +1102,43 @@ Seminário final de IA (30/11/2026, apresentação 02/12) — `docs/seminario/RO
   inventar dado não medido, 0,28 s. A prova achou um ERRO: minuto dos lances é o tempo decorrido (StatsBomb 22:xx = 23º
   minuto) — `reasoning._timeline_from_events` e `g.shots` agora somam 1; resultado do chute em português (`brain.SHOT_PT`).
 
+Rodada 27q (01/12/2026, 652 testes verdes) — identidade, Série B, liga, profundidade e Assistente com o banco de perguntas:
+- ✅ Identidade (`engine.identity_sanity`, roda depois das junções, na montagem e na abertura da fotografia): a ficha é
+  conferida contra os JOGOS da linha — idade do cadastro com temporadas desde antes dos 14 anos (Vitor Hugo zagueiro
+  veterano com "18 anos" de homônimo) ou cadastro de clube/país que nunca aparece nos jogos + nacionalidade/país diferente
+  (Emerson do América-MG com idade/valor do Emerson Palmieri) → idade, valor, id e clube do cadastro saem (lacuna; idade e
+  país do elenco FotMob quando há) e o cadastro vira linha própria sem jogos (`pid` "tm:<id>"). `merge_youth` recusa a base
+  com carreira impossível mesmo no mesmo clube. Clubes com cidade/qualificador no nome são o mesmo (`_club_qkey`,
+  `_CITY_QUALIFIER`: "Zenit" = "Zenit St. Petersburg", CSKA Moscow = PFK CSKA Moskva; Santos ≠ Santos Laguna) — era por
+  isso que Wendel, Luiz Henrique, Sobolev e Nino ficavam sem idade/país/valor. `OLD_SNAPS` ganhou v27/v28 (faltavam).
+- ✅ Série B invertida (`overall.league_band`): para quem NÃO tem valor de mercado, titular (≥ 900 min) tem piso = titular
+  típico da liga (50 + 25 × nível) + 5 × colocação entre os titulares da MESMA liga (até 80, nunca acima do teto de minutos);
+  quem jogou pouco fica no máximo no titular típico + 1. Quem tem valor de mercado e o topo mundial não mudam. Alvos
+  "Melk|Ceará" 73 e "Lorenzo|Cuiabá" 68. Fotografia v29 (`scout_v29`); identidade `r27q`.
+- ✅ Liga do clube: a liga atribuída tem de aparecer nos jogos do próprio clube (≥ 5 jogos na janela); senão vale a
+  competição mais jogada (Barra FC deixa de aparecer na Série B).
+- ✅ Profundidade por posição (`plan_board.DEPTH_GROUPS`): lateral/ala juntos, meia aberto = ponta, 2º atacante no
+  centroavante, até 2 improvisos marcados por posição ("improvisado, é meia-esquerda").
+- ✅ Assistente: "por que a Argentina foi campeã?" separa 3 x 3 em 120 min e 4 x 2 nos pênaltis, com quem errou
+  (`reasoning.shootout_summary`, `brain._shootout_head`). BANCO DE PERGUNTAS do usuário (`lab_ai/intent_bank.py`: 629
+  perguntas únicas das ≈ 990 enviadas, nomes → marcadores, rótulo pela seção + regras; 3/4 no treino, 1/4 = prova do
+  banco) + 13 intenções novas com gramática própria e respostas pelos números (`lab_ai/themes.py`): criação (corredor,
+  tipo de jogada, passe para chute), posse e construção (terço final, progressivos, sob pressão), transição (contra-ataque,
+  recuperação → chute em 15 s), pressão (pressões por terço, PPDA calculado), meio-campo, finalização, goleiro (gols
+  evitados ESTIMADOS por xG pré-chute), bola parada, gestão do placar (chutes/xG na frente/empatando/atrás e período mais
+  perigoso), comparar os times, escolha de jogadores, alvo no rival e limites dos dados (físico nunca inventado). Rede
+  dividida entre dois temas vizinhos → responde pelos dois. Jogo montado guardado entre perguntas (`brain._game_memo`,
+  chave pelo conteúdo): 0,2 s → 0,02–0,08 s por pergunta. Resultados (base de dev): rede própria 48/48 na prova real,
+  44,5% no rótulo exato da prova do banco (60% entre os 2 primeiros; os erros são temas vizinhos), Naive Bayes 45/48.
+  Prova nova `scripts/seminario/7_croacia_brasil.py` (Croácia 1 x 1 Brasil, StatsBomb): 297 perguntas de treinador,
+  80,5% respondidas, 5/5 fatos (pênaltis 4 x 2, Neymar 106', Petković 117', Livaković), 0 número físico inventado,
+  0,22 s. Os números do seminário (final da Copa) NÃO foram trocados: um ajuste ("taça") foi feito depois de ver uma
+  pergunta daquela prova. Respostas do caderno Croácia × Brasil (nomes → xentx) ensinam estilo à rede que escreve
+  (`corpus_caderno.txt`). Refazer o entendimento: `python -m src.intelligence.lab_ai.intent_nn --treinar` (passo 11b do
+  script); até lá o Naive Bayes se refaz sozinho (a rede antiga, com a lista velha de intenções, sai de uso).
+- Velocidade: "tudo abrindo em menos de 0,1 s" não é possível na primeira abertura de cada tela com a base de 19 GB;
+  o Assistente já responde abaixo de 0,1 s depois da primeira pergunta do jogo.
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

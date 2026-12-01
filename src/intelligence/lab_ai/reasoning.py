@@ -1390,6 +1390,30 @@ def r_advice(g: Game, q: str, focus: str) -> Answer:
 
 
 # ------------------------------------------------------------------------------------------------- detecção
+def shootout_summary(g: Game) -> Optional[Dict[str, Any]]:
+    """Rodada 27q — disputa de pênaltis: vencedor, placar das cobranças e quem errou. Pelos lances (período 5) ou pelo
+    placar de pênaltis que a fonte trouxer no cadastro do jogo. None quando não houve (ou a fonte não registra)."""
+    so = list(getattr(g, "shootout", None) or [])
+    teams = list(g.teams) if getattr(g, "teams", None) else []
+    if so and len(teams) == 2:
+        tally = {t: sum(1 for x in so if x.get("team") == t and x.get("gol")) for t in teams}
+        if tally[teams[0]] == tally[teams[1]]:
+            return None
+        win = max(teams, key=lambda t: tally[t])
+        lose = teams[1] if win == teams[0] else teams[0]
+        return {"winner": win, "loser": lose, "w": tally[win], "l": tally[lose],
+                "misses": [(x.get("player"), x.get("team")) for x in so if not x.get("gol")]}
+    meta = getattr(g, "meta", {}) or {}
+    for hk, ak in (("home_penalty_score", "away_penalty_score"), ("home_penalties", "away_penalties"),
+                   ("penalty_home", "penalty_away"), ("home_pen", "away_pen")):
+        h, a = pd.to_numeric(meta.get(hk), errors="coerce"), pd.to_numeric(meta.get(ak), errors="coerce")
+        if pd.notna(h) and pd.notna(a) and h != a and len(teams) == 2:
+            win = teams[0] if h > a else teams[1]
+            return {"winner": win, "loser": teams[1] if win == teams[0] else teams[0], "w": int(max(h, a)),
+                    "l": int(min(h, a)), "misses": []}
+    return None
+
+
 def scenario(g: Game) -> Optional[str]:
     """Rodada 27m — LEITURA DO CENÁRIO em uma ou duas frases: quem venceu e COMO (sendo melhor nas chances ou não),
     quem teve a bola, quanto tempo cada um passou na frente, expulsões e o que os desenhos provocaram."""
@@ -1408,6 +1432,10 @@ def scenario(g: Game) -> Optional[str]:
         elif w and best:
             bits.append(f"{g.n(w)} venceu SEM ser melhor nas chances ({lab} {va} × {vb}): eficiência, goleiro ou bola parada "
                         f"pesaram mais que o volume de {g.pt(best)}.")
+        elif not w and best and shootout_summary(g):
+            so = shootout_summary(g)
+            bits.append(f"Empate no tempo de jogo, com {g.n(best)} criando mais ({lab} {va} × {vb}); a decisão foi nos "
+                        f"pênaltis: {g.pt(so['winner'])} {so['w']} x {so['l']} {g.pt(so['loser'])}.")
         elif not w and best:
             bits.append(f"Empate em que {g.n(best)} criou mais ({lab} {va} × {vb}) e deixou pontos pelo caminho.")
         elif w:

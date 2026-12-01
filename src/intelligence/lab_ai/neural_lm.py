@@ -122,6 +122,16 @@ def build_corpus(extra: Optional[List[str]] = None) -> List[List[str]]:
     seen = {tuple(s) for s in sents}
     meta_talk = re.compile(r"\b(fonte|fontes|dado|dados|resposta direta|não tenho|nao tenho|medid|base de dados|"
                            r"registrad|minuto exato|amostra)\b")
+    # rodada 27q: respostas-modelo do caderno Croácia × Brasil (estilo de resposta pedido pelo usuário; nomes = xentx)
+    cad = Path(__file__).with_name("corpus_caderno.txt")
+    if cad.exists():
+        for line in cad.read_text(encoding="utf-8").splitlines():
+            if not line.strip() or line.startswith("#"):
+                continue
+            for s in neural_tokens(line):
+                if tuple(s) not in seen:
+                    seen.add(tuple(s))
+                    sents.append(s)
     for t in _prose_from_code():
         if meta_talk.search(t.lower()):                    # frases sobre a base de dados não ensinam futebol
             continue

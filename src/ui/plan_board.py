@@ -75,36 +75,65 @@ def _pitch_html(xi: List[Dict[str, Any]], info: Dict[str, Dict[str, Any]]) -> st
             + "".join(dots) + "</div>")
 
 
+# rodada 27q: profundidade por FUNÇÃO no campo, com quem pode ser improvisado ali (o ala-esquerdo Lorenzo aparecia
+# sozinho; ala conta como lateral, meia aberto como ponta, volante e meia central se cobrem)
+DEPTH_GROUPS = [
+    ("GK", "Goleiro", ["GK"], []),
+    ("RB", "Lateral / ala direito", ["RB", "RWB"], ["RM"]),
+    ("CB", "Zagueiro", ["CB"], ["DM"]),
+    ("LB", "Lateral / ala esquerdo", ["LB", "LWB"], ["LM"]),
+    ("DM", "Volante", ["DM"], ["CM", "CB"]),
+    ("CM", "Meia central", ["CM"], ["DM", "AM"]),
+    ("AM", "Meia ofensivo", ["AM"], ["CM", "LW", "RW"]),
+    ("RW", "Ponta / meia direita", ["RW", "RM"], ["RWB", "AM"]),
+    ("LW", "Ponta / meia esquerda", ["LW", "LM"], ["LWB", "AM"]),
+    ("ST", "Centroavante / 2º atacante", ["ST"], ["LW", "RW", "AM"]),
+]
+
+
 def depth_rows(r: pd.DataFrame) -> List[Dict[str, Any]]:
     out = []
     if r.empty or "papel" not in r:
         return out
     q = pd.to_numeric(r.get("qualidade"), errors="coerce")
     team_avg = float(q.mean()) if q.notna().any() else None
-    for role in ROLE_ORDER:
-        g = r[r["papel"] == role].copy()
-        if g.empty:
+    rr = r.copy()
+    rr["_q"] = q
+    for role, label, natural, improvised in DEPTH_GROUPS:
+        g = rr[rr["papel"].isin(natural)].copy()
+        imp = rr[rr["papel"].isin(improvised)].copy()
+        if g.empty and imp.empty:
             continue
-        g["_q"] = pd.to_numeric(g.get("qualidade"), errors="coerce")
         g = g.sort_values("_q", ascending=False, na_position="last")
+        imp = imp.sort_values("_q", ascending=False, na_position="last").head(2)
         players = g.to_dict("records")
+        for p in players:
+            if p.get("papel") != natural[0]:
+                p["_como"] = E.ROLE_LABELS.get(p.get("papel"), p.get("papel")).lower()
+        extra = imp.to_dict("records")
+        for p in extra:
+            p["_improvisado"] = True
+            p["_como"] = "improvisado, é " + E.ROLE_LABELS.get(p.get("papel"), p.get("papel")).lower()
         strong, warn = [], []
-        best = players[0]
-        if pd.notna(best.get("_q")) and team_avg is not None and best["_q"] >= team_avg + 6:
+        best = players[0] if players else None
+        if best is not None and pd.notna(best.get("_q")) and team_avg is not None and best["_q"] >= team_avg + 6:
             strong.append(f"titular acima da média do elenco ({best['_q']:.0f})")
         tr = [t for p in players[:2] for t in (p.get("caracteristicas") or []) if isinstance(t, dict)]
         if tr:
             strong.append("destaques: " + ", ".join(dict.fromkeys(t["nome"] for t in tr[:3])))
-        if len(players) == 1:
-            warn.append("só uma opção: uma lesão ou suspensão abre um buraco")
+        if not players:
+            warn.append("nenhum jogador de origem: só improvisando")
+        elif len(players) == 1:
+            warn.append("só uma opção de origem: uma lesão ou suspensão obriga a improvisar"
+                        + (f" ({extra[0].get('nome')})" if extra else ""))
         elif pd.notna(players[1].get("_q")) and pd.notna(best.get("_q")) and best["_q"] - players[1]["_q"] >= 12:
             warn.append(f"reserva bem abaixo do titular ({players[1]['_q']:.0f} × {best['_q']:.0f})")
-        ages = pd.to_numeric(g.get("idade"), errors="coerce")
-        if ages.notna().any() and ages.min() >= 31:
+        ages = pd.to_numeric(g["idade"], errors="coerce") if "idade" in g else pd.Series(dtype=float)
+        if players and ages.notna().any() and ages.min() >= 31:
             warn.append("todos com 31+ anos: planejar renovação")
-        if pd.notna(best.get("_q")) and team_avg is not None and best["_q"] <= team_avg - 6:
+        if best is not None and pd.notna(best.get("_q")) and team_avg is not None and best["_q"] <= team_avg - 6:
             warn.append(f"titular abaixo da média do elenco ({best['_q']:.0f})")
-        out.append({"role": role, "players": players, "forte": strong, "atencao": warn})
+        out.append({"role": role, "label": label, "players": players + extra, "forte": strong, "atencao": warn})
     return out
 
 
@@ -140,13 +169,16 @@ def render_board(team: str, roster: pd.DataFrame, plan: List[Dict[str, Any]], de
         st.markdown("#### Profundidade por posição")
         for d in depth_rows(r):
             names = " · ".join(
-                f"{'🆕 ' if p.get('_novo') else ''}<b>{html.escape(str(p.get('nome')))}</b> "
-                f"<span style='color:#98A6BF'>{'' if pd.isna(p.get('_q')) else int(p['_q'])}</span>"
-                for p in d["players"][:4])
+                f"{'🆕 ' if p.get('_novo') else ''}"
+                f"{'<i>' if p.get('_improvisado') else '<b>'}{html.escape(str(p.get('nome')))}"
+                f"{'</i>' if p.get('_improvisado') else '</b>'} "
+                f"<span style='color:#98A6BF'>{'' if pd.isna(p.get('_q')) else int(p['_q'])}"
+                f"{(' · ' + html.escape(p['_como'])) if p.get('_como') else ''}</span>"
+                for p in d["players"][:6])
             forte = "".join(f"<div style='color:#86EFAC;font-size:.8rem'>✓ {html.escape(x)}</div>" for x in d["forte"])
             warn = "".join(f"<div style='color:#FCA5A5;font-size:.8rem'>! {html.escape(x)}</div>" for x in d["atencao"])
             st.markdown(f"<div style='background:#0B1120;border:1px solid #1E2A44;border-radius:12px;padding:.5rem .75rem;"
                         f"margin-bottom:.4rem'><div style='font-size:.78rem;color:#22D3EE;font-weight:700;"
-                        f"letter-spacing:.04em'>{html.escape(E.ROLE_LABELS.get(d['role'], d['role']).upper())}</div>"
+                        f"letter-spacing:.04em'>{html.escape(str(d.get('label') or E.ROLE_LABELS.get(d['role'], d['role'])).upper())}</div>"
                         f"<div style='font-size:.88rem;margin:2px 0'>{names}</div>{forte}{warn}</div>",
                         unsafe_allow_html=True)

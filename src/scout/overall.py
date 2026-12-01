@@ -181,6 +181,8 @@ REFERENCE_TARGETS.update({
     "Gabriel|Arsenal": 88, "William Saliba": 87,
     # rodada 27o-b: convocados da seleção principal, top 3 do Brasil na posição (pedido do usuário); Lautaro 87–88
     "Otávio|Cruzeiro": 73, "Jonathan Jesus|Cruzeiro": 79, "Lautaro Martínez": 87,
+    # rodada 27q: Melk (Ceará, 2.607 min, 7,23) "muito melhor" que 63; Lorenzo (Cuiabá) "um pouco melhor" que 65
+    "Melk|Ceará": 73, "Lorenzo|Cuiabá": 68,
 })
 POTENTIAL_TARGETS.update({"Melk": 84})
 REFERENCE_CEILINGS.update({"Daniel Batz": 73, "Alex Alves": 66})
@@ -809,6 +811,7 @@ def finalize_overall(u: pd.DataFrame, calibrate_now: bool = True, reference: Opt
     cap = comps["_fam"].map(FAMILY_CAP).fillna(92)
     out["qualidade"] = ovr.clip(upper=cap).clip(upper=minutes_cap(out)).round(0)
     out["qualidade"] = brazil_bump(out.assign(_fam=comps["_fam"]), out["qualidade"])
+    out = league_band(out, comps, s)          # rodada 27q: sem valor de mercado → colocação dentro da própria liga
     if "so_base" in out:                     # rodada 22: só jogos de base → fica a ESTIMADA pelo nível de base
         base_only = out["so_base"].fillna(False).astype(bool)
         out.loc[base_only, "qualidade"] = pd.to_numeric(out.loc[base_only, "qualidade_base"], errors="coerce")
@@ -834,6 +837,55 @@ def finalize_overall(u: pd.DataFrame, calibrate_now: bool = True, reference: Opt
     out = anchor_to_references(out, potential=recompute_potential)
     if report:
         save_report(out, report)
+    return out
+
+
+def _band_center(level: pd.Series) -> pd.Series:
+    """Overall do titular TÍPICO de uma liga pelo nível dela (0–1): 1,0 → 75 · 0,72 → 68 · 0,52 → 63 · 0,45 → 61."""
+    return 50 + 25 * pd.to_numeric(level, errors="coerce").clip(0, 1)
+
+
+def league_band(u: pd.DataFrame, comps: pd.DataFrame, s: pd.Series, min_regulars: int = 12) -> pd.DataFrame:
+    """Rodada 27q — na Série B (e onde nenhuma fonte tem valor de mercado) a lista ficava INVERTIDA: titulares com
+    1.700–2.900 min em 45–48 e quem quase não jogou em 64–70. Causa: o nível da liga entrava duas vezes (desempenho e
+    nota FotMob descontados pelo nível) e quem jogou pouco era puxado para um "típico" calculado por fórmula, acima dos
+    titulares reais da liga. Para quem NÃO tem valor de mercado (reputação ausente ou estimada):
+      • titular (≥ 900 min no ano): piso = titular típico da liga + 5 × (colocação dele entre os titulares da MESMA liga,
+        em desvios, entre −2 e +2) — só sobe, nunca passa de 80 por esta regra (o topo mundial não muda);
+      • quem jogou pouco (< 900 min): no máximo o titular típico da liga + 1 — não passa dos titulares que medimos.
+    Ligas com menos de 12 titulares medidos ficam como estavam. Marcado em `ovr_faixa_liga`."""
+    if u is None or u.empty or "qualidade" not in u:
+        return u
+    liga = next((u[c] for c in ("clube_liga", "liga_clube", "ultima_competicao") if c in u), None)
+    if liga is None:
+        return u
+    out = u.copy()
+    q = pd.to_numeric(out["qualidade"], errors="coerce")
+    m12 = _col(out, "minutos_12m").fillna(0)
+    no_rep = comps["_zR"].isna() if "_zR" in comps else comps["R"].isna()
+    if "_R_estimada" in comps:
+        no_rep = no_rep | comps["_R_estimada"].fillna(False).astype(bool)
+    lg = liga.fillna("").astype(str)
+    center = _band_center(pd.to_numeric(comps["L"], errors="coerce") / 100)
+    regular = (m12 >= 900) & s.notna() & lg.ne("")
+    counts = lg[regular].value_counts()
+    ok_league = lg.isin(set(counts[counts >= min_regulars].index))
+    from scipy.stats import norm
+
+    pct = s.where(regular & ok_league).groupby(lg).rank(pct=True)
+    n = lg.map(counts).fillna(0)
+    pct = (pct * n - .5) / n.replace(0, np.nan)                  # colocação central (sem 0 % nem 100 %)
+    zq = pd.Series(norm.ppf(pct.clip(.02, .98)), index=out.index).clip(-2, 2)
+    league_center = center.where(regular & ok_league).groupby(lg).transform("median")
+    floor = (league_center + 5 * zq).clip(upper=80)
+    floor = pd.concat([floor, minutes_cap(out)], axis=1).min(axis=1)
+    up = no_rep & regular & ok_league & q.notna() & floor.notna() & (floor > q) & (q < 80)
+    cap = center.groupby(lg).transform("median").where(lg.ne(""), center) + 1
+    down = no_rep & (m12 < 900) & ok_league & q.notna() & (q > cap)
+    out.loc[up, "qualidade"] = floor[up].round(0)
+    out.loc[down, "qualidade"] = cap[down].round(0)
+    out["ovr_faixa_liga"] = np.where(up, "titular sem valor de mercado: colocação dentro da liga",
+                                     np.where(down, "pouca minutagem sem valor de mercado: no máximo o titular típico da liga", ""))
     return out
 
 
