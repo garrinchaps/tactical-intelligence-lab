@@ -1139,6 +1139,45 @@ Rodada 27q (01/12/2026, 652 testes verdes) — identidade, Série B, liga, profu
 - Velocidade: "tudo abrindo em menos de 0,1 s" não é possível na primeira abertura de cada tela com a base de 19 GB;
   o Assistente já responde abaixo de 0,1 s depois da primeira pergunta do jogo.
 
+Rodada 27r (01/12/2026, 662 testes verdes) — transcript do Assistente, notas do Brasil, Zenit/Dodô, funções FM, visitante:
+- ✅ Assistente: desenho pelos LANCES (`reasoning.formation_shifts`: Starting XI/Tactical Shift do StatsBomb — antes "a fonte
+  não informou o desenho"; mudanças como França 4-4-2 aos 73'); pênaltis só entram quando a pergunta é sobre resultado/
+  título/classificação; cenários novos (`lab_ai/scenarios.py`, regras antes do classificador): quem sofreu/quem parou
+  um jogador (drible × driblado, falta, roubada e pressão no mesmo segundo), substituto pelas características (perfil por
+  90 de quem jogou), marcação individual hipotética (lado, zona 14, quem aproveita o espaço), quem poderia entrar pela
+  deficiência de um titular (só fraquezas do setor). Gramática: "se classificou/passou de fase", "o que fez X empatar tão
+  rápido", "faria mudança de formação". Perguntas da prova do seminário travadas fora do treino (`intent_data.HELD_OUT`);
+  rede campeã antiga sai de uso quando os dados de treino mudam (`intent_nn.data_signature`).
+- ✅ Pré-jogo (`game_plan`): "pelo meio" (não "pela meio"), nome vazio/"****" nunca aparece, e "evitar" (nosso atacante ×
+  defensor forte deles) saiu de "Sem a bola" para "⚠️ Onde não insistir" (aparecia o Gabriel Barbosa do Santos como ameaça).
+- ✅ Bastidores pelo link: visitante treina as IAs (`gate.visitor_blocked(..., training=True)`, `TIL_VISITANTE_TREINA=0`
+  bloqueia); sincronizar, gravar no banco, zerar medições e contas continuam só no PC/dono.
+- ✅ Identidade: siglas do Transfermarkt ("ACF Fiorentina", "SSC Napoli", "VfL Wolfsburg", "SV Werder Bremen") e cidade no
+  nome casam com o clube dos jogos (`_CITY_QUALIFIER`) — causa do Dodô sem dados; transliteração (Matviyenko × Matvienko,
+  Aleksandr × Alexander); linha da ESPN sem id também procura o cadastro do mesmo clube (`merge_identity_gaps`); elenco
+  FotMob por nome + clube quando falta o id (`attach_roster_identity`); cadastros antigos/aposentados (só cadastro, sem
+  minutos, temporada velha ou 35+) saem do Scout (`drop_stale_cadastro`; o banco não muda); no elenco do Scout, homônimo
+  de outro clube só empresta números com idade ±2,5 (o Vitor Hugo de 18 anos do Cruzeiro recebia o veterano do
+  Atlético-MG). `python -m src.tools.sem_dados [--liga|--clube|--nome]` explica, um por um, quem está sem idade/país/valor
+  e por quê (elenco FotMob não baixado, sem id, cadastro em outro clube, homônimos) → data/processed/sem_dados.csv e
+  docs/SEM_DADOS.md (gerado no PC).
+- ✅ Notas (Brasil): +1 em toda a Série A; veterano TITULAR (32+, 2.500+ min) +0,5/ano até +3 (goleiro +0,4 até +4);
+  reserva (300–1.500 min) até −2; ~90 alvos "Nome|Clube" da lista do usuário (Thiago Silva 81, Weverton 80, Jorginho 81,
+  Fábio 78, Maicon 69, Huguinho 70/80, Garro 77, Tolói 73, Arana 75…) e potenciais (Endrick 90, André 85, Rafael Coutinho
+  86…); potencial "Nome|Clube" com peso 0,9. Fotografia v30 (`scout_v30`), identidade `r27r`, passo 11b `intencoes_r27r`.
+- ✅ Funções táticas estilo FM (`src/scout/roles.py`): 42 funções (goleiro líbero, lateral invertido, zagueiro construtor,
+  regista, mezzala, carrilero, trequartista, raumdeuter, falso 9, homem-alvo…), 15 dimensões feitas de números FotMob por
+  90/%, percentil contra a mesma posição (450+ min), encaixe 0–100 puxado para 50 com pouca minutagem, cobertura, rendimento
+  estimado = nota ± até 5 (a nota não muda), 3 melhores funções inclusive em posições vizinhas (−6 fora da origem).
+  Comparar › "🎭 Funções (estilo FM)" (escolher a função, percentis das dimensões e os números dela) + mais números no
+  Comparar (bolas longas, faltas sofridas, erros, ações defensivas); página do jogador › "Funções em que ele mais rende".
+- ✅ Velocidade: `DataHubDB.catalog_filtered` (busca e telas liam `SELECT * FROM matches WHERE …` do banco; agora do
+  catálogo em memória), Elo de 8 anos em disco (`data/processed/elo_*.pkl`), tipos de gol da base em disco
+  (`matchups._goal_base`); Assistente guarda o jogo montado entre perguntas (~0,02 s por pergunta).
+- Resultados (base de dev): rede 48/48 na prova real; Croácia × Brasil 73–75% respondidas, 5/5 fatos, 0,02 s; prova do
+  seminário 26/32 intenções, 29–32 respostas específicas (números dos slides continuam os da prova original).
+- Não verificável daqui: notas reais e quem continua sem dados no PC (rodar `sem_dados` e mandar o resumo).
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

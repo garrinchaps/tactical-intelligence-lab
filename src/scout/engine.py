@@ -892,10 +892,32 @@ def attach_roster_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
         ro = ro[[not national_team_key(str(t or "")) for t in ro["team"]]]
     except Exception:
         pass
-    ro = ro.sort_values("fetched_at").drop_duplicates("player_id", keep="last").set_index("player_id")
+    ro = ro.sort_values("fetched_at").drop_duplicates("player_id", keep="last")
+    by_id = ro.set_index("player_id")
     key = ids.astype("Int64")
     for src_col, dst in cols.items():
-        hist[dst] = key.map(ro[src_col]).where(key.notna(), None)
+        hist[dst] = key.map(by_id[src_col]).where(key.notna(), None)
+    # rodada 27r: linha sem id da FotMob (ESPN) ou id fora do elenco → mesmo nome + mesmo clube no elenco inscrito
+    try:
+        if "player_name" in ro:
+            ro2 = ro.copy()
+        else:
+            with db.connect() as conn:
+                ro2 = pd.read_sql_query("SELECT player_id, player_name, team, birth, country, market_value, height, "
+                                        "position, fetched_at FROM fotmob_rosters", conn)
+            ro2 = ro2.sort_values("fetched_at").drop_duplicates("player_id", keep="last")
+        ro2["_k"] = ro2["player_name"].map(lambda n: player_core(_safe_str(n))) + "|" + \
+            ro2["team"].map(lambda t: _club_qkey(team_core(_safe_str(t))))
+        ro2 = ro2[~ro2["_k"].duplicated(keep=False)].set_index("_k")
+        miss = hist["nascimento_fm"].isna()
+        if miss.any():
+            nm = hist.get("core_nome", hist.get("core", pd.Series("", index=hist.index))).map(_safe_str)
+            cl = hist.get("ultimo_time", pd.Series("", index=hist.index)).map(lambda t: _club_qkey(team_core(_safe_str(t))))
+            k = (nm + "|" + cl).where(miss)
+            for src_col, dst in cols.items():
+                hist.loc[miss, dst] = k[miss].map(ro2[src_col]).values
+    except Exception:                                       # noqa: BLE001
+        pass
     return hist
 
 
@@ -918,7 +940,12 @@ _CLUB_SUFFIX = {"club", "clube", "esporte", "de", "do", "da", "futebol", "footba
 
 _CITY_QUALIFIER = {"st", "saint", "sankt", "san", "petersburg", "peterburg", "moscow", "moskva", "moskau", "olympique",
                    "pfk", "fk", "fc", "sk", "nk", "afc", "cf", "ssc", "as", "us", "ac", "sc", "ec", "rc", "rcd", "kv",
-                   "krc", "1", "04", "05", "1899", "1909", "1846", "1860", "1907", "1910", "1913"}
+                   "krc", "1", "04", "05", "1899", "1909", "1846", "1860", "1907", "1910", "1913",
+                   # rodada 27r: siglas do cadastro do Transfermarkt ("ACF Fiorentina" × "Fiorentina" — era por isso que
+                   # o Dodô e outros ficavam sem idade/valor)
+                   "acf", "ss", "sv", "vfb", "vfl", "tsg", "fsv", "bv", "ud", "cd", "sd", "ogc", "osc", "losc", "aj",
+                   "sl", "sad", "ca", "cr", "se", "gd", "cp", "if", "bk", "ff", "aik", "hjk", "kaa", "krc", "rsc",
+                   "us", "uc", "ssd", "asd", "acr", "spal", "calcio", "club", "de", "futbol", "foot", "ball"}
 
 
 def _club_qkey(core: str) -> str:
@@ -4097,7 +4124,10 @@ def merge_cross_source_duplicates(u: pd.DataFrame) -> pd.DataFrame:
 
 
 # ================================================================================================ rodada 27o-b
-NICK = {"joe": "joseph", "dan": "daniel", "danny": "daniel", "ben": "benjamin", "tom": "thomas", "tommy": "thomas",
+NICK = {"aleksandr": "alexander", "aleksander": "alexander", "alexandr": "alexander", "oleksandr": "alexander",
+        "aleksey": "alexey", "aleksei": "alexey", "dmitriy": "dmitri", "dmitry": "dmitri", "yevgeniy": "evgeni",
+        "evgeniy": "evgeni", "yuriy": "yuri", "yury": "yuri", "sergey": "sergei", "sergiy": "sergei",
+        "joe": "joseph", "dan": "daniel", "danny": "daniel", "ben": "benjamin", "tom": "thomas", "tommy": "thomas",
         "alex": "alexander", "matt": "matthew", "mike": "michael", "sam": "samuel", "nick": "nicholas",
         "chris": "christopher", "will": "william", "ed": "edward", "eddie": "edward", "jim": "james", "jamie": "james",
         "andy": "andrew", "rob": "robert", "bob": "robert", "bobby": "robert", "steve": "steven", "tony": "anthony",
@@ -4122,7 +4152,40 @@ def name_match(a: Any, b: Any) -> bool:
         if fa == fb or fa.startswith(fb) or fb.startswith(fa):
             return True
     sa, sb = set(ta), set(tb)
-    return (sa < sb or sb < sa) and len(min(sa, sb, key=len)) >= 2
+    if (sa < sb or sb < sa) and len(min(sa, sb, key=len)) >= 2:
+        return True
+    # rodada 27r: transliteração ("Mykola Matviyenko" × "Mykola Matvienko", "Aleksandr" × "Alexander") — mesma
+    # quantidade de palavras, todas parecidas, e o nome inteiro ≥ 88% igual
+    if len(ta) == len(tb) and len("".join(ta)) >= 8:
+        import difflib
+
+        if all(difflib.SequenceMatcher(None, x, y).ratio() >= .8 for x, y in zip(ta, tb)) and \
+                difflib.SequenceMatcher(None, " ".join(ta), " ".join(tb)).ratio() >= .88:
+            return True
+    return False
+
+
+def drop_stale_cadastro(u: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 27r — o cadastro do Transfermarkt mantém aposentados e quem saiu há anos ligados ao clube (Hübschman 45,
+    Eduardo 43, Pyatov 42 no Shakhtar). Linha SÓ de cadastro (sem minutos no ano nem nos 5 anos de histórico) com a
+    última temporada do cadastro velha (2+ temporadas atrás) — ou, sem essa informação, com 35+ anos — sai do mercado
+    do Scout. O banco não muda: é só o universo do Scout que deixa de listá-los."""
+    if u is None or u.empty or "transfermarkt_id" not in u:
+        return u
+    tid = u["transfermarkt_id"].map(_safe_str).replace({"nan": "", "None": ""})
+    m12 = pd.to_numeric(u.get("minutos_12m"), errors="coerce").fillna(0)
+    mall = pd.to_numeric(u.get("minutos"), errors="coerce").fillna(0)
+    age = pd.to_numeric(u.get("idade"), errors="coerce")
+    only_tm = tid.ne("") & (m12 <= 0) & (mall <= 0)
+    if "ultima_temporada" in u:
+        last = pd.to_numeric(u["ultima_temporada"], errors="coerce")
+        top = last.max()
+        old = last.notna() & (last < top - 1) if pd.notna(top) else pd.Series(False, index=u.index)
+        old = old | (last.isna() & (age >= 35))
+    else:
+        old = age >= 35
+    stale = only_tm & old & ~(age <= 21)
+    return u.loc[~stale].copy() if stale.any() else u
 
 
 def merge_identity_gaps(u: pd.DataFrame) -> pd.DataFrame:
@@ -4145,7 +4208,9 @@ def merge_identity_gaps(u: pd.DataFrame) -> pd.DataFrame:
     core = d["nome"].map(player_core)
     counts = core.value_counts().to_dict()
     uj = d.get("ultimos_jogos", pd.Series(None, index=d.index)).to_dict()
-    need = d.index[fid.notna() & (age.isna() | (tid == ""))]
+    mins = pd.to_numeric(d.get("minutos_12m", pd.Series(0, index=d.index)), errors="coerce").fillna(0)
+    # rodada 27r: também a linha com jogos SEM id da FotMob (ESPN) e sem idade (Zenit, Série B) procura o cadastro
+    need = d.index[(fid.notna() | (mins > 0)) & (age.isna() | (tid == ""))]
     donors = d.index[fid.isna()]
     by_club: Dict[str, List[Any]] = {}
     for j in donors:
@@ -4170,11 +4235,11 @@ def merge_identity_gaps(u: pd.DataFrame) -> pd.DataFrame:
     for i in need:
         if i in drop:
             continue
-        cands = [j for j in by_club.get(club[i], []) if j not in drop and compatible(i, j) and name_match(d.at[i, "nome"],
-                                                                                                        d.at[j, "nome"])]
+        cands = [j for j in by_club.get(club[i], []) if j != i and j not in drop and compatible(i, j)
+                 and (tid[j] or pd.notna(age[j])) and name_match(d.at[i, "nome"], d.at[j, "nome"])]
         if len(cands) != 1:
             cands = []
-            rare = [j for j in by_core.get(core[i], []) if j not in drop and club[j] != club[i] and compatible(i, j)]
+            rare = [j for j in by_core.get(core[i], []) if j != i and j not in drop and club[j] != club[i] and compatible(i, j)]
             if len(rare) == 1 and counts.get(core[i], 0) == 2:
                 gi, gj = _games(uj.get(i)), _games(uj.get(rare[0]))
                 if gi and gj and max(t for t, _ in gj) <= min(t for t, _ in gi) + 15:

@@ -565,13 +565,15 @@ FM_GROUPS = {
                  ("shotsOnTarget", "No alvo", False), ("touches_opp_box", "Toques na área rival", False)],
     "🎯 Criação e passe": [("goalAssists", "Assistências", False), ("xa", "xA", False), ("chances_created", "Chances criadas", False),
                           ("passes_into_final_third", "Passes no terço final", False), ("line_breaking_passes", "Quebram linhas", False),
-                          ("accurate_crosses", "Cruzamentos certos", False), ("accurate_passes", "Passes certos", False)],
+                          ("accurate_crosses", "Cruzamentos certos", False), ("accurate_passes", "Passes certos", False),
+                          ("long_balls_accurate", "Bolas longas certas", False)],
     "🏃 Progressão": [("dribbles_succeeded", "Dribles certos", False), ("touches", "Toques na bola", False),
-                     ("dispossessed", "Perdeu a posse", True)],
+                     ("was_fouled", "Faltas sofridas", False), ("dispossessed", "Perdeu a posse", True),
+                     ("errors_led_to_goal", "Erros que viraram chance/gol", True)],
     "🛡️ Defesa e duelos": [("matchstats.headers.tackles", "Desarmes", False), ("interceptions", "Interceptações", False),
                           ("recoveries", "Recuperações", False), ("clearances", "Cortes", False), ("duel_won", "Duelos ganhos", False),
                           ("aerials_won", "Aéreos ganhos", False), ("dribbled_past", "Vezes driblado", True),
-                          ("foulsCommitted", "Faltas cometidas", True)],
+                          ("defensive_actions", "Ações defensivas", False), ("foulsCommitted", "Faltas cometidas", True)],
     "📡 Físico (só ligas que medem)": [("distance_m", "Distância (m)", False), ("sprints", "Sprints", False)],
 }
 # rodada 27p: goleiro × goleiro compara o que é de goleiro (antes caía nos blocos de linha: gols, dribles, desarmes)
@@ -798,7 +800,12 @@ def _fotmob_compare(pa, na, pb, nb, recorte: str) -> None:
     elif gk_a != gk_b:
         st.caption("⚠️ Um goleiro contra um jogador de linha: só os números em comum fazem sentido.")
     wins = {n1: 0, n2: 0}
-    tabs = st.tabs(["📋 Resumo", "🎯 Aproveitamento (%)"] + list(groups))
+    tabs = st.tabs(["📋 Resumo", "🎯 Aproveitamento (%)"] + list(groups) + ["🎭 Funções (estilo FM)"])
+    with tabs[-1]:                                       # rodada 27r: encaixe por função tática
+        try:
+            _roles_tab(pa, A, pb, B, n1, n2, single)
+        except Exception as exc:                          # noqa: BLE001
+            st.caption(f"Funções indisponíveis agora ({type(exc).__name__}).")
     with tabs[0]:
         rows0 = [{"label": l, "a": a, "b": b, "fmt": f, "lower_is_better": low} for l, a, b, low, f in summary
                  if a is not None and b is not None]
@@ -811,7 +818,7 @@ def _fotmob_compare(pa, na, pb, nb, recorte: str) -> None:
             duel_bars(rows1, n1, n2, "Aproveitamento — o que deu certo do que tentou")
         else:
             st.caption("A fonte não publica tentativas e acertos para esses jogos.")
-    for tab, (g, items) in zip(tabs[2:], groups.items()):
+    for tab, (g, items) in zip(tabs[2:-1], groups.items()):
         src_a, src_b = (TA, TB) if single else (A["per90"], B["per90"])
         rows = [{"label": lab, "a": src_a.get(k), "b": src_b.get(k), "fmt": "{:.0f}" if single else "{:.2f}",
                  "lower_is_better": low}
@@ -834,6 +841,75 @@ def _fotmob_compare(pa, na, pb, nb, recorte: str) -> None:
                 + (f" · nota média FotMob {na_} × {nb_}" if na_ and nb_ else "") + '</div>'
                 f'<div class="value" style="font-size:1.6rem"><span style="color:#22D3EE">{n1} {wins[n1]}</span> × '
                 f'<span style="color:#EF4444">{wins[n2]} {n2}</span></div></div>', unsafe_allow_html=True)
+
+
+def _roles_tab(pa, A, pb, B, n1, n2, single: bool) -> None:
+    """Rodada 27r — encaixe dos dois jogadores numa função tática (estilo Football Manager), pelos números do recorte
+    escolhido, contra a régua da posição (jogadores com 450+ min no ano). A nota (overall) não muda: o encaixe mostra
+    o quanto o PERFIL combina com a função, e o rendimento estimado é a nota ± até 5 por esse encaixe."""
+    from src.data_lake.ids import player_core
+    from src.scout import roles as RL
+    from src.scout import snapshot as S
+    from src.ui.components import duel_bars
+
+    u = S.cached_universe()
+    if u is None or u.empty:
+        st.caption("A régua das funções usa a fotografia do Scout, que ainda não está pronta.")
+        return
+    refs = RL.reference(u)
+    ra = S.find_player(player_core(n1), [n1], str(pa.get("clube") or "")) or {}
+    rb = S.find_player(player_core(n2), [n2], str(pb.get("clube") or "")) or {}
+    fa, fb = RL.family(ra.get("papel") or pa.get("posicao")), RL.family(rb.get("papel") or pb.get("posicao"))
+    if single:
+        st.caption("Um jogo só é amostra pequena para avaliar função; escolha 'Últimos 10' ou mais no recorte.")
+    ma = RL.metrics_from_fotmob(A.get("per90") or {}, A.get("totais") or {})
+    mb = RL.metrics_from_fotmob(B.get("per90") or {}, B.get("totais") or {})
+    qa, qb = pd.to_numeric(ra.get("qualidade"), errors="coerce"), pd.to_numeric(rb.get("qualidade"), errors="coerce")
+    best_a = RL.best_roles(ma, fa, refs, float(A.get("minutos") or 0), qa, k=3) if fa else []
+    best_b = RL.best_roles(mb, fb, refs, float(B.get("minutos") or 0), qb, k=3) if fb else []
+    c1, c2 = st.columns(2)
+    for col, who, best, fam in ((c1, n1, best_a, fa), (c2, n2, best_b, fb)):
+        with col:
+            st.markdown(f"##### {who} — {RL.FAMILY_LABEL.get(fam, 'posição desconhecida')}")
+            if not best:
+                st.caption("Sem números suficientes para as funções.")
+            for r in best:
+                st.markdown(f"- **{r['nome']}** ({r['fm']}) — encaixe **{r['encaixe']:.0f}**"
+                            + (f" · rendimento estimado **{r['rendimento_estimado']}**" if r.get("rendimento_estimado") else "")
+                            + ("" if r.get("natural", True) else " · fora da posição de origem"))
+    fams = [f for f in dict.fromkeys([fa, fb]) if f]
+    opts = [rid for f in fams for rid in RL.roles_of(f)]
+    if not opts:
+        return
+    default = best_a[0]["funcao"] if best_a and best_a[0]["funcao"] in opts else opts[0]
+    pick = st.selectbox("Comparar os dois na função", opts, index=opts.index(default),
+                        format_func=lambda k: f"{RL.ROLES[k]['nome']} ({RL.ROLES[k]['fm']}) — {RL.ROLES[k]['missao']}",
+                        key=f"cmp_role_{player_core(n1)}_{player_core(n2)}")
+    fam_pick = RL.ROLES[pick]["familia"]
+    ref = refs.get(fam_pick) or {}
+    xa = RL.fit(ma, ref, pick, float(A.get("minutos") or 0), qa, natural=(fa == fam_pick))
+    xb = RL.fit(mb, ref, pick, float(B.get("minutos") or 0), qb, natural=(fb == fam_pick))
+    st.markdown(RL.explain(xa, n1))
+    st.markdown(RL.explain(xb, n2))
+    rows = []
+    w = RL.ROLES[pick]["pesos"]
+    for d in sorted(w, key=lambda k: -w[k]):
+        da, db_ = (xa.get("dimensoes") or {}).get(d), (xb.get("dimensoes") or {}).get(d)
+        if da and db_:
+            rows.append({"label": f"{RL.DIMS[d][0]} (peso {w[d]:.0%})", "a": da["pct"], "b": db_["pct"], "fmt": "{:.0f}",
+                         "lower_is_better": False})
+    if rows:
+        duel_bars(rows, n1, n2, "O que a função exige — percentil contra a mesma posição")
+    keys = [k for d in sorted(w, key=lambda k: -w[k]) for k in RL.DIMS[d][1]]
+    num_rows = [{"label": RL.METRICS[k][0], "a": ma[k], "b": mb[k], "fmt": "{:.2f}",
+                 "lower_is_better": RL.METRICS[k][1] < 0} for k in dict.fromkeys(keys) if k in ma and k in mb]
+    if num_rows:
+        duel_bars(num_rows, n1, n2, "Os números da função (por 90 min / %)")
+    miss = sorted(set(xa.get("sem_numero") or []) | set(xb.get("sem_numero") or []))
+    st.caption("Encaixe = percentil de cada número contra jogadores da mesma posição (450+ min no ano), ponderado pelos "
+               "pesos da função e puxado para 50 com pouca minutagem. A nota (overall) não muda; o rendimento estimado é "
+               "a nota ± até 5 pelo encaixe. " + (f"Sem número para: {', '.join(miss)}. " if miss else "")
+               + RL.NOT_MEASURED.capitalize() + ".")
 
 
 def _any_players() -> None:

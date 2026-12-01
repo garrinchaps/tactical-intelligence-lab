@@ -790,14 +790,20 @@ def _shootout_head(g: Game, q: str, team: str) -> str:
     so = R.shootout_summary(g)
     if not so:
         return ""
+    # rodada 27r: só quando a pergunta é sobre resultado/título/classificação ("o que fez a França empatar em tão pouco
+    # tempo?" não é sobre os pênaltis)
+    if not re.search(r"campe|titulo|taca|venc|ganh|perd|classific|elimin|avanc|passou|decid|merec|resultado|levou",
+                     _fold(q)):
+        return ""
     w, l = so["winner"], so["loser"]
     final_hint = bool(re.search(r"campe|titulo|taca|final", _fold(q))) or \
         bool(re.search(r"\bfinal\b", _fold(" ".join(str(v) for v in g.meta.values() if isinstance(v, str)))))
     extra = g.events is not None and (pd.to_numeric(g.events.get("period"), errors="coerce") >= 3).any()
     tempo = "em 120 minutos (com prorrogação)" if extra else "no tempo normal"
     direct = (f"{g.pt(w)} {'ficou com o título' if final_hint else 'avançou'} nos **pênaltis "
-              f"({so['w']} x {so['l']})**, depois do empate em **{g.score()}** {tempo}. O título não saiu do placar do "
-              f"jogo: saiu da disputa de pênaltis.")
+              f"({so['w']} x {so['l']})**, depois do empate em **{g.score()}** {tempo}. "
+              + ("O título não saiu do placar do jogo: saiu da disputa de pênaltis." if final_hint else
+                 "A vaga não saiu do placar do jogo: saiu da disputa de pênaltis."))
     nums = []
     if g.has("xg"):
         nums.append(f"Chances no jogo (xG): {g.pt(g.home)} {fmt(g.v('xg', g.home))} × {g.pt(g.away)} "
@@ -1470,6 +1476,20 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
     if not g.teams:
         return None
     teams = list(g.teams) + [pt(t) for t in g.teams]
+    # rodada 27r: perguntas de CENÁRIO (quem marcou X, substituto de X, marcação individual, quem poderia entrar)
+    try:
+        from src.intelligence.lab_ai import scenarios as SC
+
+        hit = SC.route(question)
+        if hit:
+            team0 = pick_team(g, question, focus, memory, "loser")
+            md0 = hit[1](g, question, team0, memory)
+            if md0:
+                src0 = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
+                return {"markdown": md0 + f"\n\n_Fonte: {src0}; {g.score()}._", "intent": "cenario:" + hit[0],
+                        "confianca": 1.0, "team": team0, "probs": {}}
+    except Exception as exc:                                 # noqa: BLE001
+        R._log_error("cerebro_cenario", exc)
     y, p, probs = INTENT.classify(question, teams, all_names(g), coaches(g))
     if y and y not in SKIP and p < min_conf:
         # rodada 27q: dividida entre dois TEMAS vizinhos (ex.: pressão × transição) com as duas leituras somando ≥ 65%

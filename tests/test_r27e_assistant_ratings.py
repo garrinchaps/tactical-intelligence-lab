@@ -88,7 +88,7 @@ def test_brazil_bump_small_and_keeps_world_top():
                                      "Brasileirão Série A"]})
     q = pd.Series([80.0, 66.0, 70.0, 88.0, 86.0])
     out = brazil_bump(u, q)
-    assert out[0] == 83 and out[1] == 67            # +3 no topo do Brasil, +1 embaixo
+    assert out[0] == 84 and out[1] == 68            # rodada 27r: +1 a mais em toda a Série A (+4 no topo, +2 embaixo)
     assert 71 <= out[2] <= 72                       # Série B +1 a +2
     assert out[3] == 88 and out[4] == 86            # mundo e quem já passa de 84 não mudam
     assert brazil_bump(u, pd.Series([83.0, 60, 60, 60, 60]))[0] == 84        # nunca passa de 84

@@ -309,7 +309,10 @@ class UniversalMatchFinder:
         cache = getattr(self, "_cat_cache", None)
         if cache is not None and cache[0] == key:
             return cache[1]
-        df = self.db.catalog(where, params)
+        try:                                              # rodada 27r: catálogo em memória (sem reler o banco)
+            df = self.db.catalog_filtered(where, params)
+        except Exception:                                 # noqa: BLE001
+            df = self.db.catalog(where, params)
         self._cat_cache = (key, df)
         return df
 

@@ -347,7 +347,7 @@ def _save_model(model, meta) -> None:
     _replace(tmp, CHAMP)
     m = {k: v for k, v in meta.items() if k not in ("_model", "curva", "confusao")}
     m.update(labels=model["labels"], dim=model["dim"], kind=model["kind"], act=model["net"].act,
-             n_layers=len(model["net"].W))
+             n_layers=len(model["net"].W), assinatura_dados=data_signature())
     _write_json(CHAMP_META, m)
     _MEMO.clear()
 
@@ -367,9 +367,29 @@ def champion_meta() -> Optional[Dict[str, Any]]:
 
         if set(meta.get("labels") or []) != set(INTENTS):
             return None
+        # rodada 27r: gramática/banco mudaram (perguntas novas) → a campeã antiga não conhece as frases novas
+        if meta.get("assinatura_dados") not in (None, data_signature()) or meta.get("assinatura_dados") is None:
+            return None
     except Exception:                                       # noqa: BLE001
         pass
     return meta
+
+
+_SIG: Dict[str, Any] = {}
+
+
+def data_signature() -> str:
+    """Assinatura dos dados de treino escritos por nós (gramática + exemplos + banco), sem os ensinados pelo usuário."""
+    if "s" not in _SIG:
+        import hashlib
+
+        from src.intelligence.lab_ai import intent as I
+        from src.intelligence.lab_ai.intent_bank import split
+        from src.intelligence.lab_ai.intent_data import generate
+
+        rows = generate() + list(I.SEED) + split()[0]
+        _SIG["s"] = hashlib.md5("\n".join(f"{q}\t{y}" for q, y in rows).encode("utf-8")).hexdigest()[:12]
+    return _SIG["s"]
 
 
 def champion():
@@ -613,13 +633,13 @@ def start(kind: str, **kw) -> bool:
     return True
 
 
-def retrain_all(tries: int = 3) -> Dict[str, Any]:
+def retrain_all(tries: int = 4) -> Dict[str, Any]:
     """Rodada 27q — refaz o entendimento das perguntas com a lista de intenções atual (Naive Bayes + rede neural, com
     algumas configurações) e deixa em uso quem acerta mais a prova real (desempate: prova do banco). ~10–60 s."""
     from src.intelligence.lab_ai import intent as I
 
     nb = I.train()
-    grid = [{}, {"camadas": [128], "paciencia": 10, "epocas": 80},
+    grid = [{}, {"camadas": [64], "semente": 11}, {"camadas": [128], "paciencia": 10, "epocas": 80},
             {"camadas": [128], "paciencia": 10, "epocas": 80, "dim": 4096, "dropout": .2}][:max(1, tries)]
     runs = []
     for p in grid:

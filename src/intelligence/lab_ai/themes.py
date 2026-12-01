@@ -604,4 +604,4 @@ THEME_HANDLERS = {
     "alvo_jogador": h_target_player, "dados_limites": h_data_limits,
 }
 # temas vizinhos: quando a rede fica dividida entre dois destes, a resposta cobre os dois
-COMBINABLE = set(THEME_HANDLERS) | {"defesa_fragil", "explorar", "erros_time", "ajuste_tatico", "intervalo", "estatistica"}
+COMBINABLE = set(THEME_HANDLERS) | {"defesa_fragil", "explorar", "erros_time", "ajuste_tatico", "intervalo", "estatistica", "formacao"}

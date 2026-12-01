@@ -786,6 +786,49 @@ class DataHubDB:
             df = df.sort_values(["match_date", "match_id"], ascending=False, ignore_index=True)
         return df.reset_index(drop=True)
 
+    def catalog_filtered(self, where: str = "", params: tuple = ()) -> pd.DataFrame:
+        """Rodada 27r — o mesmo que `catalog(where, params)`, mas lendo do catálogo EM MEMÓRIA quando o filtro é simples
+        (col = 'x' / col = ? / col IN (...) / col NOT IN (...), ligados por AND, com ou sem parênteses). A busca e as
+        telas faziam `SELECT * FROM matches WHERE (data_level IN (...)) AND ...` direto no banco (2–10 s cada)."""
+        import re as _re
+
+        w = (where or "").strip()
+        parts = [x.strip() for x in _re.split(r"\s+AND\s+", w, flags=_re.I) if x.strip()] if w else []
+        clauses, pi = [], 0
+        for part in parts:
+            while part.startswith("(") and part.endswith(")") and part.count("(") == part.count(")"):
+                part = part[1:-1].strip()
+            m = _re.match(r"^(\w+)\s*=\s*(?:'([^']*)'|(\?))$", part)
+            if m:
+                if m.group(3):
+                    if pi >= len(params):
+                        return self.catalog(where, params)
+                    clauses.append((m.group(1), True, (params[pi],)))
+                    pi += 1
+                else:
+                    clauses.append((m.group(1), True, (m.group(2),)))
+                continue
+            m = _re.match(r"^(\w+)\s+(NOT\s+IN|IN)\s*\(([^)?]*)\)$", part, flags=_re.I)
+            if m:
+                vals = tuple(v.strip().strip("'") for v in m.group(3).split(",") if v.strip())
+                clauses.append((m.group(1), not m.group(2).upper().startswith("NOT"), vals))
+                continue
+            return self.catalog(where, params)
+        if pi != len(params):
+            return self.catalog(where, params)
+        try:
+            version = self.stable_version()
+        except Exception:                                  # noqa: BLE001
+            return self.catalog(where, params)
+
+        def build(df: pd.DataFrame) -> pd.DataFrame:
+            mask = pd.Series(True, index=df.index)
+            for col, inc, vals in clauses:
+                if col in df:
+                    mask &= df[col].isin(vals) if inc else ~df[col].isin(vals)
+            return df[mask]
+        return self.catalog_view(version, ("cf", tuple(clauses)), build)
+
     def catalog_view(self, version: str, key: Any, build) -> pd.DataFrame:
         """Recorte memorizado do catálogo (por versão + `key`); `build(df_completo)` devolve o recorte. Cópia rasa:
         com o pandas 3 (copy-on-write) quem recebe pode criar/alterar colunas sem estragar o original."""

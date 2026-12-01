@@ -830,13 +830,41 @@ def _lines(formation: str) -> List[int]:
     return [int(x) for x in re.findall(r"\d", formation or "")]
 
 
+def _fm_text(v: Any) -> Optional[str]:
+    """433 / 4231.0 / "4-2-3-1" → "4-2-3-1"."""
+    t = str(v or "").strip()
+    if re.match(r"^\d(-\d){2,4}$", t):
+        return t
+    digits = re.sub(r"\.0$", "", t)
+    if re.match(r"^\d{3,5}$", digits):
+        return "-".join(digits)
+    return None
+
+
+def formation_shifts(g: Game, team: str) -> List[Tuple[int, str]]:
+    """Rodada 27r — desenho inicial e mudanças de desenho pelos lances (Starting XI / Tactical Shift do StatsBomb)."""
+    ev = g.events
+    if ev is None or getattr(ev, "empty", True) or "tactics_formation" not in ev:
+        return []
+    rows = ev[(ev["team_name"] == team) & ev["type_name"].isin(["Starting XI", "Tactical Shift"])]
+    out: List[Tuple[int, str]] = []
+    for r in rows.itertuples(index=False):
+        fm = _fm_text(getattr(r, "tactics_formation", None))
+        mi = int((_f(getattr(r, "minute", 0)) or 0) + (0 if r.type_name == "Starting XI" else 1))
+        if fm and (not out or out[-1][1] != fm):
+            out.append((mi if r.type_name != "Starting XI" else 0, fm))
+    return out
+
+
 def formation_of(g: Game, team: str) -> Optional[str]:
     lu = g.lineups
-    if lu is None or lu.empty or "formation" not in lu:
-        return None
-    f = lu.loc[lu["team_name"] == team, "formation"].dropna().astype(str)
-    f = f[f.str.match(r"^\d(-\d){2,4}$")]
-    return f.mode().iloc[0] if not f.empty else None
+    if lu is not None and not lu.empty and "formation" in lu:
+        f = lu.loc[lu["team_name"] == team, "formation"].dropna().astype(str)
+        f = f[f.str.match(r"^\d(-\d){2,4}$")]
+        if not f.empty:
+            return f.mode().iloc[0]
+    sh = formation_shifts(g, team)          # rodada 27r: os lances do StatsBomb trazem o desenho de cada time
+    return sh[0][1] if sh else None
 
 
 def _shape(fm: str) -> Dict[str, Any]:
@@ -873,6 +901,12 @@ def r_formation(g: Game, q: str, focus: str) -> Answer:
         return None
     nums = [f"{g.pt(a)}: {pair[a]} · {g.pt(b)}: {pair[b]}" + (" (os desenhos da sua pergunta)" if hypothetical else
                                                               " (desenho de saída informado pela fonte)")]
+    if not hypothetical:                       # rodada 27r: mudanças de desenho registradas nos lances
+        for t in (a, b):
+            sh = formation_shifts(g, t)
+            if len(sh) > 1:
+                nums.append(f"{g.pt(t)} mudou de desenho: " + " → ".join(
+                    (f"{fm}" if mi == 0 else f"{fm} aos {mi}'") for mi, fm in sh))
     if hypothetical and all(fms.values()):
         nums.append(f"No jogo, a fonte registrou {g.pt(a)} no {fms[a]} e {g.pt(b)} no {fms[b]}.")
     reading = []

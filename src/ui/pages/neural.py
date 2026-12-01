@@ -214,7 +214,7 @@ def _brain_panel() -> None:
     heavy = st.checkbox("Incluir as etapas pesadas (rede de perigo e réguas da base)", value=False, key="brain_heavy",
                         help="Leem milhões de lances do banco: no PC podem levar de 10 a 40 minutos. Sem elas, o treino "
                              "geral leva segundos (entender a pergunta, redação e seletor de fatos).")
-    if st.button("🧠 Treinar tudo agora", type="primary", width="stretch", key="brain_train_all") and not _vb("O treino"):
+    if st.button("🧠 Treinar tudo agora", type="primary", width="stretch", key="brain_train_all") and not _vb("O treino", training=True):
         from src.ui.context import get_service
 
         if not LB.start_background(get_service().db, heavy=heavy):
@@ -349,7 +349,7 @@ def _lab_ai_panel() -> None:
     except Exception:
         custom = None
         st.warning("Neurônios: números inteiros de 1 a 128 separados por vírgula (ex.: 16, 8).")
-    if st.button("🧪 Rodar experimentos (em segundo plano)", width="stretch", key="as_exp_go") and not _vb("O treino"):
+    if st.button("🧪 Rodar experimentos (em segundo plano)", width="stretch", key="as_exp_go") and not _vb("O treino", training=True):
         ok = TR.start_background(names=exps, attempts=int(tries), learning_rate=float(lr), epochs=int(ep), l2=float(l2),
                                  batch=int(batch), custom_hidden=custom, use_weak=weak)
         st.toast("Treino iniciado em segundo plano — pode continuar usando o app." if ok else
@@ -359,7 +359,7 @@ def _lab_ai_panel() -> None:
                "fato. Vazio em 'Neurônios' = 1 neurônio (regressão logística, o modelo de hoje).")
     _assistant_train_status()
     b1, b2 = st.columns(2)
-    if b1.button("🧠 Treinar a IA do Assistente", type="primary", width="stretch") and not _vb("O treino"):
+    if b1.button("🧠 Treinar a IA do Assistente", type="primary", width="stretch") and not _vb("O treino", training=True):
         with st.spinner("Treinando (descida do gradiente com parada antecipada)…"):
             r = TR.train(learning_rate=lr, l2=l2, epochs=ep, use_weak=weak)
         (st.success if r.get("promoted") else st.info)(
@@ -379,7 +379,7 @@ def _lab_ai_panel() -> None:
             st.caption("Acerto do 1º fato = nas perguntas de validação, o número que a IA põe em primeiro é o que a pergunta "
                        "pedia? É a métrica que mais se parece com 'a resposta veio certa'.")
         sel = Selector()
-    if b2.button("🎲 Busca automática de parâmetros (validação cruzada, 5 dobras)", width="stretch", key="as_auto") and not _vb("A busca de parâmetros"):
+    if b2.button("🎲 Busca automática de parâmetros (validação cruzada, 5 dobras)", width="stretch", key="as_auto") and not _vb("A busca de parâmetros", training=True):
         with st.spinner("Testando 9 combinações de η e λ, cada uma em 5 dobras por pergunta…"):
             grid = TR.auto_search(use_weak=weak)
         if grid:
@@ -569,9 +569,9 @@ def _danger_section(ctx=None) -> None:
                                help="Quantas sementes diferentes treinar de uma vez (vale para todos os botões). "
                                     "Cada tentativa é registrada e julgada sozinha.")
     c1, c2, c3 = st.columns([1, 1, 1])
-    exp_now = c1.button("🧪 Rodar experimentos", type="primary", width="stretch", disabled=not exp_pick) and not _vb("O treino")
-    train_now = c2.button("▶ Treinar com os hiperparâmetros acima", width="stretch") and not _vb("O treino")
-    search_now = c3.button(f"🎲 Busca automática ({int(attempts)} tentativa{'s' if attempts > 1 else ''})", width="stretch") and not _vb("O treino")
+    exp_now = c1.button("🧪 Rodar experimentos", type="primary", width="stretch", disabled=not exp_pick) and not _vb("O treino", training=True)
+    train_now = c2.button("▶ Treinar com os hiperparâmetros acima", width="stretch") and not _vb("O treino", training=True)
+    search_now = c3.button(f"🎲 Busca automática ({int(attempts)} tentativa{'s' if attempts > 1 else ''})", width="stretch") and not _vb("O treino", training=True)
     st.caption("O treino roda em segundo plano (processo separado): a tela não trava e você pode continuar usando o app. "
                "Pelo terminal também funciona: `python -m src.machine_learning.model_registry --treinar --experimentos B,A,C,D`")
     from src.machine_learning import train_job
@@ -599,7 +599,7 @@ def _danger_section(ctx=None) -> None:
             c1.markdown(f"**Treino:** {status} · {job.get('etapa', '')[:120]}")
             if job.get("status") == "rodando":
                 c2.button("🔄 Atualizar", key="nn_refresh", width="stretch")
-                if c3.button("⏹ Parar", key="nn_stop", width="stretch") and not _vb("Parar o treino"):
+                if c3.button("⏹ Parar", key="nn_stop", width="stretch") and not _vb("Parar o treino", training=True):
                     train_job.stop()
                     st.rerun()
             for r in job.get("resultados") or []:
@@ -704,7 +704,7 @@ def _versions_and_usage(ctx, reg, live) -> None:
             "ganho mínimo, AUC sem queda relevante e estabilidade no GroupKFold. A validação é reutilizada para selecionar "
             "versões; portanto, não deve ser chamada de teste externo final. Todas as tentativas ficam registradas.")
     with st.expander("📊 Curva de aprendizado: a rede melhora com mais partidas?"):
-        if st.button("Calcular a curva (treina 8 redes, ~10 s)", key="lc_go") and not _vb("Calcular a curva"):
+        if st.button("Calcular a curva (treina 8 redes, ~10 s)", key="lc_go") and not _vb("Calcular a curva", training=True):
             with st.spinner("Treinando com 25%, 50%, 75% e 100% das partidas de treino..."):
                 st.session_state["lc"] = reg.learning_curve(DangerModelRegistry.dataset())
         lc = st.session_state.get("lc")
@@ -795,7 +795,7 @@ def _benchmark() -> None:
             res = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             res = None
-    if st.button("Rodar a comparação agora (~1–2 min)", key="nn_bench") and not _vb("A comparação"):
+    if st.button("Rodar a comparação agora (~1–2 min)", key="nn_bench") and not _vb("A comparação", training=True):
         from src.machine_learning.benchmark import DEMO, OUT, run
 
         with st.spinner("Treinando 6 modelos nas mesmas dobras por partida..."):

@@ -467,6 +467,40 @@ GOAL_SITUATIONS = {"FastBreak": "contra-ataque", "FromCorner": "escanteio", "Set
                    "FreeKick": "falta", "ThrowInSetPiece": "lateral", "Penalty": "pênalti"}
 
 
+
+_GOAL_BASE: dict = {}
+
+
+def _goal_base(db, conn) -> pd.DataFrame:
+    """Rodada 27r — tipos de gol da base inteira (lia TODOS os gols do banco a cada pré-jogo: era uma das consultas
+    lentas do painel). Memorizado por revisão do catálogo, em memória e em disco."""
+    try:
+        ver = str(db.catalog_version())
+    except Exception:                                       # noqa: BLE001
+        ver = "?"
+    if _GOAL_BASE.get("v") == ver:
+        return _GOAL_BASE["df"]
+    from pathlib import Path
+
+    path = Path("data/processed/goal_base.pkl")
+    try:
+        cached = pd.read_pickle(path)
+        if isinstance(cached, dict) and cached.get("v") == ver:
+            _GOAL_BASE.update(cached)
+            return cached["df"]
+    except Exception:                                       # noqa: BLE001
+        pass
+    df = pd.read_sql_query("SELECT situation, shot_type FROM match_shots WHERE outcome = 'Goal' "
+                           "AND COALESCE(own_goal, 0) = 0", conn)
+    _GOAL_BASE.update(v=ver, df=df)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pd.to_pickle({"v": ver, "df": df}, path)
+    except Exception:                                       # noqa: BLE001
+        pass
+    return df
+
+
 def shot_findings(db, my_names: Sequence[str], rv_names: Sequence[str], me: str, rival: str, n: int = 20) -> Dict[str, List]:
     """Como os gols aconteceram (mapa de chutes da FotMob): de onde o rival sofre e de onde ele marca, contra o normal
     da base inteira. Ex.: '40% dos gols que eles sofreram foram de contra-ataque (normal: 12%)'."""
@@ -486,8 +520,7 @@ def shot_findings(db, my_names: Sequence[str], rv_names: Sequence[str], me: str,
             iph = ",".join("?" * len(ids))
             g = pd.read_sql_query(f"SELECT match_id, team_name, situation, shot_type FROM match_shots WHERE outcome = 'Goal' "
                                   f"AND COALESCE(own_goal, 0) = 0 AND match_id IN ({iph})", conn, params=ids)
-            base = pd.read_sql_query("SELECT situation, shot_type FROM match_shots WHERE outcome = 'Goal' "
-                                     "AND COALESCE(own_goal, 0) = 0", conn)
+            base = _goal_base(db, conn)
     except Exception:
         return out
     if g.empty or len(base) < 100:

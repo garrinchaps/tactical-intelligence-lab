@@ -116,9 +116,19 @@ def _cookie_value() -> str | None:
         return None
 
 
-def visitor_blocked(what: str = "Esta ação") -> bool:
-    """Chame antes de qualquer botão pesado. Visitante: mostra o aviso e devolve True (não execute)."""
+def visitor_can_train() -> bool:
+    """Rodada 27r: quem entra pelo link (Tailscale/ngrok/Cloudflare) usa os Bastidores como usuário — treinar as IAs,
+    rodar experimentos, ver curvas. TIL_VISITANTE_TREINA=0 volta a bloquear. Sincronizar a base, gravar no banco, zerar
+    medições e contas continuam só no PC/dono."""
+    return os.getenv("TIL_VISITANTE_TREINA", "1").strip().lower() not in ("0", "false", "nao", "não", "no")
+
+
+def visitor_blocked(what: str = "Esta ação", training: bool = False) -> bool:
+    """Chame antes de qualquer botão pesado. Visitante: mostra o aviso e devolve True (não execute).
+    `training=True` = treino/experimento das IAs: liberado para visitante (rodada 27r), salvo TIL_VISITANTE_TREINA=0."""
     if not is_visitor():
+        return False
+    if training and visitor_can_train():
         return False
     try:
         import streamlit as st

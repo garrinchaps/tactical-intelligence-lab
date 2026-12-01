@@ -94,12 +94,16 @@ GRAMMAR: Dict[str, List[str]] = {
         "{quem|qual time|qual selecao} {terminou campeao|saiu com o titulo|conquistou o titulo|ficou com a vaga}{| no fim| no final|}",
     ],
     "porque_resultado": [
+        "o que fez {o |a |}xtimex {conseguir empatar|empatar|virar|reagir|voltar pro jogo|buscar o empate} {em tao pouco tempo|tao rapido|rapido|no fim|}",
+        "como {o |a |}xtimex {empatou|virou|reagiu|buscou o empate} {tao rapido|em poucos minutos|em dois minutos|}",
         "{por que|porque|pq} {o |a |}xtimex {venceu|ganhou|perdeu|empatou|virou|foi eliminado|foi campeao|tomou a virada|nao ganhou}",
         "{o que|qual fator|qual foi o fator que} {decidiu|definiu|fez a diferenca}{ no jogo| na partida| na final|}",
         "{explique|explica|me explique} {a vitoria|a derrota|o empate|a virada|o resultado}{| do xtimex}",
         "{qual foi o motivo|qual a razao|qual a causa} {da vitoria|da derrota|do resultado|do empate}{| do xtimex}",
         "{como|de que forma} {o |a |}xtimex {conseguiu|chegou a} {vencer|ganhar|virar|empatar|a vitoria}",
         "{por que|porque} {o |a |}xtimex {fez o gol|conseguiu marcar|saiu na frente}",
+        "{por que|porque|como} {o |a |}xtimex {se classificou|passou de fase|avancou|foi eliminado|caiu|ficou com a vaga|levou a vaga}",
+        "{o que|qual fator} {fez|levou} {o |a |}xtimex a {se classificar|passar|avancar|ser eliminado|cair}",
     ],
     "cenario": [
         "{como foi|como estava|como ficou|como transcorreu} {o jogo|a partida|a final}",
@@ -190,6 +194,8 @@ GRAMMAR: Dict[str, List[str]] = {
         "{posse de bola|precisao de passes|chutes no gol|grandes chances} {do jogo|dos times}",
     ],
     "formacao": [
+        "{voce faria|o que voce faria|faria|voce mudaria} {alguma mudanca|alguma alteracao|algo} {tatica|de formacao|de esquema|no desenho|no sistema}{| em algum dos times| nos dois times| no xtimex}",
+        "{mudaria|trocaria|alteraria} {a formacao|o esquema|o desenho tatico|o sistema} {do xtimex|de algum time|dos times}",
         "{qual foi|qual era} {o esquema|a formacao|o desenho tatico|o sistema} {do |da |dos |}{xtimex|times|dois times}",
         "{como|de que forma} {o 4-3-3|o 3-5-2|o 4-4-2|o 4-2-3-1|o 3-4-3} {enfrentou|funcionou contra|se comportou contra} {o 3-5-2|o 4-4-2|o 4-3-3|o 5-3-2}",
         "{qual o defeito|qual a fraqueza|como explorar} {do |o |}{3-5-2|4-4-2|4-3-3|esquema do rival|sistema do xtimex}",
@@ -363,6 +369,45 @@ REAL_TEST: List[Tuple[str, str]] = [
 ]
 
 
+# rodada 27r: perguntas da prova do seminário (final da Copa 2022) — NUNCA entram no treino, mesmo se a gramática as gerar
+HELD_OUT: List[str] = [
+    'qual seleção levantou a taça no fim das contas?',
+    'como terminou a decisão por pênaltis?',
+    'a frança perdeu nos pênaltis?',
+    'quem marcou os gols da partida?',
+    'em que minuto saiu o gol do di maria?',
+    'me fala os gols da frança',
+    'por que o mbappé conseguiu marcar três vezes?',
+    'como foi a atuação do messi?',
+    'o di maria jogou bem?',
+    'como o griezmann jogou?',
+    'quem foi o melhor jogador em campo?',
+    'por que a argentina ganhou o título?',
+    'o que a frança fez de errado?',
+    'onde a defesa da frança mais sofreu?',
+    'por qual lado dava para atacar a frança?',
+    'como explorar a defesa argentina?',
+    'quais substituições mudaram o jogo?',
+    'faltou alguma troca na argentina?',
+    'o que mudou do primeiro para o segundo tempo?',
+    'qual foi o esquema tático das duas seleções?',
+    'a argentina mereceu ganhar?',
+    'como a frança deveria ter marcado o messi?',
+    'o que o mbappé podia ter feito melhor?',
+    'compare messi e mbappé',
+    'que ajuste a frança fez para buscar o empate no fim?',
+    'quem deu mais passes certos?',
+    'quem finalizou mais vezes?',
+    'quem perdeu a bola e deu chance ao adversário?',
+    'resume o jogo pra mim',
+    'como a frança deve jogar no próximo jogo para criar mais?',
+    'qem fes os gols da argentina',
+    'o mesi joogou bem?',
+    'qual a velocidade máxima que o mbappé atingiu?',
+    'quantos quilômetros o enzo fernández correu?',
+]
+
+
 def fold(text: str) -> str:
     t = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\- ]+", " ", t)).strip()
@@ -411,7 +456,7 @@ def generate(per_intent: int = 320, typo_frac: float = .25, seed: int = 13) -> L
             out.append((q, intent))
             if rng.random() < typo_frac:
                 out.append((typo(q, rng), intent))
-    real = {fold(q) for q, _ in REAL_TEST}
+    real = {fold(q) for q, _ in REAL_TEST} | {fold(q) for q in HELD_OUT}
     return [(q, y) for q, y in out if fold(q) not in real]
 
 

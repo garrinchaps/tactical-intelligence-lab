@@ -569,6 +569,15 @@ def _merge_roster(roster, _universe, team=None, version=""):
             if not mine.empty:
                 canon = canonical_names(r.loc[miss, "nome"].astype(str).tolist(), mine["nome"].astype(str).tolist())
                 r.loc[miss, "_core"] = [player_core(canon.get(n, n)) for n in r.loc[miss, "nome"].astype(str)]
+        # rodada 27r: homônimo de OUTRO clube só empresta números quando a idade confere (±2,5 anos). O Vitor Hugo de
+        # 18 anos do Cruzeiro recebia OVR, minutos e nota do Vitor Hugo zagueiro de 35 anos do Atlético-MG.
+        if "idade" in r and "idade" in lookup:
+            own_set = set(own["_core"].astype(str)) if team and isinstance(own, pd.DataFrame) and not own.empty else set()
+            ra = pd.to_numeric(r["idade"], errors="coerce")
+            la = pd.to_numeric(r["_core"].map(lookup["idade"]), errors="coerce")
+            clash = ~r["_core"].astype(str).isin(own_set) & ra.notna() & la.notna() & ((ra - la).abs() > 2.5)
+            if clash.any():
+                r.loc[clash, "_core"] = "__homonimo__" + r.loc[clash, "_core"].astype(str)
         cols = [x for x in ("qualidade", "confianca_pct", "rating_media", "rating_12m", "qualidade_estatistica",
                             "nota_externa", "fontes_nota_externa", "fonte_qualidade", "minutos_12m",
                             "jogos_12m", "nacionalidade", "valor_mercado_eur", "valor_tm_atual",

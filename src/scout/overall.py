@@ -185,6 +185,46 @@ REFERENCE_TARGETS.update({
     "Melk|Ceará": 73, "Lorenzo|Cuiabá": 68,
 })
 POTENTIAL_TARGETS.update({"Melk": 84})
+
+# rodada 27r: lista do Brasil revisada pelo usuário um a um (valor = nota que ele vê como justa; "1 ou 2" = meio-termo).
+# Padrões que apareceram (e viraram regra em brazil_bump): veterano TITULAR subestimado (Thiago Silva, Weverton,
+# Jorginho, Gustavo Gómez, Thiago Mendes, Arboleda, Fábio, Maicon) e reserva com pouca minutagem superestimado (Tolói,
+# Arana, Wanderson, Caio Paulista, Pedro Raul, Sanabria, Léo Vieira).
+REFERENCE_TARGETS.update({
+    "Fabrício Bruno|Cruzeiro": 77.5, "Matheus Pereira|Cruzeiro": 83, "Neymar|Santos": 83, "Léo Ortiz|Flamengo": 81.5,
+    "Emerson Royal|Flamengo": 78.5, "Rodrigo Garro|Corinthians": 77, "Danilo|Botafogo": 80,
+    "Guilherme Arana|Fluminense": 75, "William|Cruzeiro": 74, "Gabriel Bontempo|Santos": 78, "Martinelli|Fluminense": 79,
+    "Philippe Coutinho|Santos": 78, "Rodrigo Castillo|Fluminense": 74, "Rafael Tolói|São Paulo": 73,
+    "Thiago Silva|Fluminense": 81, "Lucas Daniel Romero|Cruzeiro": 78, "Lucas Romero|Cruzeiro": 78,
+    "Antonio Sanabria|Internacional": 74, "Santiago Sosa|Vasco da Gama": 79, "Tomás Cuello|Atlético-MG": 79,
+    "Gabriel Barbosa|Santos": 79, "Weverton|Grêmio": 80, "Wanderson|Cruzeiro": 72, "Jacy|Coritiba": 76,
+    "Caio Paulista|Grêmio": 72, "Pedro Raul|Corinthians": 72, "Guga|Fluminense": 77, "Lucas Oliveira|Mirassol": 73,
+    "Kanu|Bahia": 74, "Kevin Castaño|Atlético-MG": 77, "Juan Pablo Freytes|Fluminense": 72.5,
+    "Gabriel Paulista|Corinthians": 76.5, "Thiago Mendes|Vasco da Gama": 79, "Alex Telles|Botafogo": 79,
+    "Jorginho|Flamengo": 81, "Gustavo Gómez|Palmeiras": 80, "Erick Pulgar|Flamengo": 78, "Luciano Acosta|Fluminense": 78.5,
+    "Léo Pereira|Flamengo": 80, "Arthur Melo|Santos": 78, "Mateo Cassierra|Atlético-MG": 75,
+    "Matheus Henrique|Cruzeiro": 75, "Hércules|Fluminense": 78, "Alexandro Bernabei|Internacional": 78,
+    "Benjamín Rollheiser|Santos": 75, "Mauricio|Palmeiras": 79, "Robert Renan|Vasco da Gama": 80,
+    "Luciano Rodríguez|Cruzeiro": 75, "Guillermo Varela|Flamengo": 78, "Ruan|Atlético-MG": 76.5, "Wesley|Cruzeiro": 72,
+    "Gilberto|Athletico Paranaense": 73, "Ramon Rique|Vasco da Gama": 70, "Rodinei|Santos": 76,
+    "Gabriel Rojas|Cruzeiro": 73, "Luan Peres|Santos": 73, "Wallace|Grêmio": 76, "André Silva|São Paulo": 72,
+    "Igor Vinícius|Santos": 73, "Luis Sinisterra|Cruzeiro": 77, "Willian Arão|Santos": 75, "Reinier|Atlético-MG": 76,
+    "Lyanco|Atlético-MG": 74.5, "Bruno Rodrigues|Cruzeiro": 71.5, "Robert Arboleda|São Paulo": 75.5,
+    "Matheuzinho|Vitória": 76, "Alerrandro|Internacional": 71, "Cacá|Vitória": 72, "Léo Vieira|Bahia": 70,
+    "Rodriguinho|RB Bragantino": 72, "Gui Negão|Corinthians": 74, "Vitão|Atlético-MG": 75,
+    "Renê|Fluminense": 73.5, "Renê|Vitória": 73.5, "Fábio|Fluminense": 78, "Maicon|Coritiba": 69,
+    "Vinicius Lira|Santos": 69.5, "Souza|FC Porto": 69.5, "Vini Souza|VfL Wolfsburg": 77,
+    "Gustavo Henrique|Santos": 75, "Otávio|Cruzeiro": 75, "Otávio Costa|Cruzeiro": 75, "Alysson|Aston Villa": 75,
+    "Huguinho|Botafogo": 70, "Vitinho|Botafogo": 77.5, "Edenilson|Botafogo": 71,
+    "Luiz Henrique|Zenit St Petersburg": 80, "Dodô|Fiorentina": 80,
+})
+POTENTIAL_TARGETS.update({
+    "Danilo|Botafogo": 82, "Martinelli|Fluminense": 82, "Rodrigo Castillo|Fluminense": 77, "Hércules|Fluminense": 81,
+    "Benjamín Rollheiser|Santos": 79, "Wallace|Grêmio": 84, "Lyanco|Atlético-MG": 77, "Gui Negão|Corinthians": 83,
+    "Renê|Vitória": 81, "Vinicius Lira|Santos": 82.5, "Souza|FC Porto": 80.5, "Gustavo Henrique|Santos": 81,
+    "Rafael Coutinho|Palmeiras": 86, "André|Corinthians": 85, "Endrick|Real Madrid": 90, "Endrick": 90,
+    "Huguinho|Botafogo": 80, "Kaiki|Como": 84,
+})
 REFERENCE_CEILINGS.update({"Daniel Batz": 73, "Alex Alves": 66})
 
 ANCHOR_WEIGHT = .6      # peso da referência de consenso na nota final de quem está na lista (o resto = números dele)
@@ -256,7 +296,8 @@ def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFram
             for i in rows_for(name):
                 if pd.isna(pot[i]):
                     continue
-                pot[i] = round((1 - ANCHOR_WEIGHT) * float(pot[i]) + ANCHOR_WEIGHT * target)
+                wp = ANCHOR_WEIGHT_CLUB if "|" in name else ANCHOR_WEIGHT
+                pot[i] = round((1 - wp) * float(pot[i]) + wp * target)
         pot = pd.concat([pot, q], axis=1).max(axis=1).where(pot.notna())
         d["potencial"] = pot.round(0)
         if "potencial_teto" in d:
@@ -913,8 +954,20 @@ def brazil_bump(u: pd.DataFrame, q: pd.Series) -> pd.Series:
     div = _br_division(u)
     bump = pd.Series(0.0, index=u.index)
     a, b = div == "A", div == "B"
-    bump[a] = 1 + 2 * ((q[a] - 65) / 15).clip(0, 1)
+    # rodada 27r: +1 em toda a Série A (técnica e inventividade acima, intensidade abaixo — o usuário revisou a lista)
+    bump[a] = 2 + 2 * ((q[a] - 65) / 15).clip(0, 1)
     bump[b] = 1 + ((q[b] - 62) / 12).clip(0, 1)
+    m12_ = pd.to_numeric(u.get("minutos_12m"), errors="coerce").fillna(0) if "minutos_12m" in u else pd.Series(0.0, index=u.index)
+    age0 = pd.to_numeric(u.get("idade"), errors="coerce") if "idade" in u else pd.Series(np.nan, index=u.index)
+    fam0 = (u["_fam"] if "_fam" in u else u.get("papel", pd.Series("", index=u.index))).astype(str)
+    br = a | b
+    # veterano TITULAR (32+, 2.500+ min no ano): o valor de mercado despenca com a idade e a régua o castigava
+    vet = br & (age0 >= 32) & (m12_ >= 2500)
+    vet_gain = np.where(fam0.eq("GK"), (.4 * (age0 - 31)).clip(0, 4), (.5 * (age0 - 31)).clip(0, 3))
+    bump = bump + pd.Series(vet_gain, index=u.index).where(vet, 0.0).fillna(0.0)
+    # reserva (300–1.500 min): a fama segurava a nota acima de quem joga
+    res = br & m12_.between(300, 1500, inclusive="left")
+    bump = bump - ((1500 - m12_) / 400).clip(0, 2).where(res, 0.0)
     # rodada 27g: goleiro TITULAR (1.800+ min no ano) na Série A/B ganha +2 a mais — a régua de goleiro é estreita e
     # os titulares do Brasil ficavam todos entre 60 e 69 (Rafael 61 com 4.950 min)
     if "_fam" in u or "papel" in u:

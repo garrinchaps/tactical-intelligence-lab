@@ -64,7 +64,11 @@ def processed_events(match_id: int, _raw: pd.DataFrame):
 
 @st.cache_data(show_spinner=False, max_entries=16)
 def _catalog_cached(version: str, where: str, params: tuple) -> pd.DataFrame:
-    return get_service().db.catalog(where, params)
+    db = get_service().db
+    try:                                                  # rodada 27r: filtro simples → catálogo em memória
+        return db.catalog_filtered(where, params)
+    except Exception:                                     # noqa: BLE001
+        return db.catalog(where, params)
 
 
 ANALYZABLE_SQL = "data_level IN ('EVENTS', 'BOXSCORE', 'SIMULATED', 'UPLOAD')"

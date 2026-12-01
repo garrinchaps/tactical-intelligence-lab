@@ -38,6 +38,21 @@ def _history(db) -> Dict[str, Any]:
         key = _revision(db)
     if key in _CACHE:
         return _CACHE[key]
+    # rodada 27r: o Elo de 8 anos (dezenas de milhares de jogos) também fica em disco — cada processo novo do app
+    # refazia tudo na primeira tela que avaliava um jogador (consulta lenta no painel de velocidade)
+    import hashlib
+    import pickle
+    from pathlib import Path
+
+    disk = Path("data/processed") / f"elo_{hashlib.md5(key.encode()).hexdigest()[:12]}.pkl"
+    try:
+        with disk.open("rb") as fh:
+            result = pickle.load(fh)
+        _CACHE.clear()
+        _CACHE[key] = result
+        return result
+    except Exception:                                       # noqa: BLE001
+        pass
 
     with db.connect() as conn:
         rows = pd.read_sql_query(
@@ -83,6 +98,17 @@ def _history(db) -> Dict[str, Any]:
     result = {"snapshots": snapshots}
     _CACHE.clear()
     _CACHE[key] = result
+    try:
+        disk.parent.mkdir(parents=True, exist_ok=True)
+        for old in disk.parent.glob("elo_*.pkl"):          # só a versão atual fica no disco
+            if old != disk:
+                old.unlink(missing_ok=True)
+        tmp = disk.with_suffix(".tmp")
+        with tmp.open("wb") as fh:
+            pickle.dump(result, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        tmp.replace(disk)
+    except Exception:                                       # noqa: BLE001
+        pass
     return result
 
 

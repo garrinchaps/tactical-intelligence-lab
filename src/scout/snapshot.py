@@ -21,7 +21,8 @@ from typing import Any, Dict, Optional
 import numpy as np
 import pandas as pd
 
-SNAP_PATH = Path("data/processed/scout_universe_v29.pkl")   # v29 (r27q): ficha conferida contra os jogos (homônimos)
+SNAP_PATH = Path("data/processed/scout_universe_v30.pkl")   # v30 (r27r): notas do Brasil revisadas, cadastros antigos fora
+V29 = Path("data/processed/scout_universe_v29.pkl")
 V28 = Path("data/processed/scout_universe_v28.pkl")
 V27 = Path("data/processed/scout_universe_v27.pkl")
 V26 = Path("data/processed/scout_universe_v26.pkl")
@@ -30,7 +31,7 @@ V24 = Path("data/processed/scout_universe_v24.pkl")
 V23 = Path("data/processed/scout_universe_v23.pkl")
 V22 = Path("data/processed/scout_universe_v22.pkl")
 META_PATH = Path("data/processed/scout_universe_v9.json")
-OLD_SNAPS = [V28, V27, V26, V25, V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
+OLD_SNAPS = [V29, V28, V27, V26, V25, V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
              Path("data/processed/scout_universe.pkl")]
 
 
@@ -109,7 +110,7 @@ def build_universe(db) -> Dict[str, Any]:
     except Exception:
         pass
     try:                                                 # rodada 27q: ficha conferida contra os jogos (homônimos)
-        universe = E.identity_sanity(universe, clubs)
+        universe = E.drop_stale_cadastro(E.identity_sanity(universe, clubs))
     except Exception:
         pass
     universe = add_traits(finalize_overall(universe))   # rodada 20: overall 0–100 calibrado com craques de referência
@@ -194,7 +195,7 @@ def newest_old() -> Optional[Path]:
     return None
 
 
-IDENTITY_VERSION = "r27q"          # muda quando as regras de "mesmo atleta" mudam
+IDENTITY_VERSION = "r27r"          # muda quando as regras de "mesmo atleta" mudam
 
 
 def load() -> Optional[Dict[str, Any]]:
@@ -253,8 +254,10 @@ def load() -> Optional[Dict[str, Any]]:
 
             from src.scout.engine import identity_sanity
 
-            data["universe"] = identity_sanity(
-                merge_identity_gaps(merge_verified_player_duplicates(merge_cross_source_duplicates(u))), data.get("clubs"))
+            from src.scout.engine import drop_stale_cadastro
+
+            data["universe"] = drop_stale_cadastro(identity_sanity(
+                merge_identity_gaps(merge_verified_player_duplicates(merge_cross_source_duplicates(u))), data.get("clubs")))
             data["identidade"] = IDENTITY_VERSION
             try:                           # rodada 27j: grava a fotografia já unificada (próximas aberturas: 0 s)
                 tmp = SNAP_PATH.with_suffix(".tmp")
@@ -360,7 +363,7 @@ def _upgrade_old() -> Optional[Dict[str, Any]]:
                 pass
             u2 = E.merge_club_aliases(u2)
             u2 = E.merge_identity_gaps(E.merge_verified_player_duplicates(E.merge_cross_source_duplicates(u2)))
-            u2 = E.identity_sanity(u2, data.get("clubs"))
+            u2 = E.drop_stale_cadastro(E.identity_sanity(u2, data.get("clubs")))
             data["universe"] = with_attributes(add_traits(finalize_overall(u2, recompute_potential=False)))
             data["identidade"] = IDENTITY_VERSION
             data["parcial"] = True          # OVR recalculado sobre fotografia antiga; refazer ingestão completa depois

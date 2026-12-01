@@ -84,3 +84,9 @@ data/diagnostico_lentidao.txt
 
 # saídas do experimento do seminário (scripts/seminario) — dados não vão para o git
 data/processed/seminario/
+# rodada 27r: caches e relatórios gerados no PC
+data/processed/elo_*.pkl
+data/processed/goal_base.pkl
+data/processed/sem_dados.csv
+data/processed/*.tmp
+docs/SEM_DADOS.md

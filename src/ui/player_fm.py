@@ -99,12 +99,39 @@ def overall_breakdown(row: Dict[str, Any]) -> None:
         st.markdown(f"**Estilo medido:** {row['estilo']}")
 
 
+def roles_panel(row: Dict[str, Any]) -> None:
+    """Rodada 27r — as funções táticas (estilo FM) em que ele mais rende, inclusive em posições vizinhas."""
+    try:
+        from src.scout import roles as RL
+        from src.scout import snapshot as S
+
+        u = S.cached_universe()
+        if u is None or u.empty:
+            return
+        fam = RL.family(row.get("papel"))
+        if not fam:
+            return
+        refs = RL.reference(u)
+        best = RL.best_roles(RL.metrics_from_row(row), fam, refs, float(_num(row.get("minutos_12m")) or 0),
+                             _num(row.get("qualidade")), k=4)
+    except Exception:                                       # noqa: BLE001
+        return
+    if not best:
+        return
+    fm.panel("Funções em que ele mais rende (estilo FM)", fm.CYAN,
+             "encaixe do perfil medido com cada função (0–100) · rendimento estimado = a nota ± até 5 pelo encaixe")
+    for r in best:
+        st.markdown(RL.explain(r, row.get("nome") or "Ele"))
+    st.caption(RL.NOT_MEASURED.capitalize() + ". Compare dois jogadores numa função em 🆚 Comparar › 🎭 Funções.")
+
+
 def overview(row: Dict[str, Any], key: str, form: Optional[pd.DataFrame] = None) -> None:
     """A visão geral completa (cabeçalho + atributos + radar + forma + prós/contras)."""
     from src.scout import attributes as AT
 
     header(row)
     overall_breakdown(row)
+    roles_panel(row)
     fam = str(row.get("_fam") or "")
     a, b = st.columns([1.6, 1])
     with a:
