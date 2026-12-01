@@ -281,7 +281,8 @@ def fit(metrics: Dict[str, float], ref_fam: Dict[str, np.ndarray], role: str, mi
     est = None if ovr is None or pd.isna(ovr) else float(np.clip(ovr + .12 * (score - 50), ovr - 5, ovr + 5))
     return {"funcao": role, "nome": spec["nome"], "fm": spec["fm"], "missao": spec["missao"],
             "encaixe": round(float(score), 1), "cobertura": round(cov, 2), "rendimento_estimado": None if est is None else round(est),
-            "fortes": strengths, "limites": limits, "sem_numero": missing, "dimensoes": ds, "natural": natural}
+            "fortes": strengths, "limites": limits, "sem_numero": missing, "dimensoes": ds, "natural": natural,
+            "minutos": minutes}
 
 
 def best_roles(metrics: Dict[str, float], fam: str, refs: Dict[str, Dict[str, np.ndarray]], minutes: float = 900,

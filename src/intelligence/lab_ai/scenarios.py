@@ -341,12 +341,53 @@ OVERRIDES = [(WHO_MARKED, h_who_marked), (MAN_MARK, h_man_marking), (REPLACE, h_
 
 def routes(question: str) -> List[Tuple[str, object]]:
     """Rodada 27s: TODAS as leituras de cenário que casam com a pergunta (a primeira que tiver números responde)."""
+    from src.intelligence.lab_ai import analyst_plus as AP
     from src.intelligence.lab_ai import situations as ST
 
     fq = _fold(question)
-    return [(fn.__name__, fn) for rx, fn in ST.OVERRIDES + OVERRIDES if rx.search(fq)]
+    out, seen = [], set()
+    for rx, fn in ST.OVERRIDES + OVERRIDES + AP.OVERRIDES:      # rodada 27t: + leituras da auditoria
+        if fn.__name__ not in seen and rx.search(fq):
+            seen.add(fn.__name__)
+            out.append((fn.__name__, fn))
+    return out
 
 
 def route(question: str) -> Optional[Tuple[str, object]]:
     r = routes(question)
     return r[0] if r else None
+
+
+# rodada 27t: nome legível de cada leitura (para "Era outra coisa?") e acesso por nome (resposta forçada)
+SCENARIO_LABELS = {
+    "h_who_marked": "Quem marcou / parou um jogador", "h_man_marking": "Marcação individual hipotética",
+    "h_replacement": "Substituto de um jogador pelas características", "h_bench": "Quem deveria entrar (troca por perfil)",
+    "h_neural": "O que a rede neural de perigo diz deste jogo", "h_outside_team": "Plano para um time que não jogou esta partida",
+    "h_goal_hole": "Como saiu cada gol sofrido (o buraco da defesa)", "h_def_influence": "Mais influente / eficiente na defesa",
+    "h_hypo_swap": "E se outro jogador fosse titular? (troca hipotética)", "h_tradeoff": "O que o time faz bem e o preço disso",
+    "h_corner_rec": "Quem deveria explorar mais os escanteios", "h_finish_hard": "Como finalizar em situação difícil para o goleiro",
+    "h_stat_rank": "Ranking por jogador de um número", "h_first_goal_cf": "E se o outro time marcasse primeiro?",
+    "h_next_opponent": "Plano para o próximo adversário", "h_bench_unused": "Reservas que não entraram e quem poderia mudar o jogo",
+    "h_sub_earlier": "Troca que eu faria antes", "h_subs_intent": "Trocas para melhorar × administrar o resultado",
+    "h_subs_impact": "Quem entrou e mudou o ritmo", "h_equalizer": "Plano para empatar / reagir",
+    "h_shoot_or_combine": "Chutar de fora × entrar tocando", "h_three_ways": "Pontas × triangulações × por dentro",
+    "h_poss_to_chances": "Como transformar posse em chances", "h_fair_result": "O placar representa o jogo?",
+    "h_plan_exec": "Quem executou melhor o plano de jogo", "h_build_up": "Como neutralizar a construção do rival",
+    "h_costly_error": "O erro mais caro da partida", "h_numbers_vs_output": "Números × o que realmente produziu",
+    "h_pattern": "Padrão que se repetiu no jogo", "h_hidden_problem": "Problema tático não óbvio",
+    "h_change_more": "Qual time deveria mudar mais", "h_good_bad": "Onde foi bem e onde melhorar",
+    "h_pass_creation": "Relação passes × criação", "h_off_eff": "Eficiência ofensiva (produção, qualidade, conversão)",
+    "h_position_compare": "Comparação posição por posição", "h_sector_difficulty": "Setor com mais dificuldade sem a bola",
+    "h_player_diff": "Jogador × jogador: o que cada um trouxe", "h_control": "Quem controlou o jogo (por dimensões)",
+}
+
+
+def handler_by_name(name: str):
+    from src.intelligence.lab_ai import analyst_plus as AP
+    from src.intelligence.lab_ai import situations as ST
+
+    name = name.replace("cenario:", "")
+    for _, fn in ST.OVERRIDES + AP.OVERRIDES + OVERRIDES:
+        if fn.__name__ == name:
+            return fn
+    return None

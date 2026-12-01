@@ -873,9 +873,7 @@ def attach_roster_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
     for c in cols.values():
         if c not in hist:
             hist[c] = None
-    ids = pd.to_numeric(hist.get("fotmob_id"), errors="coerce")
-    if ids.notna().sum() == 0:
-        return hist
+    ids = pd.to_numeric(hist.get("fotmob_id"), errors="coerce")    # rodada 27t: sem id também segue (nome + clube)
     try:
         with db.connect() as conn:
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'fotmob_rosters'").fetchone():
@@ -2210,6 +2208,57 @@ def star_gap(candidate: Dict[str, Any], buyer: Dict[str, Any]) -> Tuple[Optional
     return cap, why
 
 
+SOUTH_AMERICA = {"brazil", "brasil", "argentina", "uruguay", "uruguai", "paraguay", "paraguai", "chile", "colombia",
+                 "colômbia", "peru", "ecuador", "equador", "bolivia", "bolívia", "venezuela"}
+ELITE_LEAGUES = re.compile(r"premier league$|^premier league|la liga$|^laliga|serie a$|bundesliga$|ligue 1$", re.I)
+SELLER_CLUBS = re.compile(r"benfica|porto|sporting|ajax|psv|feyenoord|club brugge|salzburg|braga", re.I)
+SA_LEAGUES = re.compile(r"brasil|brazil|série|serie b|argentin|uruguai|uruguay|paragua|chile|colomb|peru|equador|ecuador|"
+                        r"bolívia|bolivia|venezuela|libertadores|sudamericana|sul-americana", re.I)
+
+
+def _fold(x: str) -> str:
+    import unicodedata
+
+    return "".join(c for c in unicodedata.normalize("NFKD", str(x or "").lower()) if not unicodedata.combining(c)).strip()
+
+
+def market_flow(candidate: Dict[str, Any], buyer_country: str = "") -> Tuple[Optional[int], str]:
+    """Rodada 27t — FLUXO REAL do mercado para clube brasileiro (o "nunca viria para o Brasil"). Clubes do Brasil
+    compram quase só: (1) da América do Sul; (2) sul-americanos experientes (27+) ou encostados vindos da Europa;
+    (3) estrangeiros de ligas periféricas. Jovem titular de liga de elite ou de clube vendedor europeu (Porto, Benfica,
+    Ajax…) está lá para ser vendido PARA CIMA; europeu no auge praticamente não vem. Devolve (teto, porquê)."""
+    if _fold(buyer_country or "") not in ("brazil", "brasil"):
+        return None, ""
+    nat = _fold(str(_first_nat(candidate.get("nacionalidade")) or ""))
+    sa = nat in {_fold(x) for x in SOUTH_AMERICA}
+    league = str(candidate.get("clube_liga") or candidate.get("liga") or "")
+    club = str(candidate.get("clube") or "")
+    age = _num(candidate.get("idade"))
+    mins = _num(candidate.get("minutos_12m")) or 0
+    if SA_LEAGUES.search(league):
+        return None, ""
+    elite = bool(ELITE_LEAGUES.search(league.strip()))
+    seller = bool(SELLER_CLUBS.search(club))
+    europe = elite or seller or bool(re.search(r"liga portugal|primeira liga|eredivisie|pro league|super lig|süper lig|"
+                                               r"championship|la liga 2|serie b|2\. bundesliga|ligue 2|eerste|scottish|"
+                                               r"superliga|ekstraklasa|allsvenskan|eliteserien|super league", league, re.I))
+    if elite or seller:
+        if sa and ((age is not None and age >= 27) or mins < 900):
+            return None, ""
+        if sa:
+            return 25, (f"sul-americano jovem e jogando ({mins:.0f} min) em {'liga de elite' if elite else 'clube vendedor europeu'}"
+                        " — está lá para ser vendido para cima, não para voltar agora")
+        return 18, (f"{'europeu' if nat else 'estrangeiro'} em {'liga de elite' if elite else 'clube vendedor europeu'}: "
+                    "transferência para o Brasil praticamente não acontece (salário e projeção de carreira)")
+    if europe and not sa:
+        if age is not None and age < 29:
+            return 30, "estrangeiro não sul-americano jovem na Europa: raro vir para o Brasil (só em fim de ciclo ou oportunidade)"
+        return 45, "estrangeiro experiente na Europa: possível, mas incomum para clube brasileiro"
+    if not sa and not nat:
+        return 50, "nacionalidade desconhecida fora da América do Sul — sem como avaliar a adaptação"
+    return None, ""
+
+
 def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_country: str = "",
                      competition: str = "", season: Optional[int] = None, foreign_count: int = 0) -> Dict[str, Any]:
     """Score heurístico 0–100; fator por fator explicado, sem inventar salários ou orçamento."""
@@ -2299,6 +2348,9 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
     if career < 30:                                       # titular no auge em clube muito maior
         score = min(score, 45)
     star_cap, star_note = star_gap(candidate, buyer)
+    flow_cap, flow_note = market_flow(candidate, buyer_country)       # rodada 27t: fluxo real do mercado
+    if flow_cap is not None and (star_cap is None or flow_cap < star_cap):
+        star_cap, star_note = (flow_cap if flow_cap > 22 else 20), flow_note
     if star_cap is not None:
         score = min(score, star_cap)
     score = int(round(float(np.clip(score, 0, 100))))

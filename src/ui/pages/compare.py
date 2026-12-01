@@ -843,6 +843,44 @@ def _fotmob_compare(pa, na, pb, nb, recorte: str) -> None:
                 f'<span style="color:#EF4444">{wins[n2]} {n2}</span></div></div>', unsafe_allow_html=True)
 
 
+def role_verdict(xa: dict, xb: dict, n1: str, n2: str, w: dict, dims: dict, role_name: str, ra: dict, rb: dict) -> str:
+    """Rodada 27t — veredito da função: quem encaixa melhor, EM QUÊ (dimensões que pesam mais na função) e as ressalvas
+    (liga, minutos). Percentis contra a mesma posição; a nota de cada um já considera o nível da liga."""
+    ea, eb = xa.get("encaixe"), xb.get("encaixe")
+    if ea is None or eb is None:
+        return ""
+    da, db_ = xa.get("dimensoes") or {}, xb.get("dimensoes") or {}
+    gains = {n1: [], n2: []}
+    for d, wt in w.items():
+        pa_, pb_ = (da.get(d) or {}).get("pct"), (db_.get(d) or {}).get("pct")
+        if pa_ is None or pb_ is None or abs(pa_ - pb_) < 6:
+            continue
+        gains[n1 if pa_ > pb_ else n2].append((wt * abs(pa_ - pb_), dims[d][0].lower()))
+    for k in gains:
+        gains[k] = [lab for _, lab in sorted(gains[k], reverse=True)[:2]]
+    lead, other = (n1, n2) if ea >= eb else (n2, n1)
+    gap = abs(ea - eb)
+    head = (f"<b>Veredito como {role_name}:</b> " + (f"<b>{lead}</b> encaixa melhor ({max(ea, eb):.0f} × {min(ea, eb):.0f})"
+            if gap >= 4 else f"empate técnico no encaixe ({ea:.0f} × {eb:.0f})"))
+    parts = []
+    if gains[lead]:
+        parts.append(f"{lead} leva em {' e '.join(gains[lead])}")
+    if gains[other]:
+        parts.append(f"{other} leva em {' e '.join(gains[other])}")
+    txt = head + (" — " + "; ".join(parts) if parts else "") + "."
+    ya, yb = xa.get("rendimento_estimado"), xb.get("rendimento_estimado")
+    if ya and yb:
+        txt += f" Rendimento estimado na função: {n1} {ya} × {yb} {n2} (a nota de cada um ± o encaixe)."
+    la, lb = str((ra or {}).get("clube_liga") or ""), str((rb or {}).get("clube_liga") or "")
+    if la and lb and la != lb:
+        txt += (f" Ressalva: ligas diferentes ({la} × {lb}) — o percentil compara com a mesma posição em todas as ligas; o "
+                f"nível de cada liga entra pela nota, não pelo encaixe.")
+    ma_, mb_ = xa.get("minutos"), xb.get("minutos")
+    if ma_ and mb_ and min(ma_, mb_) < 900:
+        txt += " Pouca minutagem de um deles: encaixe puxado para 50."
+    return txt
+
+
 def _roles_tab(pa, A, pb, B, n1, n2, single: bool) -> None:
     """Rodada 27r — encaixe dos dois jogadores numa função tática (estilo Football Manager), pelos números do recorte
     escolhido, contra a régua da posição (jogadores com 450+ min no ano). A nota (overall) não muda: o encaixe mostra
@@ -891,8 +929,11 @@ def _roles_tab(pa, A, pb, B, n1, n2, single: bool) -> None:
     xb = RL.fit(mb, ref, pick, float(B.get("minutos") or 0), qb, natural=(fb == fam_pick))
     st.markdown(RL.explain(xa, n1))
     st.markdown(RL.explain(xb, n2))
-    rows = []
     w = RL.ROLES[pick]["pesos"]
+    v = role_verdict(xa, xb, n1, n2, w, RL.DIMS, RL.ROLES[pick]["nome"], ra, rb)
+    if v:
+        st.markdown(f'<div class="til-card" style="min-height:auto">{v}</div>', unsafe_allow_html=True)
+    rows = []
     for d in sorted(w, key=lambda k: -w[k]):
         da, db_ = (xa.get("dimensoes") or {}).get(d), (xb.get("dimensoes") or {}).get(d)
         if da and db_:

@@ -37,6 +37,8 @@ def diagnose(u: pd.DataFrame, rosters: pd.DataFrame, tm: pd.DataFrame) -> pd.Dat
     m12 = pd.to_numeric(u.get("minutos_12m"), errors="coerce").fillna(0)
     sel = (miss_age | miss_nat | miss_val) & (m12 > 0)
     ro_ids = set(pd.to_numeric(rosters.get("player_id"), errors="coerce").dropna().astype(int)) if not rosters.empty else set()
+    has_birth = set(pd.to_numeric(rosters.loc[rosters.get("birth", pd.Series(dtype=str)).notna(), "player_id"],
+                                  errors="coerce").dropna().astype(int)) if not rosters.empty and "birth" in rosters else set()
     ro_clubs = set(rosters["team"].map(_qk)) if not rosters.empty else set()
     ro_keys = set((rosters["player_name"].map(lambda n: player_core(str(n))) + "|" + rosters["team"].map(_qk))) \
         if not rosters.empty and "player_name" in rosters else set()
@@ -58,6 +60,9 @@ def diagnose(u: pd.DataFrame, rosters: pd.DataFrame, tm: pd.DataFrame) -> pd.Dat
         tm_clubs = sorted({str(c.get("clube") or "—") for c in cands})
         same_club = [c for c in cands if _qk(c.get("clube")) == qk]
         reasons = []
+        if in_ro_id and int(fid) in has_birth and miss_age[i]:
+            reasons.append("ESTÁ no elenco da FotMob com nascimento, mas a ficha do Scout não aproveitou — refaça a "
+                           "fotografia (passo 12 do atualizar_tudo) e, se continuar, me envie este caso")
         if not club_ro:
             reasons.append("elenco da FotMob deste clube não está baixado (rode o passo 6b do atualizar_tudo)")
         elif not (in_ro_id or in_ro_name):
@@ -105,9 +110,13 @@ def main() -> None:
     db = DataHubDB()
     try:
         with db.connect() as conn:
-            ro = pd.read_sql_query("SELECT player_id, name AS player_name, team FROM fotmob_rosters", conn)
+            ro = pd.read_sql_query("SELECT player_id, name AS player_name, team, birth FROM fotmob_rosters", conn)
     except Exception:
-        ro = pd.DataFrame(columns=["player_id", "player_name", "team"])
+        ro = pd.DataFrame(columns=["player_id", "player_name", "team", "birth"])
+    print(f"Elencos da FotMob guardados: {ro['team'].nunique() if not ro.empty else 0} clubes, {len(ro):,} jogadores")
+    if a.clube and not ro.empty:
+        hit = sorted({t for t in ro["team"].dropna().astype(str) if a.clube.lower() in t.lower()})
+        print(f"  clubes com '{a.clube}' no elenco FotMob: {', '.join(hit) or 'nenhum — o elenco deste clube não foi baixado'}")
     tm = D.table("tm_jogadores", ["nome", "clube", "nascimento", "valor_mercado_eur"])
     out = diagnose(u, ro, tm)
     print(f"Jogadores com minutos no ano: {int((pd.to_numeric(u.get('minutos_12m'), errors='coerce') > 0).sum()):,}")

@@ -75,14 +75,21 @@ def render(team: str, names: Sequence[str], version: str, key: str = "club") -> 
     m = evi.get("medias") or {}
     c[0].markdown(_card("Posse média", fmt(p.get("posse_pct"), "%"), f"média das competições {fmt(ref.get('posse_pct'), '%')}"), unsafe_allow_html=True)
     c[1].markdown(_card("Bolas longas nos passes", fmt(p.get("pct_bolas_longas"), "%"), f"referência {fmt(ref.get('pct_bolas_longas'), '%')}"), unsafe_allow_html=True)
-    c[2].markdown(_card("Cruzamentos por jogo", fmt(p.get("cruzamentos")), f"referência {fmt(ref.get('cruzamentos'))}"), unsafe_allow_html=True)
+    c[2].markdown(_card("Cruzamentos certos por jogo" if p.get("cruzamentos_so_certos") else "Cruzamentos por jogo",
+                        fmt(p.get("cruzamentos")), f"referência {fmt(ref.get('cruzamentos'))}"
+                        + (" · a fonte só publica os certos" if p.get("cruzamentos_so_certos") else "")), unsafe_allow_html=True)
     c[3].markdown(_card("Finalizações de dentro da área", fmt(p.get("pct_dentro_area"), "%"), f"referência {fmt(ref.get('pct_dentro_area'), '%')}"), unsafe_allow_html=True)
+    if evi.get("so_antigos"):
+        st.caption(f"ℹ️ Os jogos com lances (coordenadas) deste time são de temporadas antigas (o último é de "
+                   f"{evi.get('ultimo_jogo_com_lances')}) e não descrevem o time atual — por isso a leitura abaixo usa as "
+                   f"estatísticas e as escalações recentes (desenho estimado).")
     if evi.get("jogos"):
         c = st.columns(4)
         c[0].markdown(_card("Desenho com bola (lances)", evi.get("desenho_com_bola") or "—",
-                            (f"escalação da fonte: {evi['desenho_fonte']}" if evi.get('desenho_fonte') else "a fonte não informa o desenho")
+                            (f"escalação da fonte: {evi['desenho_fonte']}" if evi.get('desenho_fonte') else "desenho medido pelas posições médias nos lances")
                             + f" · sem bola ~{evi.get('desenho_sem_bola') or '?'} · {evi['jogos']} jogos com lances"), unsafe_allow_html=True)
-        c[1].markdown(_card("Saída com 3", f"{evi.get('saida_com_3_pct') or 0:.0f}% dos jogos", evi.get("quem_recua") or ""), unsafe_allow_html=True)
+        c[1].markdown(_card("Saída com 3", "—" if evi.get("saida_com_3_pct") is None else f"{evi['saida_com_3_pct']:.0f}% dos jogos",
+                            evi.get("quem_recua") or ""), unsafe_allow_html=True)
         c[2].markdown(_card("Goleiro joga longo", fmt(m.get("goleiro_longo_pct"), "%"), "passes do goleiro com 40+ jardas"), unsafe_allow_html=True)
         c[3].markdown(_card("Do fundo ao último terço", fmt(m.get("pct_fundo_ao_ultimo_terco"), "%"),
                             f"posses que nascem atrás · {fmt(m.get('passes_por_posse'))} passes por posse"), unsafe_allow_html=True)

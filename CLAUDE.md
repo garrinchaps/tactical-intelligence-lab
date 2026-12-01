@@ -1205,6 +1205,51 @@ Rodada 27s (01/12/2026, 670 testes verdes) — interpretação do Assistente (Fl
 - ✅ Velocidade: índice `idx_lineups_player_team` (consulta "quem jogou por outro clube depois") + resposta guardada no
   dia (`squad.data._MOVED_MEMO`); passo 4 `indices_r27s`.
 
+Rodada 27t (01/12/2026, 681 testes verdes) — auditoria do Assistente (críticas do ChatGPT sobre o Inter 1 x 0 RB Bragantino):
+- ✅ `lab_ai/analyst_plus.py` — 26 leituras novas, cada uma com a sua lógica e só os números da pergunta: controle por
+  DIMENSÕES com peso (chance > território > posse; acabou o "placar 4 × 3" que contava escanteio igual a xG), com bola ×
+  sem bola, passes × criação (xG/chutes/toques por 100 passes), eficiência ofensiva definida (produção, qualidade por
+  chute, conversão, xG por 10% de posse), posição por posição, setor DEFENSIVO com mais dificuldade (zaga, laterais, meio;
+  individual × coletivo), erro mais caro (chance perdida, gol de contra-ataque, expulsão — nunca valor de mercado),
+  números × produção, padrão estatístico (diz que não é sequência de lances), problema não óbvio (com alternativa),
+  qual time deveria mudar mais, bom jogo × onde melhorar (peso maior para o que decide jogo), jogador × jogador (perfil:
+  criação, condução, finalização, sem bola, retenção; minutos), quem entrou e mudou o ritmo (chutes/xG/pressão 15 min
+  antes × depois), troca que eu faria antes (minuto pela queda do momentum), trocas para melhorar × administrar (setor de
+  quem sai × entra + placar), reservas que NÃO entraram (qualidade do Scout, necessidade do placar), próximo adversário,
+  "e se o outro marcasse primeiro" (HIPÓTESE), plano para empatar (A/B/C com evidência e risco), chutar de fora × entrar
+  tocando, pontas × triangulações × por dentro (triangulação sem lances = sem evidência), posse → chances (funil e
+  gargalo), o placar representa o jogo?, quem executou o plano, como neutralizar a construção do rival, ranking por
+  jogador de qualquer número ("passes que rasgam linhas" = line_breaking_passes).
+- ✅ `lab_ai/answer_judge.py` — o JUIZ: "a resposta responde à pergunta?" (conceitos pedidos + nomes citados; −0,5 para
+  valor de mercado fora do assunto, −0,3 para tabela genérica). O cérebro gera TODAS as leituras que casam (cenários + as 3
+  intenções mais prováveis) e fica a mais fiel; abaixo de 55% de confiança só responde se a fidelidade for ≥ 0,6; tema
+  vizinho só entra se cobrir algo novo. Depois de todos os motores, resposta final com fidelidade < 0,5 → 2ª leitura do
+  cérebro sem limite de confiança. Blocos iguais a respostas anteriores da conversa são omitidos (`dedupe`). Duas perguntas
+  na mesma mensagem viram duas respostas ("…desarmes? e passes que rasgam linhas?" herda "quem fez mais").
+  "Era outra coisa?" mostra também as 39 leituras de cenário com nome legível e responde com qualquer uma; a caixa
+  mostra quanto a resposta cobre do que foi perguntado.
+- ✅ Leitura honesta: "zagueiros e volantes não fecharam o corredor" virou indício com explicações alternativas; xGOT < xG
+  não é mais "desperdiçou na batida"; "baixar o bloco 5 m" saiu (altura do bloco não é medida); "manter o plano — números
+  equilibrados" só quando os números são parecidos (era dito com 9 × 2 chutes); "por 90" só com 30+ min (acabou o "180
+  finalizações por 90" de quem jogou 1 min); FATO/DERIVADO sem lances não fala mais de PPDA real ou corredor por ação;
+  "onde atacar o rival" não mistura correção do próprio time (vai separada, no fim).
+- Provas (base de dev): bateria nova `scripts/seminario/8_bateria_box.py` (48 perguntas do Inter × Bragantino num jogo
+  FotMob): 48/48 respondidas, fidelidade média 0,91, 1 abaixo de 0,5. Croácia × Brasil 73,4% → 92,6% respondidas, 5/5
+  fatos. Seminário: 29 → 32 respostas específicas, 24 → 27 fatos certos (números dos slides continuam os da prova original).
+- ✅ Notas: FASE RECENTE mexe na nota (`overall.form_adjust`, depois da âncora): média dos últimos 5 jogos × 12 meses →
+  até −3 / +2, só com 3+ jogos recentes; potencial nunca abaixo. Fotografia v32 (`scout_v32`).
+- ✅ Scout: fluxo real do mercado para clube brasileiro (`engine.market_flow`): europeu em liga de elite/clube vendedor
+  (Porto, Benfica, Ajax…) = "Fora da realidade"; sul-americano jovem titular lá = difícil; sul-americano 27+ ou encostado
+  = possível; América do Sul sem teto (era o De Ketelaere/Brandt/Liberali no Cruzeiro).
+- ✅ Comparar › Funções: veredito por função (quem encaixa, em quê, rendimento estimado, ressalva de ligas e minutos).
+- ✅ Identidade tática: lances de temporadas antigas (Barcelona da era Messi) não descrevem mais o time atual (aviso +
+  desenho estimado pela escalação); total de passes estimado (certos ÷ % de acerto) → PPDA aproximado e % de bolas longas
+  voltam para jogos FotMob; "cruzamentos certos" quando a fonte só publica os certos.
+- ✅ Velocidade: "jogos do time com estatísticas" (`team_history._matches`) não junta mais todos os jogos × todas as
+  estatísticas antes de ordenar. `sem_dados` mostra quantos elencos FotMob estão guardados e se o atleta ESTÁ no elenco
+  com nascimento (aí o problema é a fotografia, não o download). Obs.: as saídas de `sem_dados` com "elenco não baixado"
+  para 10.374 atletas eram da versão antiga (antes da correção da coluna `name` na 27s).
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

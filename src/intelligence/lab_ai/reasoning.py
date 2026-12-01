@@ -370,9 +370,12 @@ def r_control(g: Game, q: str, focus: str) -> Answer:
     else:
         best = max(g.teams, key=lambda t: score[t])
         direct = f"jogo equilibrado no controle; pelos sinais somados, {g.n(best)} levou {score[best]} de {len(signals)} indicadores."
-    if signals:
-        reading.append("Placar de controle (quem leva cada indicador: posse, campo de ataque, área, chutes, xG, "
-                       "grandes chances, escanteios): " + " × ".join(f"{g.pt(t)} {score[t]}" for t in g.teams) + ".")
+    if signals:                                          # rodada 27t: dimensões com PESO (xG ≠ escanteio), não contagem
+        from src.intelligence.lab_ai.analyst_plus import control_profile
+
+        prof = control_profile(g)
+        if prof:
+            reading.append(prof["linha"])
     if g.has("passes_opp_half") and g.has("passes_accurate"):
         share = {t: _ratio(g.v("passes_opp_half", t), (g.v("passes_opp_half", t) or 0) + (g.v("passes_own_half", t) or 0)
                            if g.has("passes_own_half") else g.v("passes_accurate", t)) for t in g.teams}
@@ -572,7 +575,7 @@ def r_efficiency(g: Game, q: str, focus: str) -> Answer:
         for t in g.teams:
             x, xo = g.v("xg", t), g.v("xgot", t)
             if x and xo is not None:
-                reading.append(f"{g.pt(t)}: {'chutou melhor do que a chance pedia' if xo > x + 0.2 else 'desperdiçou na batida' if xo < x - 0.2 else 'batida dentro do esperado'} (xG {fmt(x)} → xGOT {fmt(xo)}).")
+                reading.append(f"{g.pt(t)}: {'os chutes que foram no gol saíram mais bem colocados do que a chance sugeria' if xo > x + 0.2 else 'os chutes no gol saíram menos colocados do que a chance sugeria (indício — xG mede a chance antes do chute, xGOT só os chutes no alvo; não prova erro técnico)' if xo < x - 0.2 else 'batida dentro do esperado'} (xG {fmt(x)} → xGOT {fmt(xo)}).")
     wp = win_probabilities(g)
     if wp:
         reading.append(f"Repetindo essas mesmas chances muitas vezes (estimativa pelo xG de cada chute): {g.pt(g.home)} "

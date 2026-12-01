@@ -281,6 +281,21 @@ def events_identity(db, names: Sequence[str], n: int = 10, match_ids: Optional[S
                                 f"OR away_team_name IN ({ph})) ORDER BY match_date DESC LIMIT {int(n)}",
                                 list(names) * 2).fetchall()
         match_ids = [int(r[0]) for r in rows]
+        # rodada 27t: lances de temporadas antigas (StatsBomb da era Messi) NÃO descrevem o time atual
+        try:
+            with db.connect() as conn:
+                last_any = conn.execute(f"SELECT MAX(match_date) FROM matches WHERE home_team_name IN ({ph}) OR "
+                                        f"away_team_name IN ({ph})", list(names) * 2).fetchone()[0]
+                dates = dict(conn.execute(f"SELECT match_id, match_date FROM matches WHERE match_id IN "
+                                          f"({','.join('?' * len(match_ids))})", match_ids).fetchall()) if match_ids else {}
+            if last_any and match_ids:
+                lim = (pd.Timestamp(str(last_any)[:10]) - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
+                old = [m for m in match_ids if str(dates.get(m) or "")[:10] < lim]
+                if len(old) == len(match_ids):
+                    return {"jogos": 0, "so_antigos": True, "ultimo_jogo_com_lances": max(str(dates.get(m))[:10] for m in old)}
+                match_ids = [m for m in match_ids if m not in old]
+        except Exception:                                   # noqa: BLE001
+            pass
     profs = []
     for mid in match_ids:
         try:
@@ -328,8 +343,11 @@ def _stats_profile(v: pd.DataFrame) -> Dict[str, Any]:
     g = lambda c: pd.to_numeric(v.get(c), errors="coerce") if c in v else pd.Series(np.nan, index=v.index)
     dfa = g("f_tackles_won").fillna(0) + g("f_interceptions").fillna(0) + g("f_fouls").fillna(0)
     ppda = (g("c_passes_total") / dfa.replace(0, np.nan))
+    cross = g("f_crosses_total")
+    if cross.notna().sum() == 0:                           # rodada 27t: FotMob só traz os certos
+        cross = g("f_crosses_accurate")
     out = {"jogos": int(len(v)), "posse_pct": g("f_possession_pct").mean(), "pct_bolas_longas": g("f_pct_bolas_longas").mean(),
-           "cruzamentos": g("f_crosses_total").mean(), "pct_dentro_area": g("f_pct_dentro_area").mean(),
+           "cruzamentos": cross.mean(), "cruzamentos_so_certos": bool(g("f_crosses_total").notna().sum() == 0), "pct_dentro_area": g("f_pct_dentro_area").mean(),
            "toques_area": g("f_touches_opp_box").mean(), "xg": g("f_xg").mean(), "xg_contra": g("c_xg").mean(),
            "finalizacoes_contra_area": g("c_shots_inside_box").mean(), "ppda_aprox": ppda.mean(),
            "grandes_chances_contra": g("c_big_chances").mean(), "cruzamentos_contra": g("c_crosses_total").mean(),

@@ -30,14 +30,14 @@ EXPLOIT: Dict[str, Tuple[str, str]] = {
     "ground_duels_won": ("conduzir para cima do marcador no chão", "melhorar o corpo a corpo no chão"),
     "tackles_won": ("atrair o desarme e sair em velocidade — o rival desarma pouco", "encurtar a distância para o portador"),
     "interceptions": ("passes verticais entre as linhas — o rival intercepta pouco", "fechar as linhas de passe por dentro"),
-    "pass_accuracy_pct": ("pressionar a saída de bola — o rival erra passes", "dar mais opções curtas a quem sai jogando"),
+    "pass_accuracy_pct": ("indício para pressionar a saída: o rival errou muitos passes (pode ser jogo direto ou pressão — conferir no vídeo)", "dar mais opções curtas a quem sai jogando"),
     "possession_pct": ("deixar a bola com o rival e sair no contra-ataque", "ter mais calma com a bola"),
     "shots_on_target": ("o rival quase não acerta o gol: dá para adiantar a linha e pressionar", "trabalhar a jogada até a área"),
     "xg": ("o rival cria pouco: subir a linha e pressionar alto", "criar chances mais limpas (entrar na área)"),
     "big_chances_missed": ("o rival desperdiça: a defesa pode arriscar mais", "repetir a finalização em treino"),
     "fouls": ("conduzir em velocidade para cavar faltas perto da área", "menos faltas desnecessárias"),
     "crosses_accurate": ("o rival cruza mal: deixar o cruzamento e fechar por dentro", "melhorar a qualidade do cruzamento"),
-    "long_balls_accurate": ("o rival não acerta a ligação direta: subir a linha", "variar mais curto"),
+    "long_balls_accurate": ("se a ligação direta do rival erra muito (conferir o % de acerto), dá para subir a linha", "variar mais curto"),
     "touches_opp_box": ("o rival quase não pisa na área: dá para subir o bloco", "levar mais gente para dentro da área"),
     "pressures": ("o rival pressiona pouco: sair jogando desde o goleiro", "subir a pressão no portador"),
     "switches": ("o rival inverte pouco: dá para fechar o lado da bola com mais gente", "inverter mais para achar o lado fraco"),
@@ -124,7 +124,7 @@ def line(f: Fact) -> str:
 
 
 def explore_lines(facts: List[Fact], focus: str, rival: str, k: int = 4) -> List[str]:
-    out, seen = [], set()
+    out, seen, own = [], set(), []
     for f in facts:
         if f.player or f.key in seen:
             continue
@@ -138,15 +138,17 @@ def explore_lines(facts: List[Fact], focus: str, rival: str, k: int = 4) -> List
             out.append(f"Inverter rápido{(' para o lado ' + side) if side else ''}: {rival} deixou "
                        f"{e['sem_reacao']} de {e['total']} inversões sem ninguém na bola em 5 s.")
             seen.add(f.key)
-        elif f.team == rival and v == "fraco" and f.key in EXPLOIT:
+        elif f.team == rival and v == "fraco" and f.key in EXPLOIT and f.key != "long_balls_accurate":
             out.append(EXPLOIT[f.key][0][0].upper() + EXPLOIT[f.key][0][1:] + f" ({rival}: {_n(f.value, f.key)} {agree(f.label, f.value)}).")
             seen.add(f.key)
         elif f.team == focus and v == "fraco" and f.key in EXPLOIT:
-            out.append(f"Corrigir em {focus}: {EXPLOIT[f.key][1]} ({_n(f.value, f.key)} {agree(f.label, f.value)}).")
+            # rodada 27t: correção do PRÓPRIO time vai separada e no fim (não é fraqueza do rival)
+            own.append(f"Cuidado em {focus} (não é fraqueza do rival): {EXPLOIT[f.key][1]} ({_n(f.value, f.key)} "
+                       f"{agree(f.label, f.value)}).")
             seen.add(f.key)
         if len(out) >= k:
             break
-    return out
+    return (out + own)[:k]
 
 
 def compose(question: str, chosen: List[Fact], all_facts: List[Fact], focus: str, rival: str, selector,

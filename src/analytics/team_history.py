@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-KEYS = ["possession_pct", "pass_accuracy_pct", "passes_total", "long_balls_accurate", "crosses_accurate", "crosses_total",
+KEYS = ["possession_pct", "pass_accuracy_pct", "passes_total", "passes_accurate", "long_balls_accurate", "crosses_accurate", "crosses_total",
         "shots_total", "shots_on_target", "shots_inside_box", "shots_outside_box", "xg", "xg_set_play", "big_chances",
         "touches_opp_box", "corners", "tackles_won", "interceptions", "clearances", "fouls", "aerials_won", "saves"]
 LABEL = {"possession_pct": "posse de bola (%)", "pass_accuracy_pct": "acerto de passe (%)", "passes_total": "passes",
@@ -37,13 +37,26 @@ LABEL = {"possession_pct": "posse de bola (%)", "pass_accuracy_pct": "acerto de 
 def _matches(db, names: Sequence[str], n: int = 20, before: Optional[str] = None) -> pd.DataFrame:
     """Jogos do time com estatísticas (≥ 5 chaves), um por data (a versão mais rica quando há duas fontes)."""
     ph = ",".join("?" * len(names))
-    q = (f"SELECT m.match_id, m.match_date, m.home_team_name, m.away_team_name, m.home_score, m.away_score, m.competition_name, "
-         f"COUNT(DISTINCT s.stat_key) AS nkeys FROM matches m JOIN match_team_stats s ON s.match_id = m.match_id "
-         f"WHERE (m.home_team_name IN ({ph}) OR m.away_team_name IN ({ph})){comp_sql(names, 'm')} " + ("AND m.match_date < ? " if before else "") +
-         f"GROUP BY m.match_id HAVING nkeys >= 5 ORDER BY m.match_date DESC LIMIT {int(n) * 3}")
+    # rodada 27t: antes juntava TODOS os jogos do time com TODAS as estatísticas e só depois ordenava (lento no PC:
+    # Barcelona tem 920 jogos). Agora pega os jogos mais recentes pelo índice de data e conta as chaves só deles.
     params = list(names) * 2 + ([before] if before else [])
-    with db.connect() as conn:
-        m = pd.read_sql_query(q, conn, params=params)
+    m = pd.DataFrame()
+    for mult in (8, 40):
+        q = (f"SELECT m.match_id, m.match_date, m.home_team_name, m.away_team_name, m.home_score, m.away_score, "
+             f"m.competition_name FROM matches m WHERE (m.home_team_name IN ({ph}) OR m.away_team_name IN ({ph}))"
+             f"{comp_sql(names, 'm')} " + ("AND m.match_date < ? " if before else "") +
+             f"ORDER BY m.match_date DESC LIMIT {int(n) * mult}")
+        with db.connect() as conn:
+            cand = pd.read_sql_query(q, conn, params=params)
+            if cand.empty:
+                return cand
+            ids = cand["match_id"].astype(int).tolist()
+            cnt = pd.read_sql_query(f"SELECT match_id, COUNT(DISTINCT stat_key) AS nkeys FROM match_team_stats WHERE "
+                                    f"match_id IN ({','.join('?' * len(ids))}) GROUP BY match_id", conn, params=ids)
+        m = cand.merge(cnt, on="match_id", how="inner")
+        m = m[m["nkeys"] >= 5]
+        if len(m) >= int(n) * 2 or len(cand) < int(n) * mult:
+            break
     if m.empty:
         return m
     m = m.sort_values(["match_date", "nkeys"], ascending=[False, False])
@@ -76,6 +89,9 @@ def _vectors(db, m: pd.DataFrame, names: Sequence[str]) -> pd.DataFrame:
             continue
         a = dict(zip(mine["stat_key"], pd.to_numeric(mine["value"], errors="coerce")))
         b = dict(zip(other["stat_key"], pd.to_numeric(other["value"], errors="coerce")))
+        for src in (a, b):                 # rodada 27t: FotMob não publica o total de passes → certos ÷ % de acerto
+            if not src.get("passes_total") and src.get("passes_accurate") and src.get("pass_accuracy_pct"):
+                src["passes_total"] = src["passes_accurate"] / (src["pass_accuracy_pct"] / 100)
         r = {"match_id": int(mid), **{f"f_{k}": a.get(k) for k in KEYS}, **{f"c_{k}": b.get(k) for k in KEYS}}
         for p, src in (("f_", a), ("c_", b)):
             sh, ins = src.get("shots_total"), src.get("shots_inside_box")
@@ -103,6 +119,9 @@ def _reference(db, competitions: Sequence[str], limit: int = 1500) -> pd.DataFra
     if s.empty:
         return pd.DataFrame()
     w = s.pivot_table(index=["match_id", "team_name"], columns="stat_key", values="value", aggfunc="first").reset_index()
+    if "passes_accurate" in w and "pass_accuracy_pct" in w:
+        est = w["passes_accurate"] / (w["pass_accuracy_pct"] / 100).replace(0, np.nan)
+        w["passes_total"] = w["passes_total"].fillna(est) if "passes_total" in w else est
     if "shots_total" in w and "shots_inside_box" in w:
         w["pct_dentro_area"] = 100 * w["shots_inside_box"] / w["shots_total"].replace(0, np.nan)
     if "xg" in w and "xg_set_play" in w:

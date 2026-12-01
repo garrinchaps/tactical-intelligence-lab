@@ -44,9 +44,14 @@ def _chat_text(value: Any) -> str:
 def _intent_box(i: int, brain: dict, question: str) -> None:
     """Rodada 27n: mostra como a IA entendeu a pergunta e deixa CORRIGIR (vira exemplo de treino do classificador)."""
     from src.intelligence.lab_ai import intent as INTENT
+    from src.intelligence.lab_ai.scenarios import SCENARIO_LABELS
 
     y = brain.get("intent")
-    with st.expander(f"🧭 Entendi como: {INTENT.INTENTS.get(y, y)} · confiança {100 * float(brain.get('confianca') or 0):.0f}%",
+    labels = dict(INTENT.INTENTS)                       # rodada 27t: + todas as leituras de cenário (por nome legível)
+    labels.update({"cenario:" + k: "🔎 " + v for k, v in SCENARIO_LABELS.items()})
+    fid = brain.get("fidelidade")
+    with st.expander(f"🧭 Entendi como: {labels.get(y, y)} · confiança {100 * float(brain.get('confianca') or 0):.0f}%"
+                     + (f" · cobre {100 * float(fid):.0f}% do que foi perguntado" if fid is not None else ""),
                      expanded=False):
         flag = f"_as_intent_fixed_{i}"
         if st.session_state.get(flag):
@@ -55,9 +60,14 @@ def _intent_box(i: int, brain: dict, question: str) -> None:
         # rodada 27r: todas as leituras possíveis, da mais provável para a menos provável; a IA responde na hora com a
         # escolhida — e você pode dizer com suas palavras o que queria saber
         probs = brain.get("probs") or {}
-        opts = sorted(INTENT.INTENTS, key=lambda k: (-(probs.get(k) or 0), INTENT.INTENTS[k]))
-        new = st.selectbox("Era outra coisa? Escolha o que você quis perguntar", opts, index=opts.index(y) if y in opts else 0,
-                           format_func=lambda k: INTENT.INTENTS[k] + (f"  ({100 * probs[k]:.0f}%)" if probs.get(k) else ""),
+        alts = ["cenario:" + a.replace("cenario:", "") if not str(a).startswith("cenario:") else a
+                for a in (brain.get("alternativas") or [])]
+        opts = list(dict.fromkeys([y] + alts + sorted(INTENT.INTENTS, key=lambda k: (-(probs.get(k) or 0), INTENT.INTENTS[k]))
+                                  + sorted(k for k in labels if k.startswith("cenario:"))))
+        opts = [k for k in opts if k in labels]
+        new = st.selectbox("Era outra coisa? Escolha o que você quis perguntar (leituras do cérebro + 🔎 leituras de cenário)",
+                           opts, index=opts.index(y) if y in opts else 0,
+                           format_func=lambda k: labels[k] + (f"  ({100 * probs[k]:.0f}%)" if probs.get(k) else ""),
                            key=f"as_intent_sel_{i}")
         free = st.text_input("…ou diga com suas palavras o que queria saber", key=f"as_intent_txt_{i}",
                              placeholder="ex.: queria saber por onde o gol saiu e quem falhou na marcação")
@@ -74,11 +84,12 @@ def _intent_box(i: int, brain: dict, question: str) -> None:
                 ans = None
             if ans:
                 st.markdown(ans["markdown"])
-                st.caption(f"🧭 Respondido como: {INTENT.INTENTS.get(ans['intent'], ans['intent'])}")
+                st.caption(f"🧭 Respondido como: {labels.get(ans['intent'], ans['intent'])}")
             else:
                 st.caption("Não consegui responder essa leitura com os números deste jogo.")
         if b2.button("Ensinar a IA", key=f"as_intent_btn_{i}"):
-            INTENT.add_example(question, new)
+            if new in INTENT.INTENTS:                     # leitura de cenário não é classe do classificador
+                INTENT.add_example(question, new)
             st.session_state[flag] = True
             st.rerun(scope="fragment")
 
@@ -189,7 +200,7 @@ def _answer(question: str, current_context, use_llm: bool):
             res["report_markdown"] = brained["markdown"]
             res["engine_used"] = f"IA DO LABORATÓRIO (cérebro: {brained['intent']})"
             res["lab_ai"] = {"direct": brained["intent"], "n_facts": 0}
-            res["brain"] = {k: brained[k] for k in ("intent", "confianca", "probs", "team")}
+            res["brain"] = {k: brained.get(k) for k in ("intent", "confianca", "probs", "team", "fidelidade", "alternativas")}
             st.session_state["brain_mem"] = {"intent": brained["intent"] if brained["intent"] != "veredito"
                                              else (mem.get("intent") or "veredito"),
                                              "team": brained["team"], "match_id": ctx.match_id}
@@ -252,6 +263,28 @@ def _answer(question: str, current_context, use_llm: bool):
                     fh.write(traceback.format_exc()[-2000:] + "\n")
             except Exception:
                 pass
+    # rodada 27t: o JUIZ confere se a resposta final cobre o que foi perguntado; se cobre mal, o cérebro tenta de novo
+    # sem limite de confiança (várias leituras) e fica a mais fiel
+    if not match_only and st.session_state.get("lab_ai_on", True):
+        try:
+            from src.intelligence.lab_ai import answer_judge as J
+            from src.intelligence.lab_ai import brain as BRAIN
+            from src.ui.names import pt as _ptj
+
+            fid0 = J.score(question, res.get("report_markdown") or "")
+            res["fidelidade"] = round(fid0, 2)
+            if fid0 < .5 and brained is None:
+                alt = BRAIN.respond(question, meta, ctx.df, ctx.bundle.boxscore, ctx.target_team, db=get_service().db,
+                                    pt=_ptj, min_conf=0.0)
+                if alt is not None and (alt.get("fidelidade") or 0) > fid0 + .15:
+                    res["report_markdown"] = alt["markdown"]
+                    res["engine_used"] = f"IA DO LABORATÓRIO (cérebro, 2ª leitura: {alt['intent']})"
+                    res["brain"] = {k: alt.get(k) for k in ("intent", "confianca", "probs", "team", "fidelidade", "alternativas")}
+                    res["fidelidade"] = alt.get("fidelidade")
+            prev = [h.get("a") or "" for h in hist[-6:]]
+            res["report_markdown"] = J.dedupe(res.get("report_markdown") or "", prev)   # sem blocos repetidos
+        except Exception as exc:                           # noqa: BLE001
+            res["lab_ai_error"] = f"{type(exc).__name__}: {exc}"
     # rodada 27p: de onde vêm os números da resposta FINAL (o verificador confere a resposta do analista clássico;
     # quando a IA do laboratório substitui o texto, os números saem direto dos dados do jogo pelo motor dela)
     if "IA DO LABORATÓRIO" in str(res.get("engine_used", "")) and res.get("guard_status") != "falhou":

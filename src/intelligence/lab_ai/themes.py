@@ -588,12 +588,15 @@ def h_data_limits(g: Game, q: str, team: str, memory) -> Optional[str]:
         nums.append("Dá para analisar com número: " + ", ".join(have[:12]))
     if miss:
         nums.append("Não dá (a fonte não traz): " + ", ".join(miss[:12]))
-    reading = ["FATO = número da fonte (placar, chutes, passes); DERIVADO = calculado aqui a partir dos lances (xG por "
-               "corredor, PPDA, recuperação → chute); INTERPRETAÇÃO = leitura tática desses números; HIPÓTESE = o que "
-               "exigiria vídeo ou tracking (altura exata da linha, distâncias entre setores, intenção do técnico)."]
+    deriv = ("calculado aqui a partir dos lances (xG por corredor, PPDA, recuperação → chute)" if g.has_events else
+             "contas simples sobre os totais da fonte (xG por chute, xG por 100 passes, % de acerto) — sem lances, nada "
+             "de corredor por ação, PPDA real ou recuperação → chute")
+    reading = [f"FATO = número da fonte (placar, chutes, passes); DERIVADO = {deriv}; INTERPRETAÇÃO = leitura tática "
+               "desses números; HIPÓTESE = o que exigiria vídeo ou tracking (altura exata da linha, distâncias entre "
+               "setores, intenção do técnico)."]
     if not g.has_events:
-        reading.append("Com o mapa completo de lances daria para medir corredores, pressão por zona e origem de cada "
-                       "chance — hoje a resposta usa só os totais.")
+        reading.append("Para confirmar no vídeo: de onde nasceu cada chance (transição × ataque posicional), quem saiu "
+                       "da posição em cada gol sofrido, a altura do bloco e os gatilhos de pressão.")
     return _block(direct, nums, reading, None)
 
 

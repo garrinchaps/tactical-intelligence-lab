@@ -428,8 +428,9 @@ def weak_defense(g: Game, team: str) -> Tuple[List[str], List[str], List[str]]:
         if sh.get("situacoes"):
             nums.append("De onde vieram as finalizações contra: " + ", ".join(f"{k} {v}" for k, v in sh["situacoes"].items()))
         if sh["n"] and sh["centro"] / sh["n"] >= .35:
-            reading.append(f"O miolo da área de {g.pt(team)} ficou exposto: {sh['centro']} de {sh['n']} chutes saíram "
-                           f"do meio da área — zagueiros e volantes não fecharam o corredor central.")
+            reading.append(f"Sinal de espaço no miolo da área de {g.pt(team)}: {sh['centro']} de {sh['n']} chutes saíram "
+                           f"do meio da área. Pode ser zagueiros/volantes sem fechar o corredor, mas também rebote, "
+                           f"transição ou boa movimentação do atacante — sem lances não dá para separar (indício, não prova).")
             how.append("Atacar por dentro: passe vertical para o atacante entre os zagueiros e chegada do meia na meia-lua.")
     sides = _attack_sides(g, o)
     if not sides and g.has_events and g.shots is not None and not g.shots.empty:   # rodada 27o: corredor pelos lances
@@ -1295,8 +1296,9 @@ def h_adjust(g: Game, q: str, team: str, memory) -> Optional[str]:
         mine, theirs = w.get(t) or {}, w.get(o) or {}
         tips = []
         if theirs.get("xg", 0) > mine.get("xg", 0) + .3 or theirs.get("chutes", 0) > mine.get("chutes", 0) + 2:
-            tips.append(f"fechar o meio e baixar o bloco 5 m: {g.pt(o)} chutou {fmt(theirs.get('chutes'), 0)} vezes "
-                        f"(xG {fmt(theirs.get('xg'))}) {label}")
+            tips.append(f"proteger a entrada da área e encurtar o espaço entre meio e defesa: {g.pt(o)} chutou "
+                        f"{fmt(theirs.get('chutes'), 0)} vezes (xG {fmt(theirs.get('xg'))}) {label} (a altura exata do bloco "
+                        f"não é medida)")
         if mine.get("chutes", 0) <= 2:
             tips.append(f"criar mais: só {fmt(mine.get('chutes'), 0)} chute(s) {label} — um meia a mais na área e "
                         f"cruzamento rasteiro para trás")
@@ -1308,8 +1310,14 @@ def h_adjust(g: Game, q: str, team: str, memory) -> Optional[str]:
             tips.append(f"usar as trocas que sobravam ({5 - len(tired)}) em quem já estava cansado, de preferência nos "
                         f"lados (onde mais se corre)")
         lead = (g.goals(t) or 0) - (g.goals(o) or 0)
-        if not tips:
-            tips.append("manter o plano — os números do trecho foram equilibrados")
+        if not tips:                                     # rodada 27t: "equilibrado" só quando os números são parecidos
+            mc, tc = mine.get("chutes", 0) or 0, theirs.get("chutes", 0) or 0
+            mx, tx = mine.get("xg", 0) or 0, theirs.get("xg", 0) or 0
+            if mc >= tc + 3 or mx >= tx + .3:
+                tips.append(f"manter a proposta que funcionou {label} ({fmt(mc, 0)} chutes, xG {fmt(mx)} × {fmt(tc, 0)} e "
+                            f"{fmt(tx)}) e só ajustar a execução — atenção ao contra-ataque se o rival subir")
+            else:
+                tips.append("manter o plano — os números do trecho foram parecidos para os dois")
         plans.append(f"**{g.pt(t)}:** " + "; ".join(tips) + ".")
     direct = f"{label}, o ajuste mais claro: " + re.sub(r"\*\*[^*]+\*\*\s*", "", plans[0]).split(";")[0].rstrip(".") + "."
     md = _block(direct, nums, [])
@@ -1326,6 +1334,9 @@ STAT_COLS = [  # padrão da pergunta, coluna, rótulo, maior = "mais"
     (r"\bxg\b|gols? esperad", "xg", "xG"),
     (r"driblou|dribles?", "dribbles_succeeded", "dribles certos"),
     (r"desarm", "matchstats.headers.tackles", "desarmes"),
+    (r"(rasg|quebr)\w* (as |a )?linhas?|passes? verticais", "line_breaking_passes", "passes que quebram linhas"),
+    (r"terco final", "passes_into_final_third", "passes para o terço final"),
+    (r"chances? criad|passes? (para|de) finaliza|passes? decisiv|passes?[- ]chave", "chances_created", "passes para finalização"),
     (r"intercept", "interceptions", "interceptações"),
     (r"recuper", "recoveries", "recuperações"),
     (r"cri\w* (mais )?(chances?|perigo|jogadas?)|passes? (decisivos?|para finaliza)|assist", "chances_created",
@@ -1370,7 +1381,8 @@ def h_stat_rank(g: Game, q: str, team: str, memory) -> Optional[str]:
             else ""
     rows = [f"{r.player} ({g.pt(r.team)}) — {fmt(r.v, 2 if col == 'xg' else 0)} {lab} em {fmt(r.minutes, 0)} min{_acc(r)}"
             for r in t.itertuples()]
-    per90 = (f" ({fmt(90 * top['v'] / top['minutes'], 1)} por 90 min)" if _f(top.get("minutes")) else "")
+    per90 = (f" ({fmt(90 * top['v'] / top['minutes'], 1)} por 90 min)" if (_f(top.get("minutes")) or 0) >= 30 else
+             (f" em só {fmt(top['minutes'], 0)} min (pouco tempo: taxa por 90 seria enganosa)" if _f(top.get("minutes")) else ""))
     direct = (f"quem {'menos' if least else 'mais'} teve {lab} foi **{top['player']}** ({g.pt(top['team'])}): "
               f"{fmt(top['v'], 2 if col == 'xg' else 0)}{per90}.")
     reading = []
@@ -1480,12 +1492,27 @@ def respond_cached(question: str, match_id: Any, force_intent: Optional[str] = N
 
 def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=None, pt: Callable[[str], str] = lambda x: x,
             memory: Optional[Dict[str, Any]] = None, min_conf: float = MIN_CONF, force_intent: Optional[str] = None,
-            _game: Optional[Game] = None) -> Optional[Dict[str, Any]]:
+            _game: Optional[Game] = None, _split_done: bool = False) -> Optional[Dict[str, Any]]:
     """Resposta do cérebro ou None (intenção incerta, tipo que outro motor resolve, ou o jogo não tem os números).
     Rodada 27o: monta o jogo ANTES de classificar — os nomes do jogo viram marcadores (xtimex/xjogadorx/xtecnicox)."""
     g = _game if _game is not None else _game_memo(meta, df, box, db, pt)
     if not g.teams:
         return None
+    if force_intent and str(force_intent).startswith("cenario:"):     # rodada 27t: leitura de cenário escolhida
+        from src.intelligence.lab_ai import scenarios as SC
+
+        fn = SC.handler_by_name(force_intent)
+        team = pick_team(g, question, focus, memory, "loser")
+        try:
+            md = fn(g, question, team, memory) if fn else None
+        except Exception as exc:                           # noqa: BLE001
+            R._log_error("cerebro_forcado_" + force_intent, exc)
+            md = None
+        if not md:
+            return None
+        src = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
+        return {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": force_intent, "confianca": 1.0,
+                "team": team, "probs": {}}
     if force_intent:                                       # rodada 27r: interpretação escolhida pelo usuário
         h = HANDLERS.get(force_intent)
         if h is None:
@@ -1504,11 +1531,29 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
         return {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": force_intent, "confianca": 1.0,
                 "team": team, "probs": {}}
     teams = list(g.teams) + [pt(t) for t in g.teams]
-    # rodada 27r: perguntas de CENÁRIO (quem marcou X, substituto de X, marcação individual, quem poderia entrar)
+    from src.intelligence.lab_ai import answer_judge as J
+
+    # rodada 27t: duas perguntas na mesma mensagem ("quem fez mais desarmes? e passes que rasgam linhas?") → uma cada
+    if not _split_done:
+        parts = split_questions(question)
+        if len(parts) >= 2:
+            outs = [respond(p_, meta, df, box, focus, db, pt, memory, min_conf, None, g, _split_done=True) for p_ in parts]
+            outs = [o for o in outs if o]
+            if len(outs) == len(parts):
+                md = "\n\n---\n\n".join(f"**{i}. {parts[i - 1].strip().rstrip('?')}?**\n\n" +
+                                          re.sub(r"\n\n_Fonte:[^\n]*_$", "", o["markdown"]) for i, o in enumerate(outs, 1))
+                src = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
+                return {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": "+".join(o["intent"] for o in outs),
+                        "confianca": min(o["confianca"] for o in outs), "team": outs[0]["team"], "probs": {},
+                        "fidelidade": min(o.get("fidelidade", 0) for o in outs)}
+    names = J.cited_names(question, g)
+    # rodada 27r/27t: TODAS as leituras de cenário que casam viram candidatas; o juiz escolhe a mais fiel à pergunta
+    scen = None
     try:
         from src.intelligence.lab_ai import scenarios as SC
 
-        for hit in SC.routes(question):
+        cands = []
+        for hit in SC.routes(question)[:6]:
             team0 = pick_team(g, question, focus, memory, "loser")
             try:
                 md0 = hit[1](g, question, team0, memory)
@@ -1516,49 +1561,88 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
                 R._log_error("cerebro_cenario_" + hit[0], exc)
                 md0 = None
             if md0:
-                src0 = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
-                return {"markdown": md0 + f"\n\n_Fonte: {src0}; {g.score()}._", "intent": "cenario:" + hit[0],
-                        "confianca": 1.0, "team": team0, "probs": {}}
+                cands.append(("cenario:" + hit[0], md0, team0))
+        if cands:
+            b = J.best(question, [(c[0], c[1]) for c in cands], names)
+            team0 = next(c[2] for c in cands if c[0] == b[0])
+            scen = (b, team0, [c[0] for c in cands])
     except Exception as exc:                                 # noqa: BLE001
         R._log_error("cerebro_cenario", exc)
+    src0 = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
+    if scen and scen[0][0] == "cenario:h_stat_rank":       # o ranking por jogador É a intenção "estatistica"
+        scen = ((("estatistica",) + scen[0][1:]), scen[1], scen[2])
+    if scen and scen[0][2] >= .5:
+        (lab, md0, fid), team0, alts = scen
+        return {"markdown": md0 + f"\n\n_Fonte: {src0}; {g.score()}._", "intent": lab, "confianca": 1.0,
+                "team": team0, "probs": {}, "fidelidade": round(fid, 2), "alternativas": alts}
+    cls = _classified(question, meta, g, focus, db, pt, memory, min_conf, J, names)
+    if scen and (cls is None or scen[0][2] >= (cls.get("fidelidade") or 0)):
+        (lab, md0, fid), team0, alts = scen
+        return {"markdown": md0 + f"\n\n_Fonte: {src0}; {g.score()}._", "intent": lab, "confianca": 1.0,
+                "team": team0, "probs": {}, "fidelidade": round(fid, 2), "alternativas": alts}
+    return cls
+
+
+def split_questions(question: str) -> List[str]:
+    """Separa '…? …?' em perguntas; a 2ª curta ('e passes que rasgam linhas?') herda o começo da 1ª ('quem fez mais')."""
+    parts = [p.strip() for p in re.split(r"\?\s+", question.strip()) if len(p.strip().split()) >= 2]
+    if len(parts) < 2:
+        return []
+    out = [parts[0]]
+    head = re.match(r"^((quem|qual|quais|que|quanto)\w*( (foi|teve|fez|deu|time|equipe|jogador))?( o| a| os| as)?( mais| menos)?)",
+                    _fold(parts[0]))
+    for p in parts[1:]:
+        fp = _fold(p)
+        if re.match(r"^e (o|a|os|as )?\w", fp) and len(fp.split()) <= 6 and head:
+            p = head.group(1) + " " + re.sub(r"^e\s+", "", p, flags=re.I)
+        out.append(p)
+    return out
+
+
+def _classified(question, meta, g, focus, db, pt, memory, min_conf, J, names):
+    """Intenção pelo classificador (Naive Bayes / rede). Rodada 27t: as 3 leituras mais prováveis viram candidatas e o
+    juiz escolhe a mais fiel; abaixo da confiança mínima só responde se a fidelidade à pergunta for alta (≥ 0,6)."""
+    teams = list(g.teams) + [pt(t) for t in g.teams]
     y, p, probs = INTENT.classify(question, teams, all_names(g), coaches(g))
-    if y and y not in SKIP and p < min_conf:
-        # rodada 27q: dividida entre dois TEMAS vizinhos (ex.: pressão × transição) com as duas leituras somando ≥ 65%
-        # → responde pelos dois (abaixo), em vez de passar a pergunta adiante
-        r2 = sorted(probs.items(), key=lambda kv: -kv[1])[:2]
+    if not y or y in SKIP:
+        return None
+    ranked = [(k, v) for k, v in sorted(probs.items(), key=lambda kv: -kv[1]) if k not in SKIP and k in HANDLERS]
+    tries = [k for k, v in ranked[:3] if v >= .12] or [y]
+    cands = []
+    for yy in tries:
+        team = pick_team(g, question, focus, memory, DEFAULT_TEAM.get(yy, "loser"))
+        h = HANDLERS.get(yy)
+        try:
+            md = h(g, question, team, memory, db=db) if h is h_coach else h(g, question, team, memory)
+        except Exception as exc:
+            R._log_error("cerebro_" + yy, exc)
+            md = None
+        if md:
+            cands.append((yy, md, team))
+    if not cands:
+        if p >= min_conf and y in TEAM_INTENTS:
+            team = pick_team(g, question, focus, memory, DEFAULT_TEAM.get(y, "loser"))
+            sc = R.scenario(g)                # sem o número específico: cenário + veredito, nunca a tabela genérica
+            md = ((sc + "\n\n") if sc else "") + verdict(g, team) + \
+                f"\n\n_Não achei os números específicos dessa pergunta neste jogo ({meta.get('data_source') or 'fonte'})._"
+            cands = [(y, md, team)]
+        else:
+            return None
+    lab, md, fid = J.best(question, [(c[0], c[1]) for c in cands], names)
+    team = next(c[2] for c in cands if c[0] == lab)
+    pl = probs.get(lab, p)
+    if p < min_conf and not (fid >= .6 and pl >= .2):
+        r2 = ranked[:2]                                    # rodada 27q: dividida entre dois temas vizinhos
         if not (len(r2) == 2 and p >= .3 and r2[0][0] in COMBINABLE and r2[1][0] in COMBINABLE
                 and r2[0][1] + r2[1][1] >= .65):
             return None
-    if not y or y in SKIP:
-        return None
-    team = pick_team(g, question, focus, memory, DEFAULT_TEAM.get(y, "loser"))
-    h = HANDLERS.get(y)
-    if h is None:
-        return None
-    try:
-        md = h(g, question, team, memory, db=db) if h is h_coach else h(g, question, team, memory)
-    except Exception as exc:
-        R._log_error("cerebro_" + y, exc)
-        md = None
-    if not md and y in TEAM_INTENTS:
-        sc = R.scenario(g)                    # sem o número específico: cenário + veredito, nunca a tabela genérica
-        md = ((sc + "\n\n") if sc else "") + verdict(g, team) + \
-            f"\n\n_Não achei os números específicos dessa pergunta neste jogo ({meta.get('data_source') or 'fonte'})._"
-    if not md:
-        return None
-    # rodada 27q: rede dividida entre dois temas vizinhos (ex.: "criação" × "construção") → a resposta cobre os dois
-    ranked = sorted(probs.items(), key=lambda kv: -kv[1])
-    if len(ranked) > 1:
-        y2, p2 = ranked[1]
-        if y in COMBINABLE and y2 in COMBINABLE and y2 != y and p2 >= .2 and p - p2 < .35:
-            h2 = HANDLERS.get(y2)
-            try:
-                md2 = h2(g, question, team, memory) if h2 else None
-            except Exception as exc:                 # noqa: BLE001
-                R._log_error("cerebro_" + y2, exc)
-                md2 = None
-            if md2:
-                md += f"\n\n---\n\n#### Também ligado à pergunta: {INTENT.INTENTS.get(y2, y2).lower()}\n\n{md2}"
+    # rodada 27q: tema vizinho só entra se cobrir algo que a 1ª leitura não cobriu (rodada 27t: sem blocos repetidos)
+    other = [c for c in cands if c[0] != lab and lab in COMBINABLE and c[0] in COMBINABLE and probs.get(c[0], 0) >= .2]
+    for yy, md2, _ in other[:1]:
+        if J.score(question, md + "\n\n" + md2, names) > fid + .08:
+            md += f"\n\n---\n\n#### Também ligado à pergunta: {INTENT.INTENTS.get(yy, yy).lower()}\n\n{md2}"
+            fid = J.score(question, md, names)
     src = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
-    return {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": y, "confianca": round(p, 3), "team": team,
-            "probs": {k: round(v, 3) for k, v in sorted(probs.items(), key=lambda kv: -kv[1])[:3]}}
+    return {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": lab, "confianca": round(pl, 3), "team": team,
+            "probs": {k: round(v, 3) for k, v in sorted(probs.items(), key=lambda kv: -kv[1])[:3]},
+            "fidelidade": round(fid, 2)}

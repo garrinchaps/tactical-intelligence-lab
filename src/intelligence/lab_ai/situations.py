@@ -325,7 +325,8 @@ DEF_INFL = re.compile(r"influente\w* (defensivamente|na defesa|sem a bola|na mar
                       r"destaque (defensivo|na defesa|da defesa)|melhor (defensor|marcador|na defesa|na marcacao|defensivamente)|"
                       r"quem (mais )?(defendeu|desarmou|roubou (mais )?bola|interceptou|recuperou (mais )?bola)|"
                       r"quem (foi )?(o )?(muro|paredao|xerife)|defensivamente (foi|quem)|(jogador|atleta) .{0,30}defensivamente|"
-                      r"melhor atuacao defensiva|quem segurou a defesa")
+                      r"melhor atuacao defensiva|quem segurou a defesa|acoes defensivas|eficiencia defensiva|"
+                      r"(mais )?eficientes? (na defesa|defensivamente)")
 
 DEF_PARTS = [  # (rótulo, colunas candidatas, peso)
     ("desarmes", ("matchstats.headers.tackles", "tackles", "desarmes"), 1.0),
@@ -341,6 +342,8 @@ DEF_PARTS = [  # (rótulo, colunas candidatas, peso)
 def h_def_influence(g: Game, q: str, team: str, memory) -> Optional[str]:
     from src.intelligence.lab_ai.brain import _players
 
+    if re.search(r"\bsetor|linha (defensiva|de)", _fold(q)):
+        return None                                          # "qual setor…" é outra leitura (analyst_plus.h_sector_difficulty)
     p = _players(g)
     if p.empty or not any(has_col(p, *c) for _, c, _ in DEF_PARTS):
         return None
@@ -365,6 +368,15 @@ def h_def_influence(g: Game, q: str, team: str, memory) -> Optional[str]:
                     f"{int(_f(r.minutes) or 0)} min) — " + ", ".join(bits[:6]))
     best = top.iloc[0]
     reading = []
+    if re.search(r"efici", _fold(q)) and has_col(p, "duel_won"):       # rodada 27t: volume × eficiência
+        dw, dl = col(p, "duel_won"), col(p, "duel_lost")
+        eff = (dw / (dw + dl).where(dw + dl >= 5)).dropna()
+        if not eff.empty:
+            e = p.loc[eff.sort_values(ascending=False).index[:3]]
+            reading.append("Mais EFICIENTES (duelos ganhos ÷ disputados, mínimo 5): " + "; ".join(
+                f"{r.player} {int(col(e, 'duel_won')[i])}/{int(col(e, 'duel_won')[i] + col(e, 'duel_lost')[i])} "
+                f"({100 * eff[i]:.0f}%)" for i, r in e.iterrows()) + ". Volume alto pode ser só porque o time foi muito "
+                "atacado por ali; eficiência mostra quem ganhou o que disputou.")
     if len(top) > 1:
         reading.append(f"{best.player} somou mais ações defensivas úteis e foi pouco superado no 1 contra 1 — "
                        f"índice {fmt(best._idx, 1)} × {fmt(top.iloc[1]._idx, 1)} do segundo ({top.iloc[1].player}).")

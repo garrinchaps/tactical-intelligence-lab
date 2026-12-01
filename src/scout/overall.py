@@ -881,8 +881,35 @@ def finalize_overall(u: pd.DataFrame, calibrate_now: bool = True, reference: Opt
     if recompute_potential:
         out = _recompute_potential(out)
     out = anchor_to_references(out, potential=recompute_potential)
+    out = form_adjust(out)
     if report:
         save_report(out, report)
+    return out
+
+
+def form_adjust(u: pd.DataFrame, max_down: float = 3.0, max_up: float = 2.0) -> pd.DataFrame:
+    """Rodada 27t — a FASE ATUAL mexe na nota (um pouco): média das notas dos últimos 5 jogos × média dos 12 meses.
+    Dois meses muito ruins tiram até 3 pontos, muito bons dão até 2 — vale também para quem está ancorado na lista de
+    referência (o ajuste entra DEPOIS da âncora). Só com 3+ jogos recentes e último jogo nos 90 dias do último jogo da
+    base (forma antiga não é forma). Nota da FotMob: ~6,5 é jogo comum; 1 ponto de diferença é muito."""
+    if "qualidade" not in u or "forma_5" not in u:
+        return u
+    out = u.copy()
+    forms = out["forma_5"].map(lambda v: [float(x) for x in v] if isinstance(v, (list, tuple)) else [])
+    n = forms.map(len)
+    mean5 = forms.map(lambda v: float(np.mean(v)) if v else np.nan)
+    base = _col(out, "rating_12m")
+    last = pd.to_datetime(out.get("ultimo_jogo"), errors="coerce")
+    ref = last.max() if last.notna().any() else pd.NaT
+    recent = (ref - last).dt.days.le(90) if pd.notna(ref) else pd.Series(False, index=out.index)
+    delta = (mean5 - base).where((n >= 3) & recent & base.notna())
+    adj = (1.6 * delta * (n.clip(upper=5) / 5)).clip(-max_down, max_up).fillna(0).round(1)
+    q = pd.to_numeric(out["qualidade"], errors="coerce")
+    out["ajuste_forma"] = adj.where(q.notna())
+    out["qualidade"] = (q + adj).clip(lower=1, upper=99).round().where(q.notna())
+    if "potencial" in out:
+        pot = pd.to_numeric(out["potencial"], errors="coerce")
+        out["potencial"] = np.fmax(pot, out["qualidade"]).where(pot.notna() | out["qualidade"].notna())
     return out
 
 
