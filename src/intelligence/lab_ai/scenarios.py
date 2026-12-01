@@ -289,21 +289,30 @@ def h_bench(g: Game, q: str, team: str, memory) -> Optional[str]:
     if p.empty:
         return None
     teams = named_teams(g, q) or list(g.teams)
+    # rodada 27s: setor pela POSIÇÃO da escalação (jogo só com estatísticas não traz 'setor'); goleiro fora
+    from src.intelligence.lab_ai.situations import positions, setor_of
+
+    pos = positions(g)
+    sect = [str(r.get("setor") or "") or setor_of(pos.get((r["team"], r["player"]), "")) for _, r in p.iterrows()]
+    p = p.assign(setor=sect)
     prof = _profile(p)
     blocks = []
     for t in teams:
         tp = p[p["team"] == t]
-        starters = tp[(pd.to_numeric(tp["minutes"], errors="coerce") >= 60)
-                      & tp.get("setor", pd.Series("", index=tp.index)).astype(str).ne("goleiro")].sort_values("rating").head(2)
-        subs = tp[pd.to_numeric(tp["minutes"], errors="coerce") < 60]
+        mins = pd.to_numeric(tp["minutes"], errors="coerce")
+        starters = tp[(mins >= 60) & tp["setor"].astype(str).ne("goleiro")].sort_values("rating").head(2)
+        subs = tp[(mins > 0) & (mins < 60) & tp["setor"].astype(str).ne("goleiro")]
         if starters.empty or subs.empty:
             continue
-        lines = []
+        lines, used = [], set()
         for i, r in starters.iterrows():
             setor = str(r.get("setor") or "")
             rel = SETOR_FEATS.get(setor, [k for k, _ in FEATS])
             weak = [lab for k, lab in FEATS if k in rel and k in prof and prof.loc[i, k] <= prof[k].quantile(.25)][:2]
-            same = [j for j in subs.index if str(p.at[j, "setor"] if "setor" in p else "") == setor] or list(subs.index)
+            same = [j for j in subs.index if str(p.at[j, "setor"]) == setor and p.at[j, "player"] not in used] or \
+                [j for j in subs.index if p.at[j, "player"] not in used]
+            if not same:
+                continue
             sims = _similar(p, i, same)
             # melhor alternativa: parecido na função E melhor no ponto fraco
             best = None
@@ -314,6 +323,7 @@ def h_bench(g: Game, q: str, team: str, memory) -> Optional[str]:
                 if best is None or sc > best[1]:
                     best = (name, sc, gain)
             if best:
+                used.add(best[0])
                 lines.append(f"{r['player']} (nota {fmt(r['rating'], 1)}; fraco em {', '.join(weak) or '—'}) → "
                              f"**{best[0]}**" + (" — melhor justamente no que faltava" if best[2] else " — perfil mais próximo"))
         if lines:
@@ -329,9 +339,14 @@ def h_bench(g: Game, q: str, team: str, memory) -> Optional[str]:
 OVERRIDES = [(WHO_MARKED, h_who_marked), (MAN_MARK, h_man_marking), (REPLACE, h_replacement), (BENCH, h_bench)]
 
 
-def route(question: str) -> Optional[Tuple[str, object]]:
+def routes(question: str) -> List[Tuple[str, object]]:
+    """Rodada 27s: TODAS as leituras de cenário que casam com a pergunta (a primeira que tiver números responde)."""
+    from src.intelligence.lab_ai import situations as ST
+
     fq = _fold(question)
-    for rx, fn in OVERRIDES:
-        if rx.search(fq):
-            return fn.__name__, fn
-    return None
+    return [(fn.__name__, fn) for rx, fn in ST.OVERRIDES + OVERRIDES if rx.search(fq)]
+
+
+def route(question: str) -> Optional[Tuple[str, object]]:
+    r = routes(question)
+    return r[0] if r else None

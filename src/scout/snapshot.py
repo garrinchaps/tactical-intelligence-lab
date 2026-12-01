@@ -21,7 +21,8 @@ from typing import Any, Dict, Optional
 import numpy as np
 import pandas as pd
 
-SNAP_PATH = Path("data/processed/scout_universe_v30.pkl")   # v30 (r27r): notas do Brasil revisadas, cadastros antigos fora
+SNAP_PATH = Path("data/processed/scout_universe_v31.pkl")   # v31 (r27s): elenco FotMob por nome+clube (coluna name), lesão longa
+V30 = Path("data/processed/scout_universe_v30.pkl")
 V29 = Path("data/processed/scout_universe_v29.pkl")
 V28 = Path("data/processed/scout_universe_v28.pkl")
 V27 = Path("data/processed/scout_universe_v27.pkl")
@@ -31,7 +32,7 @@ V24 = Path("data/processed/scout_universe_v24.pkl")
 V23 = Path("data/processed/scout_universe_v23.pkl")
 V22 = Path("data/processed/scout_universe_v22.pkl")
 META_PATH = Path("data/processed/scout_universe_v9.json")
-OLD_SNAPS = [V29, V28, V27, V26, V25, V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
+OLD_SNAPS = [V30, V29, V28, V27, V26, V25, V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
              Path("data/processed/scout_universe.pkl")]
 
 

@@ -544,8 +544,44 @@ def _preview(match_id: int, league: str, names: tuple) -> Dict[str, Any]:
         return {}
 
 
-def _xi_cards(xi: List[Dict[str, Any]], color: str) -> None:
+@st.cache_data(show_spinner=False, ttl=6 * 3600, max_entries=512)
+def _scout_fase(name: str, team: str, _v: str = "") -> Any:
+    """Rodada 27r — a MESMA fase da página do jogador: média da nota 3.0 dos últimos 5 jogos com números por jogador."""
+    try:
+        from src.analytics.rating_box import player_form
+        from src.ui.context import get_service
+
+        f = player_form(get_service().db, [name], n=5, team_names=[team] if team else None)
+        col = next((c for c in ("nota", "nota_3", "score") if c in f), None) if f is not None and not f.empty else None
+        if col:
+            v = pd.to_numeric(f[col], errors="coerce").dropna().head(5)
+            return round(float(v.mean()), 1) if len(v) else None
+    except Exception:
+        return None
+    return None
+
+
+def _scout_numbers(p: Dict[str, Any], team: str) -> Dict[str, Any]:
+    """Overall (0–100) e fase do Scout para o cartão — antes eram as notas internas da Escalação (0–10)."""
+    out = dict(p)
+    try:
+        from src.data_lake.ids import player_core
+        from src.scout import snapshot as S
+
+        row = S.find_player(player_core(str(p.get("jogador"))), [str(p.get("jogador"))], team) or {}
+        q = pd.to_numeric(row.get("qualidade"), errors="coerce")
+        out["qualidade"] = int(round(float(q))) if pd.notna(q) else None
+        pot = pd.to_numeric(row.get("potencial"), errors="coerce")
+        out["potencial"] = int(round(float(pot))) if pd.notna(pot) else None
+    except Exception:
+        out["qualidade"] = None
+    out["fase"] = _scout_fase(str(p.get("jogador")), team)
+    return out
+
+
+def _xi_cards(xi: List[Dict[str, Any]], color: str, team: str = "") -> None:
     rows = []
+    xi = [_scout_numbers(p, team) if p.get("jogador") else p for p in (xi or [])]
     for p in sorted(xi, key=lambda q: -q["x"]):
         if not p.get("jogador"):
             continue
@@ -553,7 +589,8 @@ def _xi_cards(xi: List[Dict[str, Any]], color: str) -> None:
         chips = "".join(
             f'<span style="background:#111A2E;border:1px solid #1E2A44;border-radius:999px;padding:1px 8px;margin-left:6px;'
             f'font-size:.75rem;color:{c}">{lab} {v}</span>'
-            for lab, v, c in (("qualidade", p.get("qualidade"), "#22D3EE"), ("fase", p.get("fase"), "#A78BFA"),
+            for lab, v, c in (("overall", p.get("qualidade"), "#22D3EE"), ("potencial", p.get("potencial"), "#38BDF8"),
+                              ("fase", p.get("fase"), "#A78BFA"),
                               ("titular", f'{p.get("prob_titular")}%' if p.get("prob_titular") is not None else None, "#FBBF24"),
                               ("encaixe", p.get("encaixe"), "#22C55E")) if v is not None)
         d = p.get("destaques") or {}
@@ -856,7 +893,9 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
                 if len(dv):
                     st.markdown(f"**Nossas dúvidas ({len(dv)}):** " + _grouped(dv.itertuples(), "duvida"))
                 st.markdown("**Por que cada jogador nosso foi escolhido**")
-                _xi_cards(xm, "#22D3EE")
+                _xi_cards(xm, "#22D3EE", team)
+                st.caption("Overall e potencial = os do Scout (0–100); fase = nota média dos últimos 5 jogos com números "
+                           "por jogador (0–10, a mesma da página do jogador).")
             with c2:
                 st.markdown(f"#### 🔴 {rival} provável ({fr})")
                 out = b["jogadores"][b["jogadores"]["indisponivel"].astype(bool)] if not b["jogadores"].empty else b["jogadores"]
@@ -866,7 +905,7 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
                 if len(dv):
                     st.markdown(f"**Dúvidas ({len(dv)}):** " + _grouped(dv.itertuples(), "duvida"))
                 st.markdown("**Por que cada jogador do rival deve começar**")
-                _xi_cards(xr, "#EF4444")
+                _xi_cards(xr, "#EF4444", rival)
     with tabs[2]:
         if tabs[2].open is not False:          # rodada 27e: só a aba aberta é montada
             k1, k2 = st.columns(2)
@@ -1155,7 +1194,7 @@ def render(_ctx=None) -> None:
                     render_chart(_pitch(xi, plan, corr, f"{team} — {formation} ({mode.lower()})"), width="stretch")
                     if any(p.get("porque") for p in xi):
                         with st.expander("🧠 Por que cada jogador foi escolhido", expanded=True):
-                            _xi_cards(xi, "#22D3EE")
+                            _xi_cards(xi, "#22D3EE", team)
                     if plan:
                         st.caption("Marcas no campo (passe o mouse): E = explorar a fraqueza do rival · N = neutralizar a força "
                                    "dele · F = nossa força · C = cuidado com o nosso ponto fraco.")

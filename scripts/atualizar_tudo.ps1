@@ -54,7 +54,7 @@ try {
     Step "1. Código novo do GitHub" { git pull --ff-only }
     Step "2. Dependências (só quando o requirements.txt muda)" { & $py -m src.tools.passos --mudou requirements.txt; if ($LASTEXITCODE -eq 0 -or $Tudo) { & $py -m pip install -q -r requirements.txt } else { Write-Host "    pulado: requirements.txt igual"; $global:LASTEXITCODE = 0 } }
     Step "3. Limpeza (caches, fotografias antigas, registros grandes, temporários; banco otimizado sem apagar dados)" { & $py -m src.tools.limpeza } "limpeza" 24
-    Step "4. Índices de velocidade do banco (só cria os que faltam)" { & $py -m src.tools.criar_indices } "indices_r27l" 168
+    Step "4. Índices de velocidade do banco (só cria os que faltam)" { & $py -m src.tools.criar_indices } "indices_r27s" 168
     Step "5. Resultados dos dias que faltam + detalhes desses jogos" { & $py -c "from src.tools.sync_silencioso import catch_up; print(catch_up())" }
     if (-not $Rapido) {
         Step "6. Elencos (idade, país, valor) do Brasil (com estaduais e Série D) e da América do Sul" { & $py -m src.data_hub.sync --only fotmob_elencos --ligas brasil estaduais sulamericanas } "elencos_r27e" 168
@@ -68,7 +68,7 @@ try {
         Step "11. Rankings (avaliação de jogadores)" { & $py -m src.scout.evaluation } "rankings_r27c" 20
     }
     Step "11b. Assistente: refazer o entendimento das perguntas (intenções novas)" { & $py -m src.intelligence.lab_ai.intent_nn --treinar } "intencoes_r27r" 168
-    Step "12. Scout (overall, potencial, atributos)" { & $py -m src.scout.snapshot } "scout_v30" 6
+    Step "12. Scout (overall, potencial, atributos)" { & $py -m src.scout.snapshot } "scout_v31" 6
     Step "13. Cobertura do Scout por liga (docs\COBERTURA_SCOUT.md)" { & $py -m src.tools.cobertura_scout } "cobertura" 168
     Step "14. Tamanho que a base núcleo teria (só informa)" { & $py -m src.tools.publicar_nucleo --tamanho } "nucleo" 168
     Step "15. Atualização automática sem janela (ao ligar, a cada 3 h e às 6h) — agendada no fim para não disputar o banco" { powershell -ExecutionPolicy Bypass -File .\scripts\agendar_atualizacao.ps1 } "agendar" 168

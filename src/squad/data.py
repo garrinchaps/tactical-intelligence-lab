@@ -181,6 +181,23 @@ def moved_elsewhere(db, last_here: Dict[str, str], team_names: Sequence[str]) ->
     names = [n for n in last_here if n]
     if not names:
         return set()
+    import datetime as _dt
+
+    key = (_dt.date.today().isoformat(), str(getattr(db, "path", "")), tuple(sorted(team_names)),
+           tuple(sorted((n, str(last_here.get(n, ""))) for n in names)))
+    if key in _MOVED_MEMO:                                   # rodada 27s: mesma pergunta no mesmo dia = resposta pronta
+        return set(_MOVED_MEMO[key])
+    out = _moved_query(db, names, last_here, team_names)
+    if len(_MOVED_MEMO) > 64:
+        _MOVED_MEMO.clear()
+    _MOVED_MEMO[key] = frozenset(out)
+    return out
+
+
+_MOVED_MEMO: Dict[tuple, frozenset] = {}
+
+
+def _moved_query(db, names, last_here, team_names) -> set:
     out = set()
     for i in range(0, len(names), 400):
         chunk = names[i:i + 400]

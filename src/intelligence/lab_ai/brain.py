@@ -1468,22 +1468,53 @@ def _game_memo(meta: Dict[str, Any], df, box, db, pt) -> Game:
     return g
 
 
+def respond_cached(question: str, match_id: Any, force_intent: Optional[str] = None, pt: Callable[[str], str] = lambda x: x,
+                   memory: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """Rodada 27r — responde de novo SEM remontar o jogo (o "Era outra coisa?" do Assistente): usa o jogo guardado
+    pelo `_game_memo`. `force_intent` = a interpretação escolhida pelo usuário; sem ela, reinterpreta o texto."""
+    g = next((v for k, v in reversed(list(_GAMES.items())) if k[0] == match_id), None)
+    if g is None:
+        return None
+    return respond(question, g.meta, g.events, {}, db=None, pt=pt, memory=memory, force_intent=force_intent, _game=g)
+
+
 def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=None, pt: Callable[[str], str] = lambda x: x,
-            memory: Optional[Dict[str, Any]] = None, min_conf: float = MIN_CONF) -> Optional[Dict[str, Any]]:
+            memory: Optional[Dict[str, Any]] = None, min_conf: float = MIN_CONF, force_intent: Optional[str] = None,
+            _game: Optional[Game] = None) -> Optional[Dict[str, Any]]:
     """Resposta do cérebro ou None (intenção incerta, tipo que outro motor resolve, ou o jogo não tem os números).
     Rodada 27o: monta o jogo ANTES de classificar — os nomes do jogo viram marcadores (xtimex/xjogadorx/xtecnicox)."""
-    g = _game_memo(meta, df, box, db, pt)
+    g = _game if _game is not None else _game_memo(meta, df, box, db, pt)
     if not g.teams:
         return None
+    if force_intent:                                       # rodada 27r: interpretação escolhida pelo usuário
+        h = HANDLERS.get(force_intent)
+        if h is None:
+            return None
+        team = pick_team(g, question, focus, memory, DEFAULT_TEAM.get(force_intent, "loser"))
+        try:
+            md = h(g, question, team, memory, db=db) if h is h_coach else h(g, question, team, memory)
+        except Exception as exc:                           # noqa: BLE001
+            R._log_error("cerebro_forcado_" + force_intent, exc)
+            md = None
+        if not md:
+            sc = R.scenario(g)
+            md = ((sc + "\n\n") if sc else "") + verdict(g, team) + \
+                f"\n\n_Não achei números específicos para essa leitura neste jogo ({meta.get('data_source') or 'fonte'})._"
+        src = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
+        return {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": force_intent, "confianca": 1.0,
+                "team": team, "probs": {}}
     teams = list(g.teams) + [pt(t) for t in g.teams]
     # rodada 27r: perguntas de CENÁRIO (quem marcou X, substituto de X, marcação individual, quem poderia entrar)
     try:
         from src.intelligence.lab_ai import scenarios as SC
 
-        hit = SC.route(question)
-        if hit:
+        for hit in SC.routes(question):
             team0 = pick_team(g, question, focus, memory, "loser")
-            md0 = hit[1](g, question, team0, memory)
+            try:
+                md0 = hit[1](g, question, team0, memory)
+            except Exception as exc:                         # noqa: BLE001
+                R._log_error("cerebro_cenario_" + hit[0], exc)
+                md0 = None
             if md0:
                 src0 = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
                 return {"markdown": md0 + f"\n\n_Fonte: {src0}; {g.score()}._", "intent": "cenario:" + hit[0],

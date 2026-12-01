@@ -647,6 +647,18 @@ def _merge_roster(roster, _universe, team=None, version=""):
             r.loc[miss, "potencial_porque"] = "ESTIMADO pela idade e pela nota (atleta fora do universo do Scout)"
     except Exception:
         pass
+    # rodada 27r: dois nomes do elenco apontando para o MESMO atleta do Scout ("Bruno" e "Bruno Fuchs" no Palmeiras)
+    # aparecem uma vez só — fica o nome mais completo
+    try:
+        if "pid" in r:
+            pid = r["pid"].astype(str).where(r["pid"].notna(), "")
+            dup = pid.ne("") & pid.ne("nan") & pid.duplicated(keep=False)
+            if dup.any():
+                order = r.assign(_len=r["nome"].astype(str).str.len()).sort_values("_len", ascending=False)
+                keep = order[dup.reindex(order.index)].drop_duplicates(subset=["pid"]).index
+                r = r.drop(index=[i for i in r.index[dup] if i not in set(keep)])
+    except Exception:
+        pass
     return r
 
 

@@ -1178,6 +1178,33 @@ Rodada 27r (01/12/2026, 662 testes verdes) — transcript do Assistente, notas d
   seminário 26/32 intenções, 29–32 respostas específicas (números dos slides continuam os da prova original).
 - Não verificável daqui: notas reais e quem continua sem dados no PC (rodar `sem_dados` e mandar o resumo).
 
+Rodada 27s (01/12/2026, 670 testes verdes) — interpretação do Assistente (Fluminense × Cruzeiro), Escalação = Scout:
+- ✅ Assistente (`lab_ai/situations.py`, roda antes do classificador; `scenarios.routes` testa TODAS as leituras que casam e
+  a primeira com números responde): "onde ficou o buraco que permitiu o gol" (cada gol sofrido: minuto, autor, passe,
+  situação, lugar/distância, xG, setor da defesa e quem o fazia pela escalação; com lances, como começou a jogada);
+  "mais influente defensivamente" (índice: desarmes, interceptações, bloqueios, cortes, recuperações, aéreos, duelos −
+  driblado; goleiro fora); troca hipotética "se o X fosse titular, seria melhor que o Y?" (temporada × temporada pelo
+  Scout, nota 0–100, jogo só como contexto; sem a temporada de um deles diz que seria chute); time que NÃO jogou
+  ("o que o Internacional precisa para vencer o Cruzeiro" → avisa e explora o rival pelo que ele mostrou); "faz bem, mas
+  deixa de fazer" (ponto forte × preço: posse sem proteger a perda, posse sem profundidade, chute de longe, vive de
+  cruzamento, marca forte e faz falta, recupera e devolve, preciso mas pouco volume); "qual equipe deveria explorar os
+  escanteios" (duelos aéreos, xG de bola parada, cabeceios → recomendação e escanteio curto para o outro); "finalizar em
+  situação difícil para o goleiro" (de fora × dentro, bloqueados, no alvo, xGOT × xG, cabeceios); "a rede neural
+  analisou?" (sem lances: não, e por quê + maiores xG; com lances: ações avaliadas e quem gerou mais perigo).
+  "Quem deveria entrar": setor pela posição da escalação, goleiro fora, sem repetir o mesmo reserva.
+  "Era outra coisa?" embaixo de cada resposta: leituras ordenadas pela chance + "diga com suas palavras" → responde na
+  hora com a leitura escolhida (`brain.respond_cached`, `force_intent`) e ensina a IA.
+  Provas (base de dev): seminário igual antes/depois (29 específicas, 24/27 fatos); Croácia × Brasil 73,4%, 5/5 fatos.
+- ✅ Escalação: "Por que cada jogador foi escolhido" mostra overall/potencial do Scout e a fase = média das notas dos
+  últimos 5 jogos (a mesma régua do Scout; acabou a "qualidade 0–10" interna).
+- ✅ Scout: "Bruno" duplicado do Bruno Fuchs no elenco do Palmeiras (mesmo id → uma linha, nome mais longo); quem voltou
+  de lesão longa (120–300 min no ano, 1.500+ na temporada anterior, ≤ 31 anos — Paulinho) usa metade da temporada
+  anterior na nota e no teto; Diógenes 69. Zenit (Wendel, Nino, Sobolev, Luiz Henrique): o plano B do elenco FotMob
+  lia a coluna errada (`name`, não `player_name`) e falhava calado — corrigido em `engine.attach_roster_identity` e
+  `sem_dados`. Fotografia v31 (`scout_v31`).
+- ✅ Velocidade: índice `idx_lineups_player_team` (consulta "quem jogou por outro clube depois") + resposta guardada no
+  dia (`squad.data._MOVED_MEMO`); passo 4 `indices_r27s`.
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

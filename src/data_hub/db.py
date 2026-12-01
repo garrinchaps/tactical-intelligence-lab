@@ -158,6 +158,8 @@ SPEED_INDEXES = [
     ("idx_team_stats_team", "match_team_stats(team_name, match_id)"),
     # rodada 27l: a atualização do catálogo (jogos novos desde a última leitura) varria os 450 mil jogos
     ("idx_matches_synced", "matches(last_synced)"),
+    # rodada 27s: "quem jogou por outro clube depois" (Escalação) procurava cada nome e depois lia a linha inteira
+    ("idx_lineups_player_team", "match_lineups(player_name, team_name, match_id)"),
 ]
 
 

@@ -217,6 +217,7 @@ REFERENCE_TARGETS.update({
     "Gustavo Henrique|Santos": 75, "Otávio|Cruzeiro": 75, "Otávio Costa|Cruzeiro": 75, "Alysson|Aston Villa": 75,
     "Huguinho|Botafogo": 70, "Vitinho|Botafogo": 77.5, "Edenilson|Botafogo": 71,
     "Luiz Henrique|Zenit St Petersburg": 80, "Dodô|Fiorentina": 80,
+    "Diógenes": 69,                                  # rodada 27r (pedido: "uns 69 no mínimo")
 })
 POTENTIAL_TARGETS.update({
     "Danilo|Botafogo": 82, "Martinelli|Fluminense": 82, "Rodrigo Castillo|Fluminense": 77, "Hércules|Fluminense": 81,
@@ -422,6 +423,10 @@ def components(u: pd.DataFrame, reference: Optional[pd.DataFrame] = None) -> pd.
     # rodada 25b: a temporada anterior só ajuda quem JÁ VOLTOU a jogar (300+ min no ano). Antes ela fazia Benzema (160
     # min) e Luuk de Jong (39 min) parecerem titulares e irem para o topo da lista.
     m_eff = m12.where(m12 < 300, pd.concat([m12, .5 * prev], axis=1).max(axis=1))
+    # rodada 27r: titular que VOLTOU de lesão longa (Paulinho, Palmeiras: 193 min no ano, titular antes) — com 120+ min,
+    # 1.500+ na temporada anterior e até 31 anos, a temporada anterior também conta (veteranos como Benzema seguem fora)
+    back = (m12 >= 120) & (m12 < 300) & (prev >= 1500) & (_col(u, "idade").fillna(99) <= 31)
+    m_eff = m_eff.where(~back, pd.concat([m12, .5 * prev], axis=1).max(axis=1))
     d["_m"] = .35 + .65 * (m_eff / 1350).clip(0, 1)
     d["_avail"] = (m_eff / 1800).clip(0, 1)
     d["_age"] = _col(u, "idade")
@@ -1024,6 +1029,10 @@ def minutes_cap(u: pd.DataFrame) -> pd.Series:
     """Rodada 25b: teto pela minutagem do último ano — "não pode receber 91 com 120 minutos". 0–300 min → 72;
     cresce até 1.800 min, onde o teto some (99)."""
     m12 = _col(u, "minutos_12m").fillna(0)
+    # rodada 27r: quem voltou de lesão longa (ver components) usa metade da temporada anterior no teto
+    prev = _col(u, "minutos_temporada_anterior").fillna(0)
+    back = (m12 >= 120) & (m12 < 1800) & (prev >= 1500) & (_col(u, "idade").fillna(99) <= 31)
+    m12 = m12.where(~back, pd.concat([m12, .5 * prev], axis=1).max(axis=1))
     # rodada 27: com 90 minutos o teto era 72 (estaduais com 1 jogo apareciam com 70); agora 62 com 90 min, 66 com
     # 300, 75 com 900, 84 com 1.350 e some com 1.800 (temporada de titular)
     cap = np.interp(m12.values, [0, 90, 300, 600, 900, 1350, 1800], [58, 62, 66, 70, 75, 84, 99])

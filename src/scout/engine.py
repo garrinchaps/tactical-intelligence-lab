@@ -902,9 +902,9 @@ def attach_roster_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
         if "player_name" in ro:
             ro2 = ro.copy()
         else:
-            with db.connect() as conn:
-                ro2 = pd.read_sql_query("SELECT player_id, player_name, team, birth, country, market_value, height, "
-                                        "position, fetched_at FROM fotmob_rosters", conn)
+            with db.connect() as conn:            # a coluna do nome na tabela é "name"
+                ro2 = pd.read_sql_query("SELECT player_id, name AS player_name, team, birth, country, market_value, "
+                                        "height, position, fetched_at FROM fotmob_rosters", conn)
             ro2 = ro2.sort_values("fetched_at").drop_duplicates("player_id", keep="last")
         ro2["_k"] = ro2["player_name"].map(lambda n: player_core(_safe_str(n))) + "|" + \
             ro2["team"].map(lambda t: _club_qkey(team_core(_safe_str(t))))

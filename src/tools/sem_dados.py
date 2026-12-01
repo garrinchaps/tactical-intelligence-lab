@@ -105,7 +105,7 @@ def main() -> None:
     db = DataHubDB()
     try:
         with db.connect() as conn:
-            ro = pd.read_sql_query("SELECT player_id, player_name, team FROM fotmob_rosters", conn)
+            ro = pd.read_sql_query("SELECT player_id, name AS player_name, team FROM fotmob_rosters", conn)
     except Exception:
         ro = pd.DataFrame(columns=["player_id", "player_name", "team"])
     tm = D.table("tm_jogadores", ["nome", "clube", "nascimento", "valor_mercado_eur"])

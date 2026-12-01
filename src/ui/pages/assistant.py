@@ -52,10 +52,32 @@ def _intent_box(i: int, brain: dict, question: str) -> None:
         if st.session_state.get(flag):
             st.success("Obrigado! A pergunta virou exemplo de treino — treine em Bastidores › 🎓 Treinar a IA › Entender a pergunta.")
             return
-        opts = list(INTENT.INTENTS)
+        # rodada 27r: todas as leituras possíveis, da mais provável para a menos provável; a IA responde na hora com a
+        # escolhida — e você pode dizer com suas palavras o que queria saber
+        probs = brain.get("probs") or {}
+        opts = sorted(INTENT.INTENTS, key=lambda k: (-(probs.get(k) or 0), INTENT.INTENTS[k]))
         new = st.selectbox("Era outra coisa? Escolha o que você quis perguntar", opts, index=opts.index(y) if y in opts else 0,
-                           format_func=lambda k: INTENT.INTENTS[k], key=f"as_intent_sel_{i}")
-        if st.button("Ensinar a IA", key=f"as_intent_btn_{i}"):
+                           format_func=lambda k: INTENT.INTENTS[k] + (f"  ({100 * probs[k]:.0f}%)" if probs.get(k) else ""),
+                           key=f"as_intent_sel_{i}")
+        free = st.text_input("…ou diga com suas palavras o que queria saber", key=f"as_intent_txt_{i}",
+                             placeholder="ex.: queria saber por onde o gol saiu e quem falhou na marcação")
+        b1, b2 = st.columns(2)
+        ans = None
+        if b1.button("Responder com essa leitura", key=f"as_intent_ans_{i}"):
+            try:
+                from src.intelligence.lab_ai import brain as BRAIN
+                from src.ui.names import pt as _ptb
+
+                mid = (st.session_state.get("brain_mem") or {}).get("match_id")
+                ans = BRAIN.respond_cached(free or question, mid, force_intent=None if free else new, pt=_ptb)
+            except Exception:
+                ans = None
+            if ans:
+                st.markdown(ans["markdown"])
+                st.caption(f"🧭 Respondido como: {INTENT.INTENTS.get(ans['intent'], ans['intent'])}")
+            else:
+                st.caption("Não consegui responder essa leitura com os números deste jogo.")
+        if b2.button("Ensinar a IA", key=f"as_intent_btn_{i}"):
             INTENT.add_example(question, new)
             st.session_state[flag] = True
             st.rerun(scope="fragment")

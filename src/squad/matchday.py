@@ -567,13 +567,12 @@ def reasons(row: Dict[str, Any], slot_role: str, bench: pd.DataFrame, n_games: i
         out.append(f"adaptado: costuma jogar de {_rpt(row['papel'])}")
     if row.get("gols") or row.get("assistencias"):
         out.append(f"{row.get('gols', 0)} gol(s) e {row.get('assistencias', 0)} assistência(s) na temporada")
-    out.append(f"qualidade {row.get('qualidade')} · fase {row.get('fase')}")
     if row.get("duvida"):
         out.append(f"⚠️ dúvida: {row['duvida']}")
     rivals = bench[(bench["papel"] == slot_role) & (bench["nome"] != row["nome"])] if not bench.empty else bench
     if len(rivals):
         alt = rivals.iloc[0]
-        out.append(f"à frente de {alt['nome']} (qualidade {alt['qualidade']}, fase {alt['fase']})")
+        out.append(f"à frente de {alt['nome']}")      # rodada 27r: as notas mostradas são as do Scout (chips)
     return out
 
 
