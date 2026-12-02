@@ -49,6 +49,9 @@ def _intent_box(i: int, brain: dict, question: str) -> None:
     y = brain.get("intent")
     labels = dict(INTENT.INTENTS)                       # rodada 27t: + todas as leituras de cenário (por nome legível)
     labels.update({"cenario:" + k: "🔎 " + v for k, v in SCENARIO_LABELS.items()})
+    labels.update({"continuacao": "🧠 Continuação da conversa (memória)", "composta": "🧩 Pergunta com vários pedidos"})
+    if str(y).startswith("tema:"):
+        labels[y] = "🎯 Leitura direta do tema da pergunta"
     fid = brain.get("fidelidade")
     with st.expander(f"🧭 Entendi como: {labels.get(y, y)} · confiança {100 * float(brain.get('confianca') or 0):.0f}%"
                      + (f" · cobre {100 * float(fid):.0f}% do que foi perguntado" if fid is not None else ""),

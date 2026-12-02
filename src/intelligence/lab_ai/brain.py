@@ -1624,7 +1624,20 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
     g = _game if _game is not None else _game_memo(meta, df, box, db, pt)
     if not g.teams:
         return None
+    # "Argentina x França 2022: por que…" → o prefixo só localiza o jogo; a pergunta é o resto
+    m_pref = re.match(r"^\s*[^:?]{3,70}?\s(x|vs\.?|contra)\s[^:?]{2,50}?(19|20)\d{2}\s*[:,\-–]\s*(.{8,})$", question or "",
+                      flags=re.I)
+    if m_pref:
+        question = m_pref.group(3)
     mem = memory or {}
+    if not force_intent and len((question or "").split()) <= 25 and re.search(r"quil[oô]metr|\bkm\b|correu|distancia percorrida|distância percorrida|"
+                                      r"velocidade m[aá]xima|sprints?\b", question or "", flags=re.I):
+        from src.intelligence.lab_ai import themes as TH        # físico: nunca inventa — diz o que a fonte mede
+
+        md = TH.h_data_limits(g, question, g.teams[0], memory)
+        if md:
+            return {"markdown": md, "intent": "dados_limites", "confianca": 1.0, "team": g.teams[0], "probs": {},
+                    "fidelidade": 1.0, "foco_jogador": mem.get("foco_jogador"), "estat": mem.get("estat")}
     if not force_intent and not _split_done and mem.get("intent"):
         from src.intelligence.lab_ai import followup as FU
 
