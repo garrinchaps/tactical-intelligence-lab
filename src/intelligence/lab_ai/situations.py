@@ -43,6 +43,17 @@ def setor_of(pos: str) -> str:
         return "ataque"
     if p in _MID or "MIDFIELD" in p:
         return "meio"
+    import unicodedata as _u                     # rodada 27w: posições escritas em português (Scout)
+
+    f = "".join(c for c in _u.normalize("NFKD", p.lower()) if not _u.combining(c))
+    if "goleir" in f:
+        return "goleiro"
+    if any(w in f for w in ("zagueir", "lateral", "defensor", "beque", "ala ")):
+        return "defesa"
+    if any(w in f for w in ("atacante", "centroavante", "ponta", "extremo", "avancado")):
+        return "ataque"
+    if any(w in f for w in ("volante", "meia", "meio")):
+        return "meio"
     return ""
 
 
@@ -68,7 +79,7 @@ def pos_pt(pos: str) -> str:
     low = p.lower()
     for en, pt_ in (("goalkeeper", "goleiro"), ("wing back", "ala"), ("center back", "zagueiro"), ("back", "lateral"),
                     ("defensive midfield", "volante"), ("attacking midfield", "meia"), ("midfield", "meio-campista"),
-                    ("wing", "ponta"), ("forward", "atacante")):
+                    ("wing", "ponta"), ("forward", "atacante"), ("defender", "defensor")):
         if en in low:
             side = " direito" if "right" in low else (" esquerdo" if "left" in low else "")
             return pt_ + side

@@ -801,7 +801,8 @@ def h_bench_unused(g: Game, q: str, team: str, memory) -> Optional[str]:
         lpos = dict(zip(bench["player_name"].astype(str), bench.get("position", pd.Series(dtype=str)).astype(str)))
         for n in unused:
             r = _scout_row(n, g.pt(t)) or _scout_row(n, t) or {}
-            ps = str(r.get("posicao") or r.get("papel") or "") or lpos.get(n, "")      # rodada 27w: posição da escalação
+            lp = lpos.get(n, "")                       # rodada 27w: a posição da ESCALAÇÃO do jogo manda no setor
+            ps = lp if setor_of(lp) else str(r.get("posicao") or r.get("papel") or "")
             info.append((n, setor_of(ps), _f(r.get("qualidade")), ps))
         info_f = [x for x in info if not str(x[3]).upper().startswith("GK") and "goleir" not in str(x[3]).lower()]
         # o problema do placar manda: gol pede atacante (mesmo sem nota no Scout); só depois a qualidade
