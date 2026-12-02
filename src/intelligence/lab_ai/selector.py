@@ -111,16 +111,20 @@ class Selector:
             if r.get("interaction_id") and r.get("rating") in ("positive", "negative"):
                 ratings[str(r["interaction_id"])] = 1 if r["rating"] == "positive" else 0
         X, y, groups, tmpl = [], [], [], []
+        from src.intelligence.lab_ai.trainer import _reasons_by_id, fact_labels   # rodada 27w: rótulo por fato
+
+        why = _reasons_by_id() if shown_path == SHOWN_PATH else {}
         for row in _read_jsonl(shown_path):
             iid = str(row.get("interaction_id"))
             if iid not in ratings:
                 continue
-            for f in row.get("facts") or []:
-                feats = f.get("features")
-                if isinstance(feats, list) and len(feats) == N_FEATURES:
-                    X.append(feats)
-                    y.append(ratings[iid])
-                    groups.append(iid)
+            facts = [f for f in row.get("facts") or [] if isinstance(f.get("features"), list)
+                     and len(f["features"]) == N_FEATURES]
+            for i, lab, _w, _src in fact_labels(facts, row.get("question", ""), float(ratings[iid]), why.get(iid),
+                                                use_weak=False):
+                X.append(facts[i]["features"])
+                y.append(lab)
+                groups.append(iid)
             tmpl.append((row.get("templates") or [], ratings[iid]))
         return np.asarray(X, float).reshape(-1, N_FEATURES), np.asarray(y, float), np.asarray(groups), tmpl
 

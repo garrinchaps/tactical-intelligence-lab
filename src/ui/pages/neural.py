@@ -214,7 +214,22 @@ def _brain_panel() -> None:
     heavy = st.checkbox("Incluir as etapas pesadas (rede de perigo e réguas da base)", value=False, key="brain_heavy",
                         help="Leem milhões de lances do banco: no PC podem levar de 10 a 40 minutos. Sem elas, o treino "
                              "geral leva segundos (entender a pergunta, redação e seletor de fatos).")
-    if st.button("🧠 Treinar tudo agora", type="primary", width="stretch", key="brain_train_all") and not _vb("O treino", training=True):
+    plan = LB.recommended_plan()
+    st.markdown("**✅ Treinamento recomendado** — treina só o que tem dado novo e, no fim, roda a prova fixa de respostas "
+                "(114 casos) para conferir que nada piorou.")
+    if plan:
+        for x in plan:
+            st.caption(f"• {x['porque']}")
+    else:
+        st.caption("Nada novo desde o último treino — só a prova fixa de respostas vai rodar.")
+    cb = st.columns(2)
+    if cb[0].button("✅ Treinamento recomendado", type="primary", width="stretch", key="brain_train_rec") and \
+            not _vb("O treino", training=True):
+        from src.ui.context import get_service
+
+        if not LB.start_background(get_service().db, heavy=False, only={x["etapa"] for x in plan}):
+            st.info("Já existe um treino rodando — acompanhe abaixo.")
+    if cb[1].button("🧠 Treinar tudo agora", width="stretch", key="brain_train_all") and not _vb("O treino", training=True):
         from src.ui.context import get_service
 
         if not LB.start_background(get_service().db, heavy=heavy):

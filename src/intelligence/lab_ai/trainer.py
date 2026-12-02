@@ -55,13 +55,82 @@ def _cited_players(question: str, facts) -> set:
     return out
 
 
+# Rodada 27w — granularidade do 👍/👎. Antes UM voto rotulava TODOS os fatos da resposta (👎 = todos errados), e um 👎
+# por "texto longo" ensinava a IA que números certos estavam errados. Agora o motivo decide o que o voto ensina.
+STYLE_REASONS = {"Texto confuso ou longo demais", "Repetiu coisas sem importância", "Faltou explicação tática"}
+CONTENT_REASONS = {"Não respondeu o que perguntei", "Número errado", "Jogo/time errado"}
+MISSING_REASONS = {"Faltou um número importante"}
+TOP_SHOWN = 3                     # os primeiros fatos mostrados são os que "responderam"; o 👎 recai sobre eles
+
+
+def _reasons_by_id(path: Optional[Path] = None) -> Dict[str, set]:
+    try:
+        from src.intelligence.learning_hub import REASONS_PATH
+    except Exception:                                   # noqa: BLE001
+        return {}
+    out: Dict[str, set] = {}
+    for r in _read_jsonl(Path(path) if path is not None else REASONS_PATH):
+        if r.get("interaction_id"):
+            out.setdefault(str(r["interaction_id"]), set()).update(r.get("reasons") or [])
+    return out
+
+
+def fact_labels(facts: List[Dict[str, Any]], question: str, rating: Optional[float], reasons: Optional[set] = None,
+                feedback_weight: float = 3.0, weak_weight: float = 1.0, use_weak: bool = True) -> List[tuple]:
+    """Rótulos POR FATO de uma resposta: lista de (índice do fato, rótulo 0/1, peso, origem).
+
+    * Rótulo automático (número reconhecido na pergunta / jogador citado) é a base, quando existe.
+    * 👍: confirma o rótulo automático com o peso da avaliação; sem rótulo automático, só um positivo FRACO nos
+      primeiros fatos mostrados (o 👍 diz que a resposta serviu, não que cada fato era o melhor).
+    * 👎 por estilo (texto longo, repetiu, faltou explicação): não diz nada sobre os fatos → só o automático.
+    * 👎 por conteúdo (não respondeu, número/jogo errado): os primeiros fatos mostrados viram 0; se havia um fato com o
+      número pedido, ele continua 1 (o erro foi o que veio na frente dele).
+    * 👎 "faltou um número": os fatos mostrados não estão errados → nenhum 0; só o automático.
+    * 👎 sem motivo: 0 fraco (metade do peso) só nos primeiros fatos mostrados."""
+    reasons = set(reasons or ())
+    weak: Dict[int, tuple] = {}
+    key = _label_key(question) if use_weak or rating is not None else None
+    if key and any(str(f.get("key")) == key for f in facts):
+        for i, f in enumerate(facts):
+            weak[i] = (1.0 if str(f.get("key")) == key else 0.0, "automático")
+    else:
+        cited = _cited_players(question, facts)
+        if cited:
+            for i, f in enumerate(facts):
+                if f.get("player"):
+                    weak[i] = (1.0 if f.get("player") in cited else 0.0, "automático (jogador citado)")
+    out: List[tuple] = []
+    if rating is None:
+        return [(i, lab, float(weak_weight), src) for i, (lab, src) in weak.items()] if use_weak else []
+    fw = float(feedback_weight)
+    if rating >= .5:
+        if weak:
+            return [(i, lab, fw, "avaliação 👍 + automático") for i, (lab, _) in weak.items()]
+        return [(i, 1.0, fw / 3, "avaliação 👍 (fraco)") for i in range(min(TOP_SHOWN, len(facts)))]
+    if reasons and reasons <= (STYLE_REASONS | MISSING_REASONS):
+        return [(i, lab, float(weak_weight), src) for i, (lab, src) in weak.items()]
+    top = range(min(TOP_SHOWN, len(facts)))
+    if reasons & CONTENT_REASONS:
+        for i in top:
+            if weak.get(i, (0,))[0] == 1.0:
+                continue
+            out.append((i, 0.0, fw, "avaliação 👎 (conteúdo)"))
+        done = {i for i, *_ in out}
+        out += [(i, lab, float(weak_weight), src) for i, (lab, src) in weak.items() if i not in done]
+        return out
+    out = [(i, 0.0, fw / 2, "avaliação 👎 (sem motivo)") for i in top if weak.get(i, (0,))[0] != 1.0]
+    done = {i for i, *_ in out}
+    return out + [(i, lab, float(weak_weight), src) for i, (lab, src) in weak.items() if i not in done]
+
+
 def build_dataset(shown_path: Optional[Path] = None, feedback_path: Optional[Path] = None, use_weak: bool = True,
-                  feedback_weight: float = 3.0, weak_weight: float = 1.0):
+                  feedback_weight: float = 3.0, weak_weight: float = 1.0, reasons_path: Optional[Path] = None):
     shown_path, feedback_path = shown_path or SHOWN_PATH, feedback_path or FEEDBACK_PATH
     ratings = {}
     for r in _read_jsonl(feedback_path):
         if r.get("interaction_id") and r.get("rating") in ("positive", "negative"):
             ratings[str(r["interaction_id"])] = 1.0 if r["rating"] == "positive" else 0.0
+    why = _reasons_by_id(reasons_path) if (reasons_path is not None or shown_path == SHOWN_PATH) else {}
     X, y, w, g, src = [], [], [], [], []
     for row in _read_jsonl(shown_path):
         iid = str(row.get("interaction_id"))
@@ -69,31 +138,9 @@ def build_dataset(shown_path: Optional[Path] = None, feedback_path: Optional[Pat
                  and len(f["features"]) == N_FEATURES]
         if not facts:
             continue
-        if iid in ratings:
-            for f in facts:
-                X.append(f["features"]); y.append(ratings[iid]); w.append(float(feedback_weight)); g.append(iid)
-                src.append("avaliação")
-            continue
-        if not use_weak:
-            continue
-        key = _label_key(row.get("question", ""))
-        if not key or not any(str(f.get("key")) == key for f in facts):
-            # rodada 27: pergunta que CITA um jogador ("como jogou o Igor Gomes?") — os fatos dele são os certos,
-            # os de outros jogadores não; fatos do time ficam sem rótulo (não dá para dizer que estão errados)
-            cited = _cited_players(row.get("question", ""), facts)
-            if cited:
-                for f in facts:
-                    pl = f.get("player")
-                    if not pl:
-                        continue
-                    X.append(f["features"]); y.append(1.0 if pl in cited else 0.0); w.append(float(weak_weight))
-                    g.append(iid)
-                    src.append("automático (jogador citado)")
-            continue                                     # sem número reconhecido, não há rótulo honesto
-        for f in facts:
-            X.append(f["features"]); y.append(1.0 if str(f.get("key")) == key else 0.0); w.append(float(weak_weight))
-            g.append(iid)
-            src.append("automático")
+        for i, lab, wt, origin in fact_labels(facts, row.get("question", ""), ratings.get(iid), why.get(iid),
+                                              feedback_weight, weak_weight, use_weak):
+            X.append(facts[i]["features"]); y.append(lab); w.append(wt); g.append(iid); src.append(origin)
     return (np.asarray(X, float).reshape(-1, N_FEATURES), np.asarray(y, float), np.asarray(w, float),
             np.asarray(g), np.asarray(src))
 

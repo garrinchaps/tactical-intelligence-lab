@@ -798,17 +798,22 @@ def h_bench_unused(g: Game, q: str, team: str, memory) -> Optional[str]:
         sc = _score_at(g, 95)
         need = "ataque" if sc.get(t, 0) <= sc.get(g.other(t), 0) else "defesa"
         info = []
+        lpos = dict(zip(bench["player_name"].astype(str), bench.get("position", pd.Series(dtype=str)).astype(str)))
         for n in unused:
             r = _scout_row(n, g.pt(t)) or _scout_row(n, t) or {}
-            s = setor_of(str(r.get("posicao") or r.get("papel") or ""))
-            info.append((n, s, _f(r.get("qualidade")), str(r.get("posicao") or "")))
-        pick = sorted([x for x in info if x[1] == need and x[2] is not None], key=lambda x: -x[2]) or \
-            sorted([x for x in info if x[2] is not None], key=lambda x: -x[2])
-        lst = ", ".join(f"{n} ({pos_pt(ps) or '?'}{', ' + str(int(q_)) if q_ is not None else ''})" for n, _, q_, ps in info)
+            ps = str(r.get("posicao") or r.get("papel") or "") or lpos.get(n, "")      # rodada 27w: posição da escalação
+            info.append((n, setor_of(ps), _f(r.get("qualidade")), ps))
+        info_f = [x for x in info if not str(x[3]).upper().startswith("GK") and "goleir" not in str(x[3]).lower()]
+        # o problema do placar manda: gol pede atacante (mesmo sem nota no Scout); só depois a qualidade
+        pick = sorted([x for x in info_f if x[1] == need], key=lambda x: -(x[2] if x[2] is not None else 0)) or \
+            sorted([x for x in info_f if x[2] is not None], key=lambda x: -x[2])
+        lst = ", ".join(f"{n} ({pos_pt(ps) or 'posição não informada'}{', nota ' + str(int(q_)) if q_ is not None else ''})"
+                        for n, _, q_, ps in info)
         txt = f"**{g.pt(t)}** — não entraram: {lst}."
         if pick:
-            txt += (f" Para o que o time precisava ({'gol' if need == 'ataque' else 'segurar o resultado'}), o nome com "
-                    f"mais qualidade no Scout era **{pick[0][0]}**.")
+            why = (f"nota {int(pick[0][2])} no Scout" if pick[0][2] is not None else "sem nota no Scout")
+            txt += (f" Para o que o time precisava ({'gol' if need == 'ataque' else 'segurar o resultado'}), o nome mais "
+                    f"indicado era **{pick[0][0]}** ({pos_pt(pick[0][3]) or 'do setor'}, {why}).")
         blocks.append(txt)
     if not blocks:
         return ("**Resposta direta:** a escalação desta fonte não traz reservas não utilizados (todos os relacionados "

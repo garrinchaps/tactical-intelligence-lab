@@ -431,7 +431,9 @@ def weak_defense(g: Game, team: str) -> Tuple[List[str], List[str], List[str]]:
         nums.append(f"{g.pt(o)} finalizou {sh['n']} vezes, {sh['dentro']} de dentro da área ({sh['centro']} pelo meio da área)"
                     + (f"; xG {fmt(sh['xg'])}, {fmt(sh['xg_dentro'])} de dentro da área" if sh.get("xg") is not None else ""))
         if sh.get("situacoes"):
-            nums.append("De onde vieram as finalizações contra: " + ", ".join(f"{k} {v}" for k, v in sh["situacoes"].items()))
+            nums.append("De onde vieram as finalizações contra: " + ", ".join(
+                f"{k if str(k).strip() and str(k).lower() not in ('nan', 'none') else 'outras'} {v}"
+                for k, v in sh["situacoes"].items()))
         if sh["n"] and sh["centro"] / sh["n"] >= .35:
             reading.append(f"Sinal de espaço no miolo da área de {g.pt(team)}: {sh['centro']} de {sh['n']} chutes saíram "
                            f"do meio da área. Pode ser zagueiros/volantes sem fechar o corredor, mas também rebote, "
@@ -495,7 +497,7 @@ def h_weak_defense(g: Game, q: str, team: str, memory) -> Optional[str]:
         return (f"**Resposta direta:** a fonte deste jogo não traz o mapa de chutes nem os corredores de ataque — não dá para "
                 f"dizer por onde {g.pt(team)} defendeu pior sem inventar.")
     if reading:
-        direct = re.sub(r"\.$", "", reading[0]) + "."
+        direct = f"Na defesa do **{g.pt(team)}**: " + re.sub(r"\.$", "", reading[0]) + "."
     else:
         o = g.other(team)
         cede = g.v("xg", o) if g.has("xg") else None
@@ -514,10 +516,15 @@ def h_weak_defense(g: Game, q: str, team: str, memory) -> Optional[str]:
 
 def h_explore(g: Game, q: str, team: str, memory) -> Optional[str]:
     fq = _fold(q)
-    named = named_teams(g, q)
+    from src.intelligence.lab_ai.coach import teams_in_order
+
+    named = teams_in_order(g, q)                         # rodada 27w: ordem em que aparecem na pergunta
     target = team
-    if named and re.search(r"(deveria|poderia|devia|podia|precisava) (ter )?explor", fq):
-        target = g.other(named[0])                     # "o Estudiantes deveria ter explorado" → explorar o Palmeiras
+    m_ex = re.search(r"(deveria|poderia|devia|podia|precisava|pode|podem|consegue|conseguiria|vai|deve) (ter )?explor", fq)
+    if named and m_ex:
+        after = [t for t in named if _fold(g.pt(t)).split()[0] in fq[m_ex.end():] or _fold(t).split()[0] in fq[m_ex.end():]]
+        # "o França poderia ter explorado o Argentina" → explorar a Argentina (o time citado DEPOIS do verbo)
+        target = after[0] if after and after[0] != named[0] else g.other(named[0])
     nums, reading, how = weak_defense(g, target)
     if not how and not nums:
         return None
@@ -654,8 +661,13 @@ def h_missing_sub(g: Game, q: str, team: str, memory) -> Optional[str]:
     full = full[~full["player"].map(lambda n: str(pos.get(n, "")).upper().startswith("GK"))]
     cand = full.sort_values("rating").head(3)
     cand = cand[(cand["rating"] < 6.8) | (cand.index == cand.index[0])] if not cand.empty else cand
-    nums = [f"Trocas feitas: {len(subs)} de 5 permitidas" + (f" (última aos {minute(max(_f(e.get('minute')) or 0 for e in subs))})"
-                                                             if subs else "")]
+    _keys = {(str(e.get("player")), str(e.get("related"))) for e in subs}          # sem repetir a mesma troca
+    _et = any((_f(e.get("minute")) or 0) > 95 for e in g.timeline if e.get("type") == "Goal") or \
+        any((_f(e.get("minute")) or 0) > 100 for e in subs)
+    _lim = 6 if _et else 5                                   # prorrogação: 1 troca a mais
+    _lab = f"{len(_keys)} de {_lim} permitidas" if len(_keys) <= _lim else f"{len(_keys)}"
+    nums = [f"Trocas feitas: {_lab}" + (f" (última aos {minute(max(_f(e.get('minute')) or 0 for e in subs))})"
+                                        if subs else "")]
     for r in cand.itertuples():
         d = r._asdict()
         why = []
@@ -683,9 +695,10 @@ def h_missing_sub(g: Game, q: str, team: str, memory) -> Optional[str]:
     first = cand.iloc[0]
     who = cname or team_coach(g, team) or g.pt(team)
     low = _f(first["rating"]) is not None and _f(first["rating"]) < 6.6
-    direct = (f"{'sim' if low and len(subs) < 5 else 'pouco'} — o candidato mais claro a sair em {g.pt(team)} era "
+    _left = max(0, _lim - len(_keys))
+    direct = (f"{'sim' if low and _left > 0 else 'pouco'} — o candidato mais claro a sair em {g.pt(team)} era "
               f"**{first['player']}** (nota {fmt(first['rating'], 1)}, jogou até o fim)"
-              + (f"; {who} ainda tinha {5 - len(subs)} troca(s)" if len(subs) < 5 else "") + "."
+              + (f"; {who} ainda tinha {_left} troca(s)" if _left > 0 else "; as trocas já tinham acabado") + "."
               if low else f"não há um caso claro: quem jogou até o fim em {g.pt(team)} teve nota ≥ 6,6.")
     return _block(direct, nums, reading, "nota e números da fonte; cansaço, cartão e instrução tática não são medidos — "
                   "quem 'deveria sair' é uma leitura pelos números, não certeza.")
@@ -1630,11 +1643,25 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
     if m_pref:
         question = m_pref.group(3)
     mem = memory or {}
+    if not force_intent and len((question or "").split()) <= 25 and re.search(
+            r"temperatura|\bclima\b|choveu|\bchuva\b|publico (no|do|presente)|público (no|do|presente)|quantos torcedores|"
+            r"\brenda\b|bilheteria|horario do jogo|que horas", question or "", flags=re.I):
+        src = "🟢 lances" if g.has_events else "📊 estatísticas"
+        md = (f"Esse dado **não é medido** pelas fontes deste jogo ({src}): clima, temperatura, público e renda não vêm "
+              f"nos dados que o laboratório recebe — qualquer número seria invenção.\n\nPosso responder sobre o que "
+              f"aconteceu em campo: placar, chances, posse, passes, duelos e cada jogador.")
+        return {"markdown": md, "intent": "dados_limites", "confianca": 1.0, "team": g.teams[0], "probs": {},
+                "fidelidade": 1.0, "foco_jogador": mem.get("foco_jogador"), "estat": mem.get("estat")}
     if not force_intent and len((question or "").split()) <= 25 and re.search(r"quil[oô]metr|\bkm\b|correu|distancia percorrida|distância percorrida|"
                                       r"velocidade m[aá]xima|sprints?\b", question or "", flags=re.I):
         from src.intelligence.lab_ai import themes as TH        # físico: nunca inventa — diz o que a fonte mede
 
         md = TH.h_data_limits(g, question, g.teams[0], memory)
+        from src.intelligence.lab_ai import coach as _CO
+
+        _cited = _CO.teams_in_order(g, question)
+        if md and _cited:                                       # rodada 27w: diz de qual time está falando
+            md = f"Sobre **{g.pt(_cited[0])}**: " + md[:1].lower() + md[1:]
         if md:
             return {"markdown": md, "intent": "dados_limites", "confianca": 1.0, "team": g.teams[0], "probs": {},
                     "fidelidade": 1.0, "foco_jogador": mem.get("foco_jogador"), "estat": mem.get("estat")}
@@ -1649,6 +1676,50 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
         if fu:
             return {"markdown": fu, "intent": "continuacao", "confianca": 1.0, "team": mem.get("team") or g.teams[0],
                     "probs": {}, "fidelidade": 1.0, "foco_jogador": mem.get("foco_jogador"), "estat": mem.get("estat")}
+    from src.intelligence.lab_ai import composite as _CP
+
+    _hit_full = None
+    if not force_intent and not _CP._is_long(question):
+        from src.intelligence.lab_ai import coach as CO
+
+        _hit_full = CO.route(g, question, pick_team(g, question, focus, memory, "loser"), memory)
+    if not force_intent and not _split_done and not _hit_full and not _CP._is_long(question):
+        # rodada 27w: duas perguntas curtas na mesma mensagem → cada uma passa pelo cérebro INTEIRO (inclusive as
+        # leituras de treinador) e as respostas saem numeradas; antes a 2ª parte caía numa leitura vizinha
+        parts = split_questions(question)
+        if len(parts) >= 2:
+            outs = [respond(p_, meta, df, box, focus, db, pt, memory, min_conf, None, g, _split_done=True) for p_ in parts]
+            if all(outs):
+                from src.intelligence.lab_ai.clean import LEAD as _LEAD
+
+                def _cap(x):
+                    x = x.strip().rstrip("?")
+                    return x[:1].upper() + x[1:]
+
+                def _body(o):
+                    b = _LEAD.sub("", re.sub(r"\n\n_Fonte:[^\n]*_$", "", o["markdown"]).strip())
+                    return b[:1].upper() + b[1:]
+                md = "\n\n---\n\n".join(f"**{i}. {_cap(parts[i - 1])}?**\n\n" + _body(o) for i, o in enumerate(outs, 1))
+                src = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
+                r = {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": "+".join(o["intent"] for o in outs),
+                     "confianca": min(float(o.get("confianca") or 0) for o in outs), "team": outs[0].get("team"),
+                     "probs": {}, "fidelidade": min(float(o.get("fidelidade") or 0) for o in outs)}
+                r["foco_jogador"], r["estat"] = outs[-1].get("foco_jogador"), outs[-1].get("estat")
+                return r
+    if not force_intent:                              # rodada 27w: perguntas de treinador com leitura própria
+        from src.intelligence.lab_ai import coach as CO
+
+        hit = _hit_full
+        if hit:
+            src = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
+            md = CO.coverage_fix(g, question, hit[1])
+            from src.intelligence.lab_ai import answer_judge as J
+
+            r = {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": "treinador:" + hit[0], "confianca": 1.0,
+                 "team": pick_team(g, question, focus, memory, "loser"), "probs": {},
+                 "fidelidade": round(J.score(question, md), 2)}
+            r["foco_jogador"], r["estat"] = _focus_of(g, question, md)
+            return r
     r = _respond_core(question, meta, df, box, focus, db, pt, memory, min_conf, force_intent, g, _split_done)
     if not force_intent and not _split_done and (r is None or float(r.get("confianca") or 1) < .5):
         from src.intelligence.lab_ai import answer_judge as J
@@ -1670,12 +1741,28 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
                      "confianca": .6, "team": team, "probs": {}, "fidelidade": round(fs, 2)}
     if r:
         r["foco_jogador"], r["estat"] = _focus_of(g, question, r.get("markdown") or "")
+        if not _split_done:                              # rodada 27w: o número pedido tem de estar na resposta
+            from src.intelligence.lab_ai import coach as CO
+
+            body = re.sub(r"\n\n_Fonte:[^\n]*_\s*$", "", r.get("markdown") or "")
+            fixed = CO.coverage_fix(g, question, body)
+            if fixed != body:
+                r["markdown"] = fixed + (r["markdown"][len(body):] if r["markdown"].startswith(body) else "")
     return r
 
 
 def split_questions(question: str) -> List[str]:
     """Separa '…? …?' em perguntas; a 2ª curta ('e passes que rasgam linhas?') herda o começo da 1ª ('quem fez mais')."""
     parts = [p.strip() for p in re.split(r"\?\s+", question.strip()) if len(p.strip().split()) >= 2]
+    # rodada 27w: "…? Justifique com os dados." / "…? Apresente os números." é complemento da pergunta, não outra pergunta
+    parts = [p for p in parts if not re.match(r"^(justifique|explique|apresente|mostre|detalhe|use|cite|fundamente|"
+                                              r"responda)\b", _fold(p)) or len(p.split()) > 9]
+    if len(parts) < 2 and len(question.split()) <= 25:
+        # "qual foi o ponto forte do X e qual foi o ponto fraco do Y?" — dois pedidos sem "?" no meio
+        m = re.split(r",?\s+e\s+(?=(?:qual|quais|quem|quantos|quantas|como|onde|por que|o que)\b)", question.strip(),
+                     maxsplit=1, flags=re.I)
+        if len(m) == 2 and min(len(x.split()) for x in m) >= 2:
+            parts = [m[0].strip().rstrip("?"), m[1].strip()]
     if len(parts) < 2:
         return []
     out = [parts[0]]

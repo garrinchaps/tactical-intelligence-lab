@@ -32,7 +32,7 @@ def test_clean_keeps_only_the_answer():
     md = ("**Resposta direta:** quem mais errou foi **X**: 17.\n\n**Os números:**\n- X 17\n\n**Leitura:**\n- longo\n\n"
           "_Limite: nota._\n\n_Fonte: lances; A 1 x 0 B._\n\n_(2 bloco(s) iguais aos de uma resposta anterior foram omitidos.)_")
     out = clean(md, "quem mais errou passes?")
-    assert out.startswith("quem mais errou") and "Limite" not in out and "Fonte" not in out and "longo" not in out
+    assert out.lower().startswith("quem mais errou") and "Limite" not in out and "Fonte" not in out and "longo" not in out
     assert "longo" in clean(md, "por que ele errou tanto?")      # análise: completa
 
 

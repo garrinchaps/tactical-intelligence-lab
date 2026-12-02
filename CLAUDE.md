@@ -1294,6 +1294,28 @@ Rodada 27v (02/12/2026, 691 testes verdes) — Assistente com memória e respost
   as notas sobre a v32 (minutos, não 20 min) — passo 12 do script.
 - Não feito: Mika Godts sem idade/país e jovens sem valor (lacuna das fontes; conferir com `python -m src.tools.sem_dados`).
 
+Rodada 27w (02/12/2026, 699 testes verdes) — VERSÃO FINAL do Assistente (relatório: docs/ASSISTENTE_VERSAO_FINAL.md):
+- ✅ `lab_ai/coach.py` (roda no cérebro antes das outras leituras, na pergunta INTEIRA): métrica pedida com os dois números
+  (proxy declarado de "chance clara" xG ≥ 0,30 e aéreos pelos lances quando a fonte não traz), participação ofensiva
+  (filtra o time citado), posse produtiva, construção neutralizada, transição defensiva, intervalo com o banco disponível
+  (atrás no placar: sem zagueiro, prioridade centroavante), ocupação de espaços, plano de jogo, análise em camadas,
+  mereceu/contradição placar × números (`h_merit`, pênaltis não medem quem jogou melhor), ponto forte, placar, eficiência
+  sem xG, treino, parar o melhor jogador (acha pelos números e usa `h_neutralize`), ranking por jogador ("quem criou mais
+  chances"), banco (sem lista de reservas na fonte = diz isso). `coverage_fix`: número de equipe pedido e ausente é
+  acrescentado. Duas perguntas curtas (com "?" ou "… e qual …") passam cada uma pelo cérebro inteiro. Clima/público/
+  temperatura → "não é medido". Alvo do "explorar" = time citado depois do verbo. Trocas: prorrogação = 6, sem repetição.
+- ✅ `lab_ai/benchmark.py` — prova fixa: 10 perguntas do Atlético-MG 0 x 2 Boca (fixture de teste) + 52 perguntas × 2 jogos
+  (estatísticas e lances) com critérios universais e POR PERGUNTA = 114/114. `python -m src.intelligence.lab_ai.benchmark`.
+- ✅ Rede de intenção: AG, promoção, sugestão e rede × Naive Bayes escolhem por `intent_nn.selection_score` (50% validação
+  + 50% banco top-2). A prova real NUNCA entra na escolha (era 60% da aptidão do AG) — só no relatório. Banco mostra top-1
+  e top-2 ("validação do banco, rótulo aproximado").
+- ✅ 👍/👎 por fato (`trainer.fact_labels`, usado também pelo `Selector`): motivo de estilo não rotula fatos; conteúdo só
+  derruba os primeiros fatos mostrados (o do número pedido continua certo); 👍 sem rótulo automático = positivo fraco.
+- ✅ Bastidores › IA única: "✅ Treinamento recomendado" (`lab_brain.recommended_plan`: só módulos com dado novo) e a prova
+  fixa de respostas roda no fim de todo treino.
+- Provas (base de dev): Croácia × Brasil 92,6% → 99,3% respondidas (5/5 fatos); seminário 32 específicas e 27/27 fatos;
+  baterias 8 (48/48, 0,905) e 9 (25/25, 0,94) iguais; mediana 0,003 s por pergunta.
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

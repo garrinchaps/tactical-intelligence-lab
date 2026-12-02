@@ -82,7 +82,42 @@ def table() -> List[Dict[str, Any]]:
     return rows
 
 
-def train_all(db, progress: Optional[Callable[[str], None]] = None, heavy: bool = True) -> List[Dict[str, Any]]:
+def _mtime(*paths) -> float:
+    best = 0.0
+    for p in paths:
+        p = Path(p)
+        try:
+            if p.is_dir():
+                best = max([best] + [q.stat().st_mtime for q in p.rglob("*") if q.is_file()])
+            elif p.exists():
+                best = max(best, p.stat().st_mtime)
+        except OSError:
+            pass
+    return best
+
+
+def recommended_plan() -> List[Dict[str, str]]:
+    """Rodada 27w — TREINAMENTO RECOMENDADO: só os módulos que têm dado novo desde o último treino deles.
+
+    * entender a pergunta: perguntas ensinadas / correções ("Era outra coisa?") mais novas que o modelo;
+    * seletor de fatos: votos 👍/👎 (com motivo) ou respostas registradas mais novas que o seletor;
+    * redação (Kneser-Ney e rede que escreve): respostas aprovadas mais novas que o modelo de linguagem.
+    A rede de perigo e as réguas nunca entram aqui (pesadas; ficam na caixa do 'Treinar tudo')."""
+    L = Path("data/learning")
+    plan = []
+    if _mtime(L / "intent_examples.jsonl") > min(_mtime(L / "intent_model.json"), _mtime(L / "intent_nn" / "campea.json")) \
+            or not (L / "intent_model.json").exists():
+        plan.append({"etapa": "intencoes", "porque": "há perguntas ensinadas/corrigidas que o entendimento ainda não viu"})
+    votes = _mtime(L / "feedback.jsonl", L / "feedback_reasons.jsonl", L / "lab_ai_shown.jsonl")
+    if votes > _mtime(Path("models/registry/lab_ai")):
+        plan.append({"etapa": "seletor", "porque": "há votos 👍/👎 ou respostas novas desde o último treino do seletor"})
+    if _mtime(L / "answers.jsonl", L / "feedback.jsonl") > min(_mtime(L / "lm"), _mtime(L / "neural_lm")):
+        plan.append({"etapa": "redacao", "porque": "há respostas aprovadas novas para a redação aprender o estilo"})
+    return plan
+
+
+def train_all(db, progress: Optional[Callable[[str], None]] = None, heavy: bool = True,
+              only: Optional[set] = None) -> List[Dict[str, Any]]:
     """Treina/atualiza todos os módulos treináveis, um depois do outro. Cada etapa falha sozinha sem parar as outras.
     Rodada 27n: `heavy=False` pula a rede de perigo e as réguas (leem milhões de lances — dezenas de minutos no PC);
     o índice de busca saiu daqui (o processo de fundo refaz 1×/dia)."""
@@ -161,16 +196,29 @@ def train_all(db, progress: Optional[Callable[[str], None]] = None, heavy: bool 
 
         sug = NN.suggest_next()
         r = NN.train_once(sug["params"])
-        return (f"{'PROMOVIDA' if r['promovida'] else 'mantida a anterior'} · prova real {100 * (r['acerto_real'] or 0):.0f}% "
-                f"· validação {100 * (r['acerto_validacao'] or 0):.0f}% · camadas {r['params']['camadas']} "
-                f"({sug['porques'][-1]})")
+        return (f"{'PROMOVIDA' if r['promovida'] else 'mantida a anterior'} (escolha pela validação) · validação "
+                f"{100 * (r['acerto_validacao'] or 0):.0f}% · banco top-2 {100 * (r.get('acerto_banco_top2') or 0):.0f}% · "
+                f"prova real intocada {100 * (r['acerto_real'] or 0):.0f}% · camadas {r['params']['camadas']}")
 
-    step("Assistente — entender a pergunta (Naive Bayes, comparação)", intents)
-    step("Assistente — entender a pergunta (rede neural, parâmetros sugeridos pela IA)", intents_nn)
-    step("Assistente — modelo de linguagem (redação)", language_model)
-    step("Assistente — IA generativa neural (rede que escreve)", neural_language_model)
-    step("Assistente — seletor de fatos (👍/👎)", selector)
-    if heavy:
+    def answers_check() -> str:
+        from src.intelligence.lab_ai import benchmark as BM
+
+        r = BM.run_all(verbose=False)
+        bad = [c["pergunta"] for c in r["atletico_boca"]["casos"] + r["ampla"]["casos"] if c["falhas"]]
+        return (f"{r['aprovadas']}/{r['total']} respostas aprovadas na prova fixa"
+                + (" — atenção: " + "; ".join(bad[:3]) if bad else " — nenhuma resposta piorou"))
+
+    want = (lambda k: True) if only is None else (lambda k: k in only)
+    if want("intencoes"):
+        step("Assistente — entender a pergunta (Naive Bayes, comparação)", intents)
+        step("Assistente — entender a pergunta (rede neural, parâmetros sugeridos pela IA)", intents_nn)
+    if want("redacao"):
+        step("Assistente — modelo de linguagem (redação)", language_model)
+        step("Assistente — IA generativa neural (rede que escreve)", neural_language_model)
+    if want("seletor"):
+        step("Assistente — seletor de fatos (👍/👎)", selector)
+    step("Prova fixa de respostas (114 casos — confere se nada piorou)", answers_check)
+    if heavy and only is None:
         step("Rede de perigo (parâmetros sugeridos pela própria IA)", danger)
         step("Réguas da base (jogos e confrontos)", rulers)
     d = _load()
@@ -201,7 +249,7 @@ def _write_status(d: Dict[str, Any]) -> None:
     _replace(tmp, STATUS_PATH)
 
 
-def start_background(db, heavy: bool = False) -> bool:
+def start_background(db, heavy: bool = False, only: Optional[set] = None) -> bool:
     """Rodada 27n: "Treinar tudo" roda numa thread — a tela continua usável e mostra o andamento (antes travava minutos)."""
     import threading
 
@@ -220,7 +268,7 @@ def start_background(db, heavy: bool = False) -> bool:
 
     def run() -> None:
         try:
-            res = train_all(db, progress=say, heavy=heavy)
+            res = train_all(db, progress=say, heavy=heavy, only=only)
             st.update(estado="pronto", resultado=res, atual="", segundos=round(time.time() - t0, 1))
         except Exception as exc:                        # noqa: BLE001
             st.update(estado="erro", erro=f"{type(exc).__name__}: {exc}")

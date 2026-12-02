@@ -45,7 +45,10 @@ def player_summary(p: Dict[str, Any], team: str = "") -> str:
         if mins <= 20:
             head += " — pouco tempo em campo, então os números dizem pouco"
     if rating is not None:
-        head += (f", nota {rating:.1f} " + str(p.get("fonte_nota") or "da FotMob")).replace(".", ",", 1)
+        _src = str(p.get("fonte_nota") or "FotMob")                          # sem "nota 8,2 nota da fonte"
+        _src = {"nota da fonte (FotMob)": "FotMob", "nota do laboratório, pelos lances": "laboratório, pelos lances",
+                "da FotMob": "FotMob"}.get(_src, _src.replace("nota ", "", 1))
+        head += (f", nota {rating:.1f} ({_src})").replace(".", ",", 1)
     head += "."
     attack: List[str] = []
     g, a = _n(p.get("totalGoals")), _n(p.get("goalAssists"))

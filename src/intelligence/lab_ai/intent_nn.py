@@ -273,7 +273,7 @@ def train_once(params: Dict[str, Any], data: Optional[List[Tuple[str, str]]] = N
            "acerto_validacao": curve[best[1]]["acerto_validacao"] if curve and best[1] >= 0 else None,
            "perda_validacao": curve[best[1]]["perda_validacao"] if curve and best[1] >= 0 else None,
            "acerto_real": rt["acerto"], "erros_real": rt["erros"], "por_intencao_real": rt["por_intencao"],
-           "acerto_banco": bt["acerto"], "erros_banco": bt["erros"][:40], "n_banco": bt["n"],
+           "acerto_banco": bt["acerto"], "acerto_banco_top2": bt.get("acerto_top2"), "erros_banco": bt["erros"][:40], "n_banco": bt["n"],
            "confusao": conf, "exemplos": len(data), "segundos": round(time.time() - t0, 1),
            "parametros_rede": int(sum(W.size + b.size for W, b in zip(net.W, net.b)))}
     res["diagnostico"] = diagnose(res)
@@ -282,9 +282,8 @@ def train_once(params: Dict[str, Any], data: Optional[List[Tuple[str, str]]] = N
         hist = history()
         res["id"] = len(hist) + 1
         champ = champion_meta()
-        # rodada 27q: desempate pela prova do banco de perguntas do usuário, depois a validação
-        better = champ is None or (res["acerto_real"] or 0, res.get("acerto_banco") or 0, res["acerto_validacao"] or 0) > \
-            (champ.get("acerto_real") or 0, champ.get("acerto_banco") or 0, champ.get("acerto_validacao") or 0)
+        # rodada 27w: a escolha usa SÓ validação (sintética + banco). A prova real fica intocada (só relatório).
+        better = champ is None or selection_score(res) > selection_score(champ) + 1e-9
         res["promovida"] = bool(better)
         if better:
             _save_model(model, res)
@@ -293,6 +292,21 @@ def train_once(params: Dict[str, Any], data: Optional[List[Tuple[str, str]]] = N
             fh.write(json.dumps(light, ensure_ascii=False) + "\n")
     res["_model"] = model
     return res
+
+
+def selection_score(r: Optional[Dict[str, Any]]) -> float:
+    """Rodada 27w — nota usada para ESCOLHER modelos (promoção, AG, sugestão, rede × Naive Bayes).
+
+    Metade validação sintética, metade validação do banco (perguntas do usuário com rótulo aproximado; acerto entre as
+    2 primeiras leituras, porque o cérebro testa as leituras vizinhas). A prova real NUNCA entra aqui — ela é o teste
+    final intocado e só aparece no relatório."""
+    if not r:
+        return 0.0
+    va = r.get("acerto_validacao") or 0
+    bk = r.get("acerto_banco_top2")
+    if bk is None:
+        bk = r.get("acerto_banco")
+    return round(.5 * va + .5 * (bk if bk is not None else va), 4)
 
 
 def evaluate_bank(model) -> Dict[str, Any]:
@@ -307,8 +321,10 @@ def evaluate_bank(model) -> Dict[str, Any]:
         return {"acerto": None, "erros": [], "n": 0}
     P = model["net"].predict_proba(vectorize([q for q, _ in te], model["dim"], model["kind"]))
     pred = [model["labels"][i] for i in P.argmax(1)]
+    top2 = [{model["labels"][i] for i in row.argsort()[-2:]} for row in P]
     ok = [p_ == y for p_, (_, y) in zip(pred, te)]
-    return {"acerto": round(sum(ok) / len(ok), 4), "n": len(te),
+    ok2 = [y in t for t, (_, y) in zip(top2, te)]
+    return {"acerto": round(sum(ok) / len(ok), 4), "acerto_top2": round(sum(ok2) / len(ok2), 4), "n": len(te),
             "erros": [{"pergunta": q, "certo": y, "previsto": p_} for (q, y), p_, o in zip(te, pred, ok) if not o]}
 
 
@@ -460,11 +476,12 @@ def suggest_next(hist: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     if not hist:
         return {"params": dict(DEFAULTS), "porques": ["primeiro experimento: configuração padrão (1 camada de 64, ReLU, "
                                                       "Adam, η 0,01, dropout 0,1) — boa base para comparar"]}
-    best = max(hist, key=lambda r: ((r.get("acerto_real") or 0), r.get("acerto_validacao") or 0))
+    best = max(hist, key=lambda r: (selection_score(r), r.get("acerto_validacao") or 0))
     last = hist[-1]
     base = {**DEFAULTS, **best.get("params", {})}
     p, why = dict(base), [f"parte do MELHOR experimento até agora (nº {best.get('id')}: prova real "
-                          f"{(best.get('acerto_real') or 0):.0%}, validação {(best.get('acerto_validacao') or 0):.0%})"]
+                          f"{(best.get('acerto_real') or 0):.0%} só como relatório; escolhido pela validação {(best.get('acerto_validacao') or 0):.0%}"
+                          f" e banco {(best.get('acerto_banco_top2') or best.get('acerto_banco') or 0):.0%})"]
     d = " ".join(last.get("diagnostico") or [])
     if "INSTÁVEL" in d or "PAROU MUITO CEDO" in d:
         p["taxa"] = round(base["taxa"] / 3, 5)
@@ -518,7 +535,8 @@ SPACE = {"camadas": [[], [32], [64], [128], [256], [64, 32], [128, 64], [256, 12
 def genetic_search(population: int = 8, generations: int = 4, mutation: float = .25, elite: int = 2,
                    epochs: int = 15, seed: int = 7, progress: Optional[Callable[[Dict[str, Any]], None]] = None
                    ) -> Dict[str, Any]:
-    """AG nos hiperparâmetros: cada indivíduo = uma configuração; aptidão = 0,6·prova real + 0,4·validação."""
+    """AG nos hiperparâmetros: cada indivíduo = uma configuração; aptidão = 0,5·validação sintética + 0,5·validação do banco
+    (top-2). A prova real NUNCA entra na aptidão (rodada 27w: era 60% prova real — vazamento do teste final)."""
     from src.intelligence.lab_ai import intent as I
 
     rng = random.Random(seed)
@@ -529,7 +547,7 @@ def genetic_search(population: int = 8, generations: int = 4, mutation: float = 
 
     def fit(ind):
         r = train_once({**ind, "epocas": epochs, "paciencia": 4, "semente": seed}, data, save=False)
-        return .6 * (r["acerto_real"] or 0) + .4 * (r["acerto_validacao"] or 0), r
+        return selection_score(r), r
 
     pop = [rand() for _ in range(population)]
     gens, best = [], None
@@ -635,7 +653,7 @@ def start(kind: str, **kw) -> bool:
 
 def retrain_all(tries: int = 4) -> Dict[str, Any]:
     """Rodada 27q — refaz o entendimento das perguntas com a lista de intenções atual (Naive Bayes + rede neural, com
-    algumas configurações) e deixa em uso quem acerta mais a prova real (desempate: prova do banco). ~10–60 s."""
+    algumas configurações) e deixa em uso quem vai melhor na validação (sintética + banco; a prova real só é relatada). ~10–60 s."""
     from src.intelligence.lab_ai import intent as I
 
     nb = I.train()
@@ -644,9 +662,9 @@ def retrain_all(tries: int = 4) -> Dict[str, Any]:
     runs = []
     for p in grid:
         r = train_once(p, save=True)
-        runs.append({k: r.get(k) for k in ("params", "acerto_validacao", "acerto_real", "acerto_banco", "promovida",
+        runs.append({k: r.get(k) for k in ("params", "acerto_validacao", "acerto_real", "acerto_banco", "acerto_banco_top2", "promovida",
                                            "segundos")})
-    return {"naive_bayes": {k: nb.get(k) for k in ("acerto_validacao", "acerto_real", "acerto_banco")},
+    return {"naive_bayes": {k: nb.get(k) for k in ("acerto_validacao", "acerto_real", "acerto_banco", "acerto_banco_top2")},
             "rede": runs, "em_uso": I.in_use()}
 
 

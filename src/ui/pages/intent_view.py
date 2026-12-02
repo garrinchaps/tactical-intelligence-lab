@@ -36,14 +36,20 @@ def render(key: str = "intent") -> None:
                      "perguntas + as que você ensinou.")
     c[1].metric("Intenções", len(I.INTENTS))
     c[2].metric("Modelo em uso", "Rede neural" if I.in_use() == "rede" else "Naive Bayes",
-                help="Fica em uso quem acerta mais a PROVA REAL (perguntas como você escreve, nunca vistas no treino).")
+                help="Fica em uso quem vai melhor na VALIDAÇÃO (metade perguntas geradas separadas, metade banco das suas "
+                     "perguntas). A prova real não entra na escolha — por isso ela continua sendo um teste honesto.")
     c[3].metric("Acerto na prova real", _pct((champ or {}).get("acerto_real") if I.in_use() == "rede"
                                              else nb.get("acerto_real")),
-                help=f"{len(D.REAL_TEST)} perguntas reais separadas (das suas conversas). É a nota honesta do modelo.")
+                help=f"{len(D.REAL_TEST)} perguntas reais separadas (das suas conversas). TESTE FINAL INTOCADO: nenhuma escolha "
+                     "(promoção, algoritmo genético, rede × Naive Bayes) olha esse número. Cuidado: são poucas perguntas e "
+                     "a gramática foi escrita conhecendo esse estilo — 100% aqui não quer dizer 100% em qualquer pergunta.")
     c[4].metric("Experimentos feitos", len(hist))
-    c[5].metric("Prova do banco", _pct((champ or {}).get("acerto_banco") if I.in_use() == "rede" else nb.get("acerto_banco")),
-                help="1 de cada 4 perguntas do seu banco (≈ 160), nunca usadas no treino. Acerto do rótulo EXATO — os erros "
-                     "costumam ser temas vizinhos (criação × construção); nesses casos a resposta cobre os dois temas.")
+    _m = champ if I.in_use() == "rede" else nb
+    c[5].metric("Validação do banco", f"{_pct((_m or {}).get('acerto_banco'))} · top-2 {_pct((_m or {}).get('acerto_banco_top2'))}",
+                help="1 de cada 4 perguntas do seu banco (≈ 160), fora do treino, com rótulo APROXIMADO (dado pela seção do "
+                     "documento + regras). 1º número: acertou o rótulo exato; top-2: o certo está entre as 2 leituras mais "
+                     "prováveis — o cérebro testa as duas e o juiz fica com a que responde. Os erros são quase sempre temas "
+                     "vizinhos (criação × construção). Entra na escolha do modelo como validação.")
 
     tabs = st.tabs(["🧪 Testar", "🏋️ Treinar (controle total)", "📈 Resultado do treino", "🧬 Algoritmo genético",
                     "🗂️ Histórico", "✍️ Ensinar perguntas", "📖 Como funciona"])
@@ -130,7 +136,8 @@ def render(key: str = "intent") -> None:
     # ------------------------------------------------------------------ AG
     with tabs[3]:
         st.markdown("**Algoritmo genético nos hiperparâmetros** — cada *indivíduo* é uma configuração de rede (camadas, "
-                    "ativação, taxa, lote, dropout, L2, otimizador). A *aptidão* é 60% prova real + 40% validação. A cada "
+                    "ativação, taxa, lote, dropout, L2, otimizador). A *aptidão* é 50% validação + 50% validação do banco "
+                    "(top-2) — a prova real fica de fora para continuar sendo teste honesto. A cada "
                     "geração: os 2 melhores passam direto (**elitismo**), os pais são escolhidos por **torneio** de 3, os "
                     "filhos misturam os genes dos pais (**cruzamento uniforme**) e cada gene pode trocar ao acaso "
                     "(**mutação**). No fim, o campeão é treinado de verdade e entra se for melhor.")
@@ -163,7 +170,7 @@ def render(key: str = "intent") -> None:
                              "Dropout": p.get("dropout"), "L2": p.get("l2"), "Otimizador": p.get("otimizador"),
                              "Épocas rodadas": h.get("epocas_rodadas"), "Acerto treino": _pct(h.get("acerto_treino")),
                              "Acerto validação": _pct(h.get("acerto_validacao")), "Acerto prova real": _pct(h.get("acerto_real")),
-                             "Prova do banco": _pct(h.get("acerto_banco")),
+                             "Validação do banco": _pct(h.get("acerto_banco")),
                              "Resultado": "✅ entrou em uso" if h.get("promovida") else "mantida a anterior",
                              "Leitura": (h.get("diagnostico") or [""])[0]})
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
@@ -264,7 +271,7 @@ def _result(r, I) -> None:
     c[1].metric("Acerto validação", _pct(r.get("acerto_validacao")))
     c[2].metric("Acerto prova real", _pct(r.get("acerto_real")))
     c[3].metric("Melhor época", f"{r.get('melhor_epoca')} de {r.get('epocas_rodadas')}",
-                help=f"Prova do banco de perguntas: {_pct(r.get('acerto_banco'))}")
+                help=f"Validação do banco: {_pct(r.get('acerto_banco'))} (top-2 {_pct(r.get('acerto_banco_top2'))})")
     c[4].metric("Pesos da rede", f"{r.get('parametros_rede', 0):,}".replace(",", "."))
     st.markdown("**Leitura da curva (o que fazer a seguir):**")
     for d in r.get("diagnostico") or []:

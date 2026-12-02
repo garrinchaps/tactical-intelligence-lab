@@ -1498,7 +1498,7 @@ def scenario(g: Game) -> Optional[str]:
         if fa and fb:
             top = K.matchup(fa, fb, g.pt(a), g.pt(b))["achados"][:1]
             if top:
-                bits.append(f"Pelo desenho ({fa} × {fb}), o ponto estrutural mais forte: {top[0]['titulo'].lower()}.")
+                bits.append(f"Pelo desenho ({fa} × {fb}), o ponto estrutural mais forte: {top[0]['titulo']}.")
     except Exception:
         pass
     return " ".join(bits) if bits else None

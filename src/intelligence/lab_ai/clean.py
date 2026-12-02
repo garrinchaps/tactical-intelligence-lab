@@ -39,11 +39,20 @@ def clean(md: str, question: str = "") -> str:
         if not s.strip():
             continue
         out.append(s)
-    if len(out) > 1 and out[0].startswith("**Leitura do cenário:**"):
-        out = out[1:]
+    while out and (out[0].strip() in ("---", "***") or (len(out) > 1 and out[0].startswith("**Leitura do cenário:**"))):
+        out = out[1:]                                      # rodada 27w: nem separador nem cenário colado no começo
+    out = [LEAD.sub("", s) if i and out[i - 1].strip() == "---" else s for i, s in enumerate(out)]
     if out:
+        m = re.match(r"^(Sobre \*\*[^*]+\*\*:\s*)(.*)$", out[0], flags=re.S)
+        if m:                                              # "Sobre **X**: **Resposta direta:** …"
+            rest = LEAD.sub("", m.group(2).strip())
+            out[0] = m.group(1) + (rest[:1].lower() + rest[1:] if rest[:2] != "**" else rest)
         out[0] = LEAD.sub("", out[0])
+        if out[0][:1].islower():                       # a resposta começa com maiúscula
+            out[0] = out[0][0].upper() + out[0][1:]
     if is_number_question(question):                       # número pedido → resposta + números, sem a leitura longa
+        if "---" in out and not re.search(r"\?\s+\S", (question or "").strip()):
+            out = out[:out.index("---")]                     # 1 pergunta de número = 1 bloco (sem o tema vizinho)
         keep, skip = [], False
         for s in out:
             if READING.match(s):

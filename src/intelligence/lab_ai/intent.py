@@ -320,8 +320,10 @@ def train(alphas: Sequence[float] = (0.1, 0.25, 0.5, 1.0), val_frac: float = 0.2
     from src.intelligence.lab_ai.intent_bank import split as _bank_split
 
     _bt = _bank_split()[1]                        # rodada 27q: prova do banco (perguntas do usuário fora do treino)
-    _bp = [final.predict(q_)[0] for q_, _ in _bt]
+    _bpp = [final.predict(q_) for q_, _ in _bt]
+    _bp = [x[0] for x in _bpp]
     acc_bank = round(sum(a == y_ for a, (_, y_) in zip(_bp, _bt)) / max(len(_bt), 1), 4)
+    acc_bank2 = round(sum(y_ in sorted(x[2], key=x[2].get)[-2:] for x, (_, y_) in zip(_bpp, _bt)) / max(len(_bt), 1), 4)
     erros_banco = [{"pergunta": q_, "certo": y_, "previsto": a} for a, (q_, y_) in zip(_bp, _bt) if a != y_]
     prev = info()
     promoted = prev is None or best["acerto_validacao"] >= prev.get("acerto_validacao", 0) - 1e-9 or \
@@ -329,7 +331,7 @@ def train(alphas: Sequence[float] = (0.1, 0.25, 0.5, 1.0), val_frac: float = 0.2
     res = {"alpha": best["alpha"], "acerto_treino": best["acerto_treino"], "acerto_validacao": best["acerto_validacao"],
            "exemplos": len(data), "exemplos_seus": len(user_examples()), "intencoes": len(by), "grade": grid,
            "acerto_real": acc_real, "erros_real": erros_real, "acerto_banco": acc_bank,
-           "erros_banco": erros_banco[:40], "n_banco": len(_bt), "intencoes_lista": sorted(by),
+           "acerto_banco_top2": acc_bank2, "erros_banco": erros_banco[:40], "n_banco": len(_bt), "intencoes_lista": sorted(by),
            "confusao": {y: dict(c) for y, c in conf.items()}, "erros_validacao": errors[:30], "promovido": promoted,
            "quando": time.strftime("%Y-%m-%d %H:%M:%S"),
            "pistas": {y: final.top_features(y, 6) for y in labels if y in final.counts}}
@@ -397,12 +399,13 @@ def classify(question: str, teams=(), players=(), coaches=()) -> Tuple[str, floa
 
 
 def in_use() -> str:
-    """'rede' ou 'naive_bayes' — quem acerta mais a PROVA REAL (perguntas do usuário nunca vistas no treino)."""
+    """'rede' ou 'naive_bayes' — quem vai melhor na VALIDAÇÃO (sintética + banco). Rodada 27w: antes era a prova real,
+    o que transformava o teste final em critério de escolha; agora ela só é relatada."""
     from src.intelligence.lab_ai import intent_nn as NN
 
     nn = NN.champion_meta()
     nb = info() or {}
-    if nn and (nn.get("acerto_real") or 0) >= (nb.get("acerto_real") or 0):
+    if nn and NN.selection_score(nn) >= NN.selection_score(nb):
         return "rede"
     return "naive_bayes"
 
