@@ -209,6 +209,11 @@ def h_player(g: Game, q: str, team: str, memory) -> Optional[str]:
                    "banco", "equipe", "defesa", "ataque", "jogador", "jogadores", "elenco", "direito", "esquerdo", "time"}
         if not words or all(w in generic or w.isdigit() for w in words):
             return None
+        # rodada 27v: só diz "não encontrei X" quando X parece um NOME (1–3 palavras ou nome com maiúscula na pergunta);
+        # antes saía "não encontrei oferece resposta necessidade tatica especifica"
+        caps = re.findall(r"(?<=\s)[A-ZÀ-Ý][a-zà-ÿ]{2,}", " " + str(q).strip()[1:])
+        if len(words) > 3 or (len(words) > 1 and not caps):
+            return None
         txt = (f"**Resposta direta:** não encontrei **{' '.join(words)}** entre os relacionados de {g.score()} — "
                f"ele não jogou esta partida (ou a fonte escreve o nome de outro jeito).")
         if close:
@@ -1490,7 +1495,7 @@ def respond_cached(question: str, match_id: Any, force_intent: Optional[str] = N
     return respond(question, g.meta, g.events, {}, db=None, pt=pt, memory=memory, force_intent=force_intent, _game=g)
 
 
-def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=None, pt: Callable[[str], str] = lambda x: x,
+def _respond_core(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=None, pt: Callable[[str], str] = lambda x: x,
             memory: Optional[Dict[str, Any]] = None, min_conf: float = MIN_CONF, force_intent: Optional[str] = None,
             _game: Optional[Game] = None, _split_done: bool = False) -> Optional[Dict[str, Any]]:
     """Resposta do cérebro ou None (intenção incerta, tipo que outro motor resolve, ou o jogo não tem os números).
@@ -1597,6 +1602,62 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
         return {"markdown": md0 + f"\n\n_Fonte: {src0}; {g.score()}._", "intent": lab, "confianca": 1.0,
                 "team": team0, "probs": {}, "fidelidade": round(fid, 2), "alternativas": alts}
     return cls
+
+
+
+def _focus_of(g: Game, question: str, md: str):
+    """Rodada 27v: o que fica na MEMÓRIA da conversa — o jogador protagonista da resposta e o número perguntado."""
+    fq = _fold(question)
+    stat = next((lab for pat, col, lab in STAT_COLS if re.search(pat, fq)), None)
+    head = (md or "").split("\n\n")[0][:500]
+    names = set(all_names(g))
+    foco = next((b for b in re.findall(r"\*\*([^*]+)\*\*", head) if b in names), None)
+    return foco, stat
+
+
+def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=None, pt: Callable[[str], str] = lambda x: x,
+            memory: Optional[Dict[str, Any]] = None, min_conf: float = MIN_CONF, force_intent: Optional[str] = None,
+            _game: Optional[Game] = None, _split_done: bool = False) -> Optional[Dict[str, Any]]:
+    """Rodada 27v: (1) pergunta de CONTINUAÇÃO ("como isso influenciou o Y?") liga à resposta anterior pela memória;
+    (2) o cérebro de sempre; (3) sem resposta (ou com confiança baixa), a leitura direta do tema da pergunta; (4) guarda
+    na resposta o protagonista e o número, para a próxima pergunta."""
+    g = _game if _game is not None else _game_memo(meta, df, box, db, pt)
+    if not g.teams:
+        return None
+    mem = memory or {}
+    if not force_intent and not _split_done and mem.get("intent"):
+        from src.intelligence.lab_ai import followup as FU
+
+        try:
+            fu = FU.answer(g, question, mem)
+        except Exception as exc:                           # noqa: BLE001
+            R._log_error("cerebro_continuacao", exc)
+            fu = None
+        if fu:
+            return {"markdown": fu, "intent": "continuacao", "confianca": 1.0, "team": mem.get("team") or g.teams[0],
+                    "probs": {}, "fidelidade": 1.0, "foco_jogador": mem.get("foco_jogador"), "estat": mem.get("estat")}
+    r = _respond_core(question, meta, df, box, focus, db, pt, memory, min_conf, force_intent, g, _split_done)
+    if not force_intent and not _split_done and (r is None or float(r.get("confianca") or 1) < .5):
+        from src.intelligence.lab_ai import answer_judge as J
+        from src.intelligence.lab_ai import composite as CP
+
+        team = pick_team(g, question, focus, memory, "loser")
+        try:
+            sm = CP.single(g, question, team, memory)
+        except Exception as exc:                           # noqa: BLE001
+            R._log_error("cerebro_tema_direto", exc)
+            sm = None
+        if sm:
+            fs = J.score(question, sm[1])
+            fr = None if r is None else float(r.get("fidelidade") or J.score(question, r["markdown"]))
+            low = r is not None and float(r.get("confianca") or 1) < .35
+            if fr is None or fs >= fr + (0 if low else .1) or (low and fs >= fr - .05):
+                src = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
+                r = {"markdown": sm[1] + f"\n\n_Fonte: {src}; {g.score()}._", "intent": "tema:" + sm[0],
+                     "confianca": .6, "team": team, "probs": {}, "fidelidade": round(fs, 2)}
+    if r:
+        r["foco_jogador"], r["estat"] = _focus_of(g, question, r.get("markdown") or "")
+    return r
 
 
 def split_questions(question: str) -> List[str]:

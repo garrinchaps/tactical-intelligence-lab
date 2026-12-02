@@ -47,7 +47,15 @@ def is_composite(question: str) -> bool:
     q = question or ""
     words = len(q.split())
     asks = q.count("?") + len(re.findall(r"(?:^|[.?!]\s+)(?:" + IMPERATIVE + r")\b", _fold(q)))
-    return words >= 45 and asks >= 2
+    if words >= 45 and asks >= 2:
+        return True
+    return words >= 6 and len(parts(q)) >= 2          # rodada 27v: "quem circulou, quem rompeu linhas e quem…?"
+
+
+def _is_long(question: str) -> bool:
+    q = question or ""
+    asks = q.count("?") + len(re.findall(r"(?:^|[.?!]\s+)(?:" + IMPERATIVE + r")\b", _fold(q)))
+    return len(q.split()) >= 45 and asks >= 2
 
 
 def _sentences(q: str) -> List[str]:
@@ -57,7 +65,7 @@ def _sentences(q: str) -> List[str]:
 def parts(question: str) -> List[str]:
     """Pedidos da pergunta composta, na ordem em que aparecem."""
     out: List[str] = []
-    for s in _sentences(question):
+    for s in _sentences(re.sub(r"\s+[—–]\s+", ", ", question or "")):
         fs = _fold(s)
         is_q = s.endswith("?")
         imp = re.match(r"^(" + IMPERATIVE + r")\b", fs)
@@ -67,7 +75,7 @@ def parts(question: str) -> List[str]:
             continue
         body = s.rstrip("?.! ")
         # "explique quem A, quem B e quem C" → 3 pedidos
-        pieces = re.split(r",\s+(?=" + WH + r"\b)|\s+e\s+(?=(?:quem|qual|quais|onde|quando)\b)|;\s*|"
+        pieces = re.split(r",\s+(?=" + WH + r"\b)|\s+e\s+(?=(?:quem|qual|quais|onde|quando|como|que|o que)\b)|;\s*|"
                           r",\s+(?:e\s+)?(?=(?:" + IMPERATIVE + r")\b)", body, flags=re.I)
         if len(pieces) == 1 and imp and re.match(r"^(separe|compare|diferencie|defina|divida|cruze)\b", fs) and "," in body:
             head = re.match(r"^\s*(\S+)\s+", body).group(1)
@@ -309,7 +317,13 @@ def _a_audit(g: Game, q: str, team: str, memory) -> Optional[str]:
 # (padrão no PEDIDO, leituras em ordem de preferência)
 ASPECTS: List[Tuple[str, List[Callable]]] = [
     (r"hipotese (tatica )?principal|explicacao alternativa|refut", [_a_hypothesis]),
-    (r"coordenad|mostre como usar", [_h("themes", "h_data_limits")]),
+    (r"coordenad|mostre como usar|nao podemos avaliar|nao da para avaliar|nao pode(mos)? ser avaliad",
+     [_h("themes", "h_data_limits")]),
+    (r"mudanca .{0,20}(alterou|mudou)|alterou a funcao|qual troca", [_h("analyst_plus", "h_subs_impact"),
+                                                                     _h("analyst_plus", "h_subs_intent")]),
+    (r"vantagem repetivel|numeros soltos|repetivel", [_a_repeat]),
+    (r"necessidade tatica|melhor resposta para", [_h("themes", "h_player_choice")]),
+    (r"quem (protegeu|protege|cobriu|cobre)\b", [_h("situations", "h_def_influence"), _h("reasoning", "r_defensive")]),
     (r"amostra suficiente|finalizador acima", [_a_sample]),
     (r"perd\w* .{0,15}bolas?|perdas? .{0,25}(regi|onde|ocorre|perigos)", [_a_losses, _h("brain", "h_errors_to_chances")]),
     (r"indispensave|dado adicional|que dado|seria necessari|exigem dados", [_a_needed]),
@@ -359,6 +373,7 @@ ASPECTS: List[Tuple[str, List[Callable]]] = [
     (r"gestao de resultado|administrar|impacto individual", [_h("analyst_plus", "h_subs_intent")]),
     (r"discorda|jogamos melhor", [_h("analyst_plus", "h_good_bad"), _h("analyst_plus", "h_fair_result")]),
     (r"investigaria no video|hipotese voce", [_a_hypothesis]),
+    (r"do banco|no banco|reservas? (que|teria|poderia)", [_h("analyst_plus", "h_bench_unused"), _h("scenarios", "h_bench")]),
     (r"reserva|banco|substitu|troca|entrada", [_h("analyst_plus", "h_subs_impact"),
                                                         _h("analyst_plus", "h_subs_intent"), _h("scenarios", "h_bench"),
                                                         _h("analyst_plus", "h_bench_unused")]),
@@ -501,6 +516,11 @@ def answer(g: Game, question: str, team: str, memory=None) -> Optional[Dict[str,
             gaps.append(p)
     if len(items) < 2 and not (items and ev_gaps):
         return None
+    short = not _is_long(question)
+    if short:                                       # pergunta curta: só as partes com leitura própria
+        items = [it for it in items if not (it[1] or "").startswith("está no item")]
+        if gaps or len(items) < 2:
+            return None
     cov = _coverage(g)
     fq = _fold(question)
     out = []
@@ -521,6 +541,8 @@ def answer(g: Game, question: str, team: str, memory=None) -> Optional[Dict[str,
     if gaps:
         out.append("**Sem número para responder:** " + "; ".join(gp.rstrip("?") for gp in gaps[:4]) +
                    " — a fonte deste jogo não traz o dado que essas partes pedem.")
+    if short:
+        return {"markdown": "\n\n".join(out), "n_items": len(items), "n_parts": len(ps), "gaps": gaps}
     lim = []
     for pat, key, txt in LIMITS:
         if re.search(pat, fq) and not cov.get(key):
@@ -558,3 +580,21 @@ def answer(g: Game, question: str, team: str, memory=None) -> Optional[Dict[str,
     why.append("um jogo é amostra pequena para tendência")
     out.append(f"**Confiança: {conf}** — " + "; ".join(why) + ".")
     return {"markdown": "\n\n".join(out), "n_items": len(items), "n_parts": len(ps), "gaps": gaps}
+
+
+def single(g: Game, question: str, team: str, memory=None) -> Optional[Tuple[str, str]]:
+    """Rodada 27v: pergunta curta de um tema só ("quem deve ser provocado, neutralizado ou protegido?") → a leitura do
+    tema, direto (usada quando o cérebro não respondeu ou respondeu com pouca confiança)."""
+    fq = _fold(question)
+    for pat, fns in ASPECTS[:-1]:                # o último padrão ("melhor/superior") é genérico demais sozinho
+        if not re.search(pat, fq):
+            continue
+        for fn in fns:
+            try:
+                md = fn(g, question, team, memory)
+            except Exception as exc:              # noqa: BLE001
+                R._log_error("tema_direto_" + getattr(fn, "__name__", "?"), exc)
+                md = None
+            if md:
+                return getattr(fn, "__name__", "tema"), md
+    return None

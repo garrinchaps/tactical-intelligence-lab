@@ -21,7 +21,8 @@ from typing import Any, Dict, Optional
 import numpy as np
 import pandas as pd
 
-SNAP_PATH = Path("data/processed/scout_universe_v32.pkl")   # v32 (r27t): fase recente na nota (±), realismo de mercado
+SNAP_PATH = Path("data/processed/scout_universe_v33.pkl")   # v33 (r27v): ajustes nominais do usuário (topo e Brasil)
+V32 = Path("data/processed/scout_universe_v32.pkl")
 V31 = Path("data/processed/scout_universe_v31.pkl")
 V30 = Path("data/processed/scout_universe_v30.pkl")
 V29 = Path("data/processed/scout_universe_v29.pkl")
@@ -33,7 +34,7 @@ V24 = Path("data/processed/scout_universe_v24.pkl")
 V23 = Path("data/processed/scout_universe_v23.pkl")
 V22 = Path("data/processed/scout_universe_v22.pkl")
 META_PATH = Path("data/processed/scout_universe_v9.json")
-OLD_SNAPS = [V31, V30, V29, V28, V27, V26, V25, V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
+OLD_SNAPS = [V32, V31, V30, V29, V28, V27, V26, V25, V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
              Path("data/processed/scout_universe.pkl")]
 
 
@@ -743,4 +744,17 @@ if __name__ == "__main__":
 
     warnings.simplefilter("ignore", pd.errors.PerformanceWarning)    # rodada 27o: avisos internos enchiam o terminal
     warnings.filterwarnings("ignore", message="This pattern is interpreted as a regular expression")
-    main()
+    import sys
+
+    if "--so-notas" in sys.argv:            # rodada 27v: só recalcula as notas sobre a fotografia anterior (minutos)
+        import time
+
+        t0 = time.time()
+        r = _upgrade_old()
+        if r is None:
+            main()
+        else:
+            print(f"Notas recalculadas em {time.time() - t0:.0f} s ({len(r['universe']):,} jogadores)."
+                  .replace(",", "."))
+    else:
+        main()

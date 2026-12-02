@@ -228,6 +228,24 @@ POTENTIAL_TARGETS.update({
 })
 REFERENCE_CEILINGS.update({"Daniel Batz": 73, "Alex Alves": 66})
 
+# rodada 27v — lista do usuário (02/12): "Nome|Clube" (peso 0,9) — topo mundial alto/baixo e brasileiros um pouco altos
+REFERENCE_TARGETS.update({
+    "Carlos Augusto|Internazionale": 81, "Éder Militão|Real Madrid": 82, "Léo|Vasco da Gama": 77, "Hulk|Fluminense": 76.5,
+    "Rodrygo|Real Madrid": 83, "Thiago Maia|Internacional": 75.5, "Arthur Cabral|Botafogo": 75.5,
+    "Willian Machado|Mirassol": 75.5, "Rodrigo Nestor|Bahia": 75.5, "Paulo Henrique|Vasco da Gama": 75.5,
+    "Luan Cândido|Vitória": 75.5, "Marlon|Grêmio": 75.5, "Lucas Evangelista|Palmeiras": 77, "Lucas Villalba|Botafogo": 73,
+    "Dominik Szoboszlai|Liverpool": 88, "Bukayo Saka|Arsenal": 87.5, "Victor Osimhen|Galatasaray": 84.5,
+    "Ollie Watkins|Al Hilal": 82, "Mario Hermoso|Roma": 81, "Alessandro Buongiorno|Napoli": 81.5,
+    "Oumar Solet|Udinese": 80.5, "Joachim Andersen|Fulham": 80.5, "Vanja Milinković-Savić|Napoli": 81.5,
+    "Amir Rrahmani|Napoli": 81, "Reece James|Chelsea": 82, "Malick Thiaw|Newcastle United": 81,
+    "Morgan Gibbs-White|Nottingham Forest": 84.5, "André Onana|Trabzonspor": 81, "Rodrigo Mora|Roma": 81,
+    "Benjamin Pavard|Internazionale": 81, "Max Kilman|West Ham United": 80, "Dávid Hancko|Atlético de Madrid": 81,
+    "Khvicha Kvaratskhelia|Paris Saint-Germain": 91, "Raphinha|Barcelona": 90.5, "Thibaut Courtois|Real Madrid": 89.5,
+    "Bruno Guimarães|Arsenal": 88.5, "Bruno Guimarães|Newcastle United": 88.5, "Luis Díaz|Bayern München": 89,
+    "Willian Pacho|Paris Saint-Germain": 86, "Pedro Porro|Tottenham Hotspur": 85, "Pau Cubarsí|Barcelona": 86,
+    "Igor Thiago|Brentford": 84, "Yan Diomande|Real Madrid": 84.5, "Micky van de Ven|Tottenham Hotspur": 84,
+})
+
 ANCHOR_WEIGHT = .6      # peso da referência de consenso na nota final de quem está na lista (o resto = números dele)
 ANCHOR_WEIGHT_CLUB = .9  # rodada 27o: "Nome|Clube" é correção nominal do usuário (Otávio 65 → ~70 com 60% não chegava)
 

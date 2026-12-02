@@ -1268,6 +1268,32 @@ Rodada 27u (01/12/2026, 685 testes verdes) — perguntas COMPOSTAS de treinador 
   respondidas, fidelidade 0,94, 0 respostas iguais, 9 de 250 parágrafos em mais de uma resposta; final da Copa (lances)
   25/25, 0,90, 0 iguais. Perguntas curtas (bateria 8) sem mudança: 48/48, 0,91. ~0,05 s por pergunta.
 
+Rodada 27v (02/12/2026, 691 testes verdes) — Assistente com memória e respostas limpas, treino automático, notas da lista:
+- ✅ Memória da conversa (`lab_ai/followup.py`, `brain.respond` agora embrulha `_respond_core`): cada resposta guarda o
+  protagonista e o número (`foco_jogador`, `estat`, em `brain_mem`); "como isso influenciou o jogo do Y?" é respondido
+  pelos LANCES (quantas bolas Y perdeu para X, minutos, se era no terço final = chance que deixou de nascer, se o time de X
+  finalizou em 15 s). Sem lances: diz que a fonte só tem totais. Sem memória ligável: "não consegui ligar o isso" (nada
+  inventado). Final da Copa: Enzo tirou 1 bola do Mbappé (57'), 2 do Griezmann (7', 14').
+- ✅ Respostas limpas (`lab_ai/clean.py`): sem "Limite:", "Fonte:", aviso de blocos omitidos, rótulo "Resposta direta" e
+  "Leitura do cenário" colada; pergunta de NÚMERO = resposta + números; ANÁLISE = completa. Selo 🔒/📐 só aparece quando a
+  conferência falhou; texto livre da IA generativa só com a opção ligada. Mensagens do chat em cartões.
+- ✅ Perguntas curtas de vários pedidos ("quem circulou, quem rompeu linhas e quem apenas acumulou passes?", "qual
+  hipótese…, qual hipótese rival… e o que investigar depois?") vão pela pergunta composta (só quando cada parte tem leitura
+  própria); tema único com confiança baixa usa a leitura direta do tema (`composite.single`). "Não encontrei <palavras
+  soltas>" acabou (só com cara de nome).
+- ✅ Treino automático (`python -m src.intelligence.lab_ai.auto_train`): pergunta (25 compostas + versões curtas + 48 da
+  auditoria + conversas de 2 perguntas) nos 4 jogos do banco quando existem + jogos da Copa com lances; avalia SEM CHUTAR
+  (👍 só com fidelidade ≥ 0,9, número do jogo e leitura escolhida por regra ou classificador ≥ 60%; 👎 só erro evidente;
+  o resto fica sem voto) e roda o "Treinar tudo" leve. Base de dev: 204 perguntas, 112 👍, 3 👎, 87 sem voto, 40 s.
+  Respostas-modelo do documento (nomes → xentx) em `corpus_referencia.txt` ensinam estilo à rede que escreve
+  (perplexidade neural 37,0 × Kneser-Ney 44,2 na base de dev).
+- ✅ Notas: ~45 alvos "Nome|Clube" da lista do usuário (Szoboszlai/Saka/Osimhen/Watkins/zagueiros da Serie A para baixo;
+  Kvaratskhelia/Raphinha/Courtois/Bruno Guimarães/Luis Díaz/Pacho/Porro/Cubarsí/Igor Thiago/Diomande/Van de Ven para cima;
+  Carlos Augusto 81, Militão 82, Léo 77, Hulk 76,5, Rodrygo 83, Thiago Maia/Arthur Cabral/Willian Machado/Nestor/Paulo
+  Henrique/Luan Cândido/Marlon 75,5, Villalba 73). Fotografia v33; `python -m src.scout.snapshot --so-notas` recalcula só
+  as notas sobre a v32 (minutos, não 20 min) — passo 12 do script.
+- Não feito: Mika Godts sem idade/país e jovens sem valor (lacuna das fontes; conferir com `python -m src.tools.sem_dados`).
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

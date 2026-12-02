@@ -123,8 +123,9 @@ def build_corpus(extra: Optional[List[str]] = None) -> List[List[str]]:
     meta_talk = re.compile(r"\b(fonte|fontes|dado|dados|resposta direta|não tenho|nao tenho|medid|base de dados|"
                            r"registrad|minuto exato|amostra)\b")
     # rodada 27q: respostas-modelo do caderno Croácia × Brasil (estilo de resposta pedido pelo usuário; nomes = xentx)
-    cad = Path(__file__).with_name("corpus_caderno.txt")
-    if cad.exists():
+    for cad in (Path(__file__).with_name("corpus_caderno.txt"), Path(__file__).with_name("corpus_referencia.txt")):
+        if not cad.exists():
+            continue
         for line in cad.read_text(encoding="utf-8").splitlines():
             if not line.strip() or line.startswith("#"):
                 continue

@@ -203,7 +203,9 @@ def _answer(question: str, current_context, use_llm: bool):
             res["brain"] = {k: brained.get(k) for k in ("intent", "confianca", "probs", "team", "fidelidade", "alternativas")}
             st.session_state["brain_mem"] = {"intent": brained["intent"] if brained["intent"] != "veredito"
                                              else (mem.get("intent") or "veredito"),
-                                             "team": brained["team"], "match_id": ctx.match_id}
+                                             "team": brained["team"], "match_id": ctx.match_id,
+                                             # rodada 27v: protagonista e número da resposta → "como isso influenciou…?"
+                                             "foco_jogador": brained.get("foco_jogador"), "estat": brained.get("estat")}
     if not match_only and brained is None and st.session_state.get("lab_ai_on", True):  # rodada 11: a NOSSA IA responde direto ou não acrescenta nada
         try:
             from src.intelligence.lab_ai import direct as DIRECT
@@ -305,6 +307,20 @@ def _answer(question: str, current_context, use_llm: bool):
             res["voz"] = {"trocas": v["trocas"], "nota_original": v["nota_original"], "nota_escolhida": v["nota_escolhida"]}
         except Exception:
             pass
+    try:                                                 # rodada 27v: só a resposta (sem rodapés técnicos)
+        from src.intelligence.lab_ai.clean import clean as _clean
+
+        res["report_markdown"] = _clean(res.get("report_markdown") or "", question)
+        if brained is None and ctx is not None:          # memória também quando outro motor respondeu
+            roster = ((res.get("evidence") or {}).get("metadata") or {}).get("match_player_roster") or []
+            head = (res["report_markdown"] or "").split("\n\n")[0]
+            foco = next((b for b in re.findall(r"\*\*([^*]+)\*\*", head) if b in roster), None)
+            m0 = st.session_state.get("brain_mem") or {}
+            if foco and m0.get("match_id") == ctx.match_id:
+                m0.update(foco_jogador=foco)
+                st.session_state["brain_mem"] = m0
+    except Exception:
+        pass
     try:                                                 # rodada 27p: comentário livre da IA generativa NEURAL
         from src.intelligence.lab_ai import neural_lm as NLM
 
@@ -381,6 +397,7 @@ def render(current_context, match_bar) -> None:
                   key="as_lock_match", help="Evita que uma pergunta como “no último minuto o Atlético…” leve para outro "
                                             "jogo do Atlético. Para trocar: cite os dois times com x/contra e o ano, "
                                             "diga “trocar de jogo”, ou use o botão abaixo.")
+        st.toggle("✍️ Mostrar o texto livre da IA generativa (não conferido)", value=False, key="as_show_generated")
         use_llm = st.toggle("Redigir com Gemini (precisa de GEMINI_API_KEY no .env)", value=False)
         if st.button("Limpar conversa"):
             st.session_state["chat_history"] = []
@@ -403,6 +420,13 @@ def render(current_context, match_bar) -> None:
         for i, e in enumerate(EXAMPLES):
             if cols[i % 3].button(e, key=f"as_ex_{i}", width="stretch"):
                 clicked = e
+    st.markdown("""<style>
+    [data-testid="stChatMessage"]{background:#0F1626;border:1px solid #1E2A44;border-radius:14px;padding:.6rem .9rem;
+      margin-bottom:.6rem}
+    [data-testid="stChatMessage"] li{margin-bottom:.25rem;line-height:1.5}
+    [data-testid="stChatMessage"] p{line-height:1.6}
+    [data-testid="stChatMessage"] strong{color:#E2E8F0}
+    </style>""", unsafe_allow_html=True)
     for hi, h in enumerate(history):
         if not isinstance(h, dict):
             continue
@@ -411,12 +435,12 @@ def render(current_context, match_bar) -> None:
         with st.chat_message("assistant", avatar="⚽"):
             st.markdown(_chat_text(h.get("a")))
             gs = h.get("guard")
-            if gs:
+            if gs == "falhou":                          # rodada 27v: o selo só aparece quando é preciso desconfiar
                 st.caption({"conferido": "🔒 Números conferidos pelo verificador contra os dados da partida.",
                             "motor": "📐 Números calculados direto dos dados do jogo pela IA do laboratório.",
                             "falhou": "⚠️ A conferência automática dos números falhou nesta resposta — confira os "
                                       "números na página do jogo."}.get(gs, ""))
-            if h.get("gerado"):
+            if h.get("gerado") and st.session_state.get("as_show_generated", False):
                 with st.expander("✍️ Texto livre escrito pela IA generativa (rede neural do laboratório)"):
                     st.markdown(h["gerado"])
                     st.caption("Escrito palavra por palavra pela nossa rede, sobre os temas desta resposta. Ela não gera "
