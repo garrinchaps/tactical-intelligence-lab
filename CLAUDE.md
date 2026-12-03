@@ -893,3 +893,15 @@ Pendente / limitações honestas:
 
 Diga em poucas linhas o que mudou, quais comandos o usuário deve rodar (só os necessários) e o que ficou pendente.
 Atualize a seção 6 e a seção 7 deste arquivo quando algo for baixado ou concluído.
+
+
+## 9. Processo multi-IA (pedido explícito do usuário, 03/12/2026)
+
+- Mudanças arquiteturais, infraestrutura, banco, IA, dados ou publicação devem receber críticas independentes de pelo menos dois modelos diferentes antes de serem aprovadas, quando as ferramentas/autenticações permitirem.
+- O objetivo é encontrar discordâncias e riscos, não forçar consenso. Cada revisor recebe contexto igual e registra parecer antes de conhecer a conclusão dos outros.
+- Nunca afirmar que Claude/Gemini/Adapta/Antigravity/Perplexity/Cursor/OpenCode analisou algo sem resposta/log/review/commit verificável.
+- Não usar API paga, créditos, overage, trial com cobrança ou enviar segredos/dados privados a terceiros.
+- Agentes trabalham em branches separados/PRs draft. Nenhum agente faz merge na main, deploy, migração ou altera produção sem autorização.
+- Ausência de revisor externo é bloqueio/pendência explícita, não aprovação implícita. Em caso de desacordo, usar evidência, testes ou experimento reproduzível; preservar a objeção minoritária.
+- Protocolo completo, estados das integrações e formulário de registro: `docs/PROTOCOLO_MULTI_IA.md`.
+- Status de integrações em 03/12/2026: Claude GitHub Action instalado mas aguardando `CLAUDE_CODE_OAUTH_TOKEN`; Adapta ONE aberto sem API e sem ação de digitação/click nesta sessão; Antigravity sem instância remota conectada; Gemini/Perplexity/Cursor/OpenCode sem ponte de execução confirmada.
