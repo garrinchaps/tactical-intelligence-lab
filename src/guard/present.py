@@ -47,8 +47,11 @@ def tag_numbers(text: str, evidence: Dict[str, Any], show_tags: bool = True) -> 
     """Devolve (texto sem trechos SEM ORIGEM — com etiquetas se show_tags —, resumo com a conferência)."""
     from src.reports.report_builder import NumericHallucinationGuard as G
 
-    if not text or not evidence:
+    if not text:
         return text, {"exato": 0, "derivado": 0, "sem_origem": 0, "ocultadas": 0}
+    # Evidência ausente não é sinônimo de número correto: classifique contra um conjunto vazio,
+    # para que afirmações numéricas sem origem sejam ocultadas em vez de passarem sem auditoria.
+    evidence = evidence or {}
     items = [i for i in G.classify_numbers(text, evidence) if not _is_year(i, text)]
     segs = _segments(text)
     bad = [i for i in items if i["classe"] == "NÃO RASTREÁVEL"]
