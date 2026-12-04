@@ -29,6 +29,18 @@ def test_bold_numbers_and_present_keeps_raw():
     assert present({"report_markdown": "Olá!", "evidence": None})["report_markdown"] == "Olá!"
 
 
+@pytest.mark.parametrize("evidence", [None, {}])
+def test_present_hides_numeric_claim_when_evidence_is_missing(evidence):
+    res = {"report_markdown": "O jogador deu 27 passes.", "evidence": evidence}
+
+    present(res)
+
+    assert "27" not in res["report_markdown"]
+    assert res["number_tags"]["sem_origem"] == 1
+    assert res["number_tags"]["ocultadas"] == 1
+
+
+
 # ---------------------------------------------------------------- Gemini
 def _fake_genai(monkeypatch, behaviour):
     calls = []
