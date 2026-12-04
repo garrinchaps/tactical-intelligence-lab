@@ -41,6 +41,26 @@ def test_present_hides_numeric_claim_when_evidence_is_missing(evidence):
 
 
 
+@pytest.mark.parametrize("evidence", [None, {}])
+def test_missing_evidence_hides_multiple_counts_but_preserves_years_and_method_constants(evidence):
+    res = {
+        "report_markdown": (
+            "A temporada foi 2024. A partida teve 90 minutos. "
+            "O jogador deu 27 passes em 31 jogos."
+        ),
+        "evidence": evidence,
+    }
+
+    present(res)
+
+    assert "A temporada foi 2024." in res["report_markdown"]
+    assert "A partida teve 90 minutos." in res["report_markdown"]
+    assert "27 passes" not in res["report_markdown"]
+    assert "31 jogos" not in res["report_markdown"]
+    assert res["number_tags"]["sem_origem"] == 2
+    assert res["number_tags"]["ocultadas"] == 1
+
+
 # ---------------------------------------------------------------- Gemini
 def _fake_genai(monkeypatch, behaviour):
     calls = []
