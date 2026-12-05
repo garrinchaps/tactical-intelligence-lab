@@ -62,24 +62,7 @@ def build_universe(db) -> Dict[str, Any]:
     valuations = D.table("tm_valores", ["transfermarkt_id", "data", "valor_mercado_eur"])
     universe = E.build_market_universe(players, history, valuations)
     if not clubs.empty:
-        from src.data_lake.ids import team_core
-
-        club_rows = clubs.copy()
-        if {"transfermarkt_id", "valor_total_eur"} <= set(club_rows.columns):
-            cv_id = club_rows.drop_duplicates("transfermarkt_id").set_index(
-                club_rows["transfermarkt_id"].astype(str))["valor_total_eur"].to_dict()
-            universe["clube_valor_total_eur"] = universe["clube_id"].astype(str).map(cv_id)
-        if "nome" in club_rows:
-            club_rows["_club_core"] = club_rows["nome"].map(team_core)
-            if "valor_total_eur" in club_rows:
-                cv_name = club_rows.drop_duplicates("_club_core").set_index("_club_core")["valor_total_eur"].to_dict()
-                by_name = universe["clube"].map(team_core).map(cv_name)
-                universe["clube_valor_total_eur"] = by_name.combine_first(
-                    universe.get("clube_valor_total_eur", pd.Series(index=universe.index, dtype=float)))
-            for source, target in (("liga", "clube_liga"), ("pais", "clube_pais")):
-                if source in club_rows:
-                    mapping = club_rows.drop_duplicates("_club_core").set_index("_club_core")[source].to_dict()
-                    universe[target] = universe["clube"].map(team_core).map(mapping)
+        universe = attach_club_metadata(universe, clubs)
     universe = E.fill_homonyms_from_club(db, universe)   # rodada 20: homônimos pelos jogos do próprio clube
     # rodada 10: a qualidade usa o nível do clube (valor do elenco), então vem DEPOIS de juntar os clubes
     universe = E.add_quality_scores(universe)
@@ -787,3 +770,44 @@ if __name__ == "__main__":
                   .replace(",", "."))
     else:
         main()
+
+
+def attach_club_metadata(universe: pd.DataFrame, clubs: pd.DataFrame) -> pd.DataFrame:
+    """Valor do elenco, liga e país do clube de cada jogador. Rodada 27x (crítica do ChatGPT, PR #26): o casamento
+    era pelo NÚCLEO do nome com `drop_duplicates` ("Barcelona" e "Barcelona SC" viravam o mesmo clube) e o nome passava
+    por cima do id já resolvido. Agora: 1º id do clube; 2º nome exato; 3º núcleo do nome só quando ele aponta para UM
+    clube. Núcleo ambíguo fica sem valor (lacuna), nunca o primeiro da lista."""
+    from src.data_lake.ids import norm as _norm, team_core
+
+    u = universe.copy()
+    rows = clubs.copy()
+    fields = [(src, dst) for src, dst in (("valor_total_eur", "clube_valor_total_eur"), ("liga", "clube_liga"),
+                                          ("pais", "clube_pais")) if src in rows]
+    if not fields:
+        return u
+    clube = u.get("clube", pd.Series("", index=u.index)).fillna("").astype(str)
+    if "transfermarkt_id" in rows and "clube_id" in u:
+        by_id = rows.drop_duplicates("transfermarkt_id").set_index(rows.drop_duplicates("transfermarkt_id")[
+            "transfermarkt_id"].astype(str))
+        ids = u["clube_id"].astype(str)
+    else:
+        by_id, ids = None, None
+    if "nome" in rows:
+        rows["_exact"] = rows["nome"].fillna("").astype(str).map(_norm)
+        rows["_core"] = rows["nome"].fillna("").astype(str).map(team_core)
+        exact_ok = rows.groupby("_exact")["_exact"].transform("size").eq(1)
+        core_ok = rows.groupby("_core")["_exact"].transform("nunique").eq(1)
+        by_exact = rows[exact_ok].set_index("_exact")
+        by_core = rows[core_ok].drop_duplicates("_core").set_index("_core")
+        k_exact, k_core = clube.map(_norm), clube.map(team_core)
+    for src, dst in fields:
+        val = pd.Series(np.nan, index=u.index, dtype=object)
+        if by_id is not None:
+            val = ids.map(by_id[src].to_dict())
+        if "nome" in rows:
+            val = val.combine_first(k_exact.map(by_exact[src].to_dict()))
+            val = val.combine_first(k_core.map(by_core[src].to_dict()))
+        if src == "valor_total_eur":
+            val = pd.to_numeric(val, errors="coerce")
+        u[dst] = val
+    return u

@@ -177,3 +177,41 @@ def test_score_only_game_declares_the_gap_and_never_invents():
     assert ("não traz" in md or "só tem **o placar e os gols**" in md) and "2 x 1" in md and "%" not in md
     r = BM.run_broad(verbose=False, games=["placar"])
     assert r["aprovadas"] == r["total"], [(c["pergunta"], c["falhas"]) for c in r["casos"] if c["falhas"]]
+
+
+def test_reference_anchor_never_crosses_barcelona_sc(monkeypatch):
+    import pandas as pd
+
+    from src.scout import overall as O
+
+    u = pd.DataFrame([
+        {"nome": "Pedri", "_core": "pedri", "clube": "Barcelona", "clube_pais": "Espanha", "minutos_12m": 900,
+         "qualidade": 70.0},
+        {"nome": "Pedri", "_core": "pedri", "clube": "Barcelona SC", "clube_pais": "Equador", "minutos_12m": 3000,
+         "qualidade": 60.0},
+    ])
+    monkeypatch.setattr(O, "REFERENCE_TARGETS", {"Pedri|Barcelona": 88}, raising=False)
+    hit = O._same_club_only(u, [0, 1], "Barcelona")
+    assert hit == [0]                                            # antes: o de mais minutos (Barcelona SC)
+    assert O._same_club_only(u, [0, 1], "Barcelona SC") == [1]
+    assert O._same_club_only(u.drop(columns="clube_pais"), [0, 1], "Barca") == []   # ambíguo: recusa
+
+
+def test_club_metadata_prefers_id_then_exact_name_never_ambiguous_core():
+    import pandas as pd
+
+    from src.scout.snapshot import attach_club_metadata
+
+    clubs = pd.DataFrame([
+        {"transfermarkt_id": "131", "nome": "FC Barcelona", "valor_total_eur": 900e6, "liga": "LaLiga", "pais": "Espanha"},
+        {"transfermarkt_id": "3709", "nome": "Barcelona SC", "valor_total_eur": 20e6, "liga": "LigaPro", "pais": "Equador"},
+    ])
+    u = pd.DataFrame([
+        {"nome": "Pedri", "clube": "Barcelona", "clube_id": "131"},          # id resolvido
+        {"nome": "Damián Díaz", "clube": "Barcelona SC", "clube_id": ""},    # nome exato
+        {"nome": "X", "clube": "Barcelona", "clube_id": ""},                 # núcleo ambíguo → lacuna
+    ])
+    out = attach_club_metadata(u, clubs)
+    assert out.loc[0, "clube_pais"] == "Espanha" and out.loc[0, "clube_valor_total_eur"] == 900e6
+    assert out.loc[1, "clube_pais"] == "Equador"
+    assert pd.isna(out.loc[2, "clube_pais"]) and pd.isna(out.loc[2, "clube_valor_total_eur"])

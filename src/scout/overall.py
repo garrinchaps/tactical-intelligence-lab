@@ -250,6 +250,29 @@ ANCHOR_WEIGHT = .6      # peso da referência de consenso na nota final de quem 
 ANCHOR_WEIGHT_CLUB = .9  # rodada 27o: "Nome|Clube" é correção nominal do usuário (Otávio 65 → ~70 com 60% não chegava)
 
 
+LAST_ANCHOR_AUDIT: Dict[str, Any] = {}
+
+
+def _same_club_only(d: pd.DataFrame, hit: list, club: str) -> list:
+    """Crítica cruzada do ChatGPT (PR #23): o núcleo do nome junta "Barcelona" e "Barcelona SC". Se as linhas achadas
+    são de clubes com nomes EXATOS diferentes: com país, vale a regra do Scout (`snapshot._country_guard`); sem país,
+    ficam só as do nome exato pedido — e, sem nenhum exato, a âncora é recusada (ambígua), nunca escolhida por minutos."""
+    if len(hit) < 2 or "clube" not in d:
+        return hit
+    from src.data_lake.ids import norm as _norm
+
+    rows = d.loc[hit]
+    names = rows["clube"].fillna("").astype(str).map(_norm)
+    if names[names.ne("")].nunique() <= 1:
+        return hit
+    if "clube_pais" in rows and rows["clube_pais"].fillna("").astype(str).str.strip().replace("", np.nan).nunique() > 1:
+        from src.scout.snapshot import _country_guard
+
+        return list(_country_guard(rows, club).index)
+    exact = names.eq(_norm(club))
+    return list(rows.index[exact]) if exact.any() else []
+
+
 def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFrame:
     """Rodada 27k — os alvos de consenso só corrigiam vieses de GRUPO; jogadores apontados nominalmente pelo usuário
     continuavam longe (Courtois 84, Batz 85, Bowen 87). Agora, para quem está NA LISTA e foi achado sem ambiguidade
@@ -284,6 +307,7 @@ def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFram
             # rodada 27o-b: "Otávio" também é o "Otavio Costa" do mesmo clube (nome contido); vale a linha que JOGA
             hit += [i for i in in_club if set(c.split()) <= set(str(core.get(i, "")).split())]
             hit = list(dict.fromkeys(hit))
+            hit = _same_club_only(d, hit, cl)          # rodada 27x: "Nome|Barcelona" nunca cai no Barcelona SC
             if not hit:
                 return []
             return [max(hit, key=lambda i: m12[i])]
@@ -298,6 +322,23 @@ def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFram
             return [max(hit, key=lambda i: m12[i])]
         return list(hit)
 
+    global LAST_ANCHOR_AUDIT                   # rodada 27x (pedido do ChatGPT): contagem real das âncoras na base
+    audit = {}
+    for lab, table in (("nota", REFERENCE_TARGETS), ("potencial", POTENTIAL_TARGETS)):
+        st = {"total": len(table), "resolvidas": 0, "sem_ligacao_clube_ou_ambiguas": 0, "nao_encontradas": 0,
+              "exemplos_sem_ligacao": []}
+        for name in table:
+            got = rows_for(name)
+            if got:
+                st["resolvidas"] += 1
+            elif (core == player_core(name.split("|", 1)[0])).any():
+                st["sem_ligacao_clube_ou_ambiguas"] += 1
+                if len(st["exemplos_sem_ligacao"]) < 15:
+                    st["exemplos_sem_ligacao"].append(name)
+            else:
+                st["nao_encontradas"] += 1
+        audit[lab] = st
+    LAST_ANCHOR_AUDIT = audit
     for name, target in REFERENCE_TARGETS.items():
         for i in rows_for(name):
             if pd.isna(q[i]) or abs(float(q[i]) - target) <= 1:
@@ -1236,7 +1277,8 @@ def save_report(u: pd.DataFrame, report: Dict[str, Any]) -> None:
         r["diferenca"] = None if r["overall"] is None or r["alvo"] is None else int(r["overall"] - r["alvo"])
         tgt_rows.append(r)
     diffs = [abs(r["diferenca"]) for r in tgt_rows if r["diferenca"] is not None]
-    doc = {"pesos": report["pesos"], "correcao": report.get("correcao"), "grade": report["grade"], "craques": rows,
+    doc = {"ancoras": LAST_ANCHOR_AUDIT,
+           "pesos": report["pesos"], "correcao": report.get("correcao"), "grade": report["grade"], "craques": rows,
            "tetos": caps, "alvos": tgt_rows, "erro_medio_alvos": round(float(np.mean(diffs)), 2) if diffs else None,
            "distribuicao": dist, "nao_encontrados": missing,
            "resumo": f"{hi} de {len(rows)} craques com 85+ · {dist['90+']} jogadores com 90+ no universo"
