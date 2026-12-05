@@ -1354,21 +1354,17 @@ Rodada 27x (05/12/2026, 721 testes verdes) — auditoria conjunta multi-IA (Clau
   dono); /readyz com quick_check a cada 5 min; prova fixa no CI. ATENÇÃO: comentários das IAs saem pela conta do dono —
   nunca escrever "arroba-claude" (dispara o workflow com permissão de escrita; hoje não roda porque o token não existe).
   Divisão combinada: ChatGPT = política/licenças por rota, Mesa e revisão estática; Claude = implementação + testes + CI.
-- ⏸️ SITE (RASCUNHO SITE-PUBLISH-001b, branch `claude/site-publish-001-rascunho`, aguardando aprovação do ChatGPT e
-  do dono; perfil B = privado, só o dono; piloto SEM garantia de disponibilidade — hiberna após ~12 h sem tráfego)
-  (guia: `docs/PUBLICAR_SITE.md`): o próprio app no Streamlit Community Cloud pelo branch `site`, que SÓ muda por
-  `site-branch.yml` disparado à mão com o SHA completo (ambiente `site` com aprovação do dono; commit novo por cima,
-  sem forçar). Dados no dataset PRIVADO `garrinchaps/tactical-intelligence-db/site/` (`nucleo.db.gz` +
-  `artefatos.tar.gz` com `_artefatos.json` (sha de cada arquivo) + `manifest.json` com `atualizado_em_base` e
-  `atualizado_em_scout` separados), enviados por HTTP puro (`src/tools/hf_http.py`). Artefatos só da lista explícita
-  `site_pacote.ARTIFACTS` (origem/uso/perfil; perfil A = nenhum). `site-atualizar.yml` (diário 06:23 BRT,
-  `site_atualizar.py`: catch_up FotMob/ESPN; publica só se a impressão digital do conteúdo das tabelas mudou —
-  correção de placar conta; Scout NÃO é refeito na nuvem). `site-recriar.yml` removido (não provado no runner).
-  App (`baixar_nucleo`): prepara (download + sha + base num arquivo POR VERSÃO + artefatos em
-  `data/publicacao/_staging/<versao>` conferidos) → `pendente` → promoção só no início do processo (ponteiro em
-  `data/site_versao.json`, `TACTICAL_DB_PATH` aponta para o arquivo da versão; versões velhas apagadas no início
-  seguinte); trava de arquivo contra preparo duplicado; a thread de 6 h só prepara.
-  `medir_site` lista o que NÃO mede. Falta: aprovação, medição no PC, teste com dataset HF descartável, secrets, deploy.
+- ⏸️ SITE (RASCUNHO SITE-PUBLISH-001, branch `claude/site-publish-001-rascunho`, aguardando aprovação do ChatGPT e
+  do dono; perfil B = privado, só o dono) grátis e idêntico ao app (guia: `docs/PUBLICAR_SITE.md`): o próprio app no Streamlit Community Cloud pelo branch
+  `site` (gerado pelo workflow `site-branch.yml` a cada push: config sem `address`, com `headless` e Authlib — PUSH
+  FORÇADO nesse branch); dados no dataset PRIVADO `garrinchaps/tactical-intelligence-db/site/` (`nucleo.db.gz` +
+  `artefatos.tar.gz` + `manifest.json` com sha256), enviados por HTTP puro (`src/tools/hf_http.py`, sem huggingface_hub/
+  pyyaml). `src/tools/site_pacote.py` monta/envia/baixa; `scripts/publicar_site.ps1` (PC, token só na memória);
+  `site-atualizar.yml` (diário 06:23 BRT: `src/tools/site_atualizar.py` = catch_up FotMob/ESPN sobre o núcleo) e
+  `site-recriar.yml` (domingo/botão: corta o banco completo do HF). App: `TIL_SITE_REPO` → `baixar_nucleo.ensure_site`
+  (sha256, troca atômica, extração segura do tar, confere a cada 6 h). Núcleo agora copia também as tabelas restantes.
+  Simulado de ponta a ponta (servidor HF falso + Streamlit + Playwright com senha): baixa, confere e abre igual ao app.
+  Falta (do usuário): secret `HF_TOKEN` no GitHub, 1º envio (`publicar_site.ps1`) e o deploy no share.streamlit.io.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

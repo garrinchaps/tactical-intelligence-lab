@@ -127,19 +127,15 @@ def ensure_database(progress=None) -> Optional[str]:
 def first_run_gate() -> None:
     """Chamado no topo do app: mostra uma barra enquanto baixa (só na 1ª abertura do servidor)."""
     if site_repo():                                    # rodada 27x: pacote do site (manifest) tem prioridade
-        if _GATE.get("done"):
-            return
-        import streamlit as st
+        dest = target_path()
+        if not (dest.exists() and dest.stat().st_size > 1_000_000):
+            import streamlit as st
 
-        if active_db() is None:
             st.info("Preparando a base de dados do laboratório (só na primeira abertura do servidor)…")
             bar = st.progress(0.0)
-            msg = ensure_site(progress=lambda f: bar.progress(min(1.0, f)), force_check=True)
-        else:
-            msg = boot_promote()                       # versão preparada pela thread: troca AGORA, no início
-        if msg:
-            st.caption(msg)
-        _GATE["done"] = True
+            msg = ensure_site(progress=lambda f: bar.progress(min(1.0, f)))
+            if msg:
+                st.caption(msg)
         start_refresher()
         return
     if not _secret("TIL_NUCLEO_URL") or (target_path().exists() and target_path().stat().st_size > 1_000_000):
@@ -154,24 +150,10 @@ def first_run_gate() -> None:
 
 
 # ====================================================================== rodada 27x — PACOTE DO SITE (manifest)
-# Ativo quando `TIL_SITE_REPO` (ou TIL_SITE=1, que usa o dataset padrão) está definido.
-#
-# Ordem da troca (revisão do ChatGPT #7430781534/#7430788944/#7430986411):
-#   1. baixa TUDO o que mudou e confere o sha256 de cada arquivo;
-#   2. a base vai para um ARQUIVO PRÓPRIO DA VERSÃO (`<base>_<versao>.db`, com o seu próprio -wal) e é validada;
-#      os artefatos são extraídos numa pasta de preparação (`data/publicacao/_staging/<versao>`), conferindo caminho,
-#      lista explícita e sha256 de cada arquivo contra o `_artefatos.json` de dentro do pacote;
-#   3. o estado ganha `pendente` (nada do que o app usa mudou até aqui — falhou antes, nada muda);
-#   4. PROMOÇÃO só ao iniciar o processo (antes de qualquer conexão): artefatos copiados da preparação, depois o estado
-#      aponta para o arquivo da versão nova (ponteiro) e `TACTICAL_DB_PATH` passa a ser ele. Falha no meio: o estado
-#      continua na versão anterior e o próximo início refaz a promoção a partir da preparação.
-#   A thread de 6 h só prepara (passos 1–3); conexões abertas nunca têm o arquivo trocado por baixo nem o -wal apagado.
-#   Arquivos de versões antigas são apagados no início seguinte. Uma trava de arquivo impede dois preparos ao mesmo tempo.
-_GATE: dict = {}                                       # o que já aconteceu NESTE processo (promoção, portão)
+# Ativo quando `TIL_SITE_REPO` (ou TIL_SITE=1, que usa o dataset padrão) está definido. Baixa `site/manifest.json`, depois
+# a base e os artefatos que mudaram (sha256 conferido), descompacta e grava a versão em data/site_versao.json. Uma
+# thread confere a cada 6 h se há versão nova e troca a base sozinha (a troca é atômica: os.replace).
 SITE_STATE = Path("data/site_versao.json")
-STAGING = Path("data/publicacao/_staging")
-LOCK = Path("data/publicacao/site_refresh.lock")
-LOCK_STALE_S = 2 * 3600
 CHECK_EVERY_S = int(os.getenv("TIL_SITE_CHECAR_S", str(6 * 3600)))
 
 
@@ -195,283 +177,86 @@ def _state() -> dict:
         return {}
 
 
-def _write_state(st_: dict) -> None:
-    import json
-
-    SITE_STATE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = SITE_STATE.with_name(SITE_STATE.name + ".tmp")
-    tmp.write_text(json.dumps(st_, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, SITE_STATE)                       # estado nunca fica pela metade
-
-
-def _site_base() -> Path:
-    """Caminho configurado (antes de o ponteiro mudar `TACTICAL_DB_PATH`)."""
-    return Path(os.getenv("TIL_SITE_DB_BASE") or target_path())
-
-
-def version_db_path(versao: str) -> Path:
-    base = _site_base()
-    safe = "".join(ch for ch in str(versao) if ch.isalnum()) or "v"
-    return base.with_name(f"{base.stem}_{safe}{base.suffix or '.db'}")
-
-
-def active_db() -> Optional[Path]:
-    d = _state().get("db")
-    p = Path(d) if d else None
-    return p if p is not None and p.is_file() and p.stat().st_size > MIN_DB_BYTES else None
-
-
-def _pointer_db() -> Optional[Path]:
-    d = _state().get("db")
-    return Path(d) if d and Path(d).is_file() else None
-
-
-def apply_pointer() -> Optional[Path]:
-    """Faz o app abrir o arquivo da versão ativa. Chamar ANTES de qualquer conexão com o banco."""
-    p = _pointer_db()
-    if p is None:
-        return None
-    os.environ.setdefault("TIL_SITE_DB_BASE", str(target_path()))
-    os.environ["TACTICAL_DB_PATH"] = str(p)
-    return p
-
-
-class _Lock:
-    """Trava de arquivo: um preparo por servidor. Trava velha (> 2 h, processo morto) é retomada."""
-
-    def __init__(self, path: Path = None):
-        self.path, self.ok = path or LOCK, False
-
-    def __enter__(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            if self.path.exists() and time.time() - self.path.stat().st_mtime > LOCK_STALE_S:
-                self.path.unlink(missing_ok=True)
-            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, str(os.getpid()).encode())
-            os.close(fd)
-            self.ok = True
-        except FileExistsError:
-            self.ok = False
-        return self
-
-    def __exit__(self, *a):
-        if self.ok:
-            self.path.unlink(missing_ok=True)
-        return False
-
-
-def _extract_to_staging(tgz: Path, dest: Path) -> dict:
-    """Extrai TODO o pacote de artefatos para a preparação, ou nada. Recusa o pacote inteiro se: faltar a lista interna,
-    algum membro não for arquivo comum, sair do projeto, não estiver na lista explícita, não estiver na lista interna,
-    o sha256 não conferir, ou um arquivo da lista interna não vier."""
+def ensure_site(progress=None, force_check: bool = False) -> Optional[str]:
+    """Garante a base e os artefatos do site. Devolve uma frase curta do que fez (ou None se já estava em dia)."""
+    import gzip
     import json
     import shutil
     import tarfile
 
-    from src.tools import site_pacote as SP
-    from src.tools.hf_http import sha256_file
-
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
-    root = dest.resolve()
-    try:
-        with tarfile.open(tgz, "r:gz") as tf:
-            members = tf.getmembers()
-            inner_m = next((m for m in members if m.name == SP.INNER_MANIFEST and m.isfile()), None)
-            if inner_m is None:
-                raise RuntimeError("pacote de artefatos sem a lista interna (_artefatos.json) — recusado")
-            inner = json.loads(tf.extractfile(inner_m).read().decode("utf-8"))
-            seen = set()
-            for m in members:
-                if m.name == SP.INNER_MANIFEST:
-                    continue
-                name = m.name.replace("\\", "/")
-                target = (root / name).resolve()
-                if not m.isfile() or root not in target.parents or name.startswith("/") or ".." in name.split("/"):
-                    raise RuntimeError(f"membro inválido no pacote ({name!r}) — recusado")
-                if not SP.is_allowed(name, "B"):
-                    raise RuntimeError(f"arquivo fora da lista explícita ({name}) — recusado")
-                if name not in inner:
-                    raise RuntimeError(f"arquivo fora da lista interna ({name}) — recusado")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with tf.extractfile(m) as src, open(target, "wb") as out:
-                    shutil.copyfileobj(src, out)
-                if sha256_file(target) != inner[name]:
-                    raise RuntimeError(f"{name}: sha256 não confere — recusado")
-                seen.add(name)
-            missing = set(inner) - seen
-            if missing:
-                raise RuntimeError(f"faltam {len(missing)} arquivo(s) da lista interna — recusado")
-    except Exception:
-        shutil.rmtree(dest, ignore_errors=True)
-        raise
-    (dest / ".pronto").write_text("ok", encoding="utf-8")
-    return inner
-
-
-def _promote_artifacts(staging: Path) -> int:
-    """Copia a preparação para o projeto (cada arquivo: cópia temporária + os.replace). A preparação só é apagada depois
-    que o estado aponta para a versão nova — se cair no meio, o próximo início copia tudo de novo."""
-    import shutil
-
-    if not (staging / ".pronto").exists():
-        raise RuntimeError("preparação incompleta — nada promovido")
-    n = 0
-    for p in sorted(staging.rglob("*")):
-        if not p.is_file() or p.name == ".pronto":
-            continue
-        rel = p.relative_to(staging)
-        target = Path(".") / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(target.name + ".novo")
-        shutil.copyfile(p, tmp)
-        os.replace(tmp, target)
-        n += 1
-    return n
-
-
-def _cleanup_old_versions(keep: set) -> None:
-    base = _site_base()
-    for p in base.parent.glob(f"{base.stem}_*{base.suffix or '.db'}*"):
-        core = Path(str(p).replace("-wal", "").replace("-shm", ""))
-        if str(core) not in keep:
-            try:
-                p.unlink()
-            except OSError:
-                pass                                   # ainda aberto (Windows): fica para o próximo início
-
-
-def promote_pending() -> Optional[str]:
-    """Passo 4 — só ao iniciar o processo, antes de qualquer conexão com o banco."""
-    import shutil
-
-    st_ = _state()
-    pend = st_.get("pendente")
-    if not pend:
-        return None
-    db = Path(pend.get("db") or "")
-    if not db.is_file():                               # validado no preparo (validate_sqlite)
-        st_.pop("pendente", None)
-        _write_state(st_)
-        return None
-    staging = Path(pend["staging"]) if pend.get("staging") else None
-    n = _promote_artifacts(staging) if staging else 0
-    for old in Path("data/processed").glob("catalogo_*.parquet"):   # cópia do catálogo da base velha
-        old.unlink(missing_ok=True)
-    new = {k: v for k, v in st_.items() if k != "pendente"}
-    new.update({k: pend[k] for k in ("versao", "criado_em", "partidas", "ultimo_jogo_com_placar", "sha", "db",
-                                     "atualizado_em_base", "atualizado_em_scout") if k in pend})
-    new["promovido_em"] = time.time()
-    _write_state(new)                                  # o ponteiro muda AQUI, de uma vez
-    if staging:
-        shutil.rmtree(staging, ignore_errors=True)
-    apply_pointer()
-    _cleanup_old_versions({str(db)})
-    try:
-        from src.data_hub.db import DataHubDB
-
-        getattr(DataHubDB, "catalog_reset", lambda: None)()
-    except Exception:
-        pass
-    return f"base do site atualizada para a versão {new.get('versao')}" + (f" ({n} artefatos)" if n else "")
-
-
-def boot_promote() -> Optional[str]:
-    """Promove a versão preparada UMA vez por processo (no início, antes de qualquer conexão) e aponta o banco."""
-    if _GATE.get("promoted"):
-        apply_pointer()
-        return None
-    _GATE["promoted"] = True
-    msg = promote_pending()
-    apply_pointer()
-    return msg
-
-
-def ensure_site(progress=None, force_check: bool = False, live: bool = False) -> Optional[str]:
-    """Prepara a versão publicada e (se `live` for False, isto é, no início do processo) promove.
-    Devolve uma frase curta do que fez (ou None se já estava em dia)."""
     repo = site_repo()
     if not repo:
         return None
-    with _Lock() as lk:
-        if not lk.ok:
-            return None                                # outro preparo em andamento neste servidor
-        msg = _prepare(repo, progress, force_check)
-        if live or _GATE.get("promoted"):
-            return msg                                 # já houve o início deste processo: só prepara
-        done = boot_promote()
-        return done or msg
-
-
-def _prepare(repo: str, progress, force_check: bool) -> Optional[str]:
-    import json
-
     from src.tools import site_pacote as SP
     from src.tools.hf_http import HFRepo, sha256_file
 
     st_ = _state()
-    have_db = active_db() is not None
+    dest = target_path()
+    have_db = dest.exists() and dest.stat().st_size > MIN_DB_BYTES
     if have_db and not force_check and time.time() - float(st_.get("checado_em") or 0) < CHECK_EVERY_S:
         return None
     r = HFRepo(repo)
     man = json.loads(r.read_text(f"{SP.PREFIX}/{SP.MANIFEST}"))
-    versao = str(man.get("versao") or "")
-    cur = (st_.get("pendente") or {}).get("versao") or st_.get("versao")
-    if have_db and cur and versao < str(cur):
+    if have_db and st_.get("versao") and str(man.get("versao") or "") < str(st_["versao"]):
         # nunca volta para uma versão MAIS ANTIGA sozinho (rollback é decisão do dono: recolocar o manifest antigo
         # no dataset E apagar data/site_versao.json)
-        return f"o site publicado ({versao}) é mais antigo que a base daqui ({cur}) — mantive a atual"
-    files = man.get("arquivos") or {}
-    known = (st_.get("pendente") or {}).get("sha") or st_.get("sha") or {}
-    todo = [n for n, info in files.items() if not (have_db and known.get(n) == info.get("sha256"))]
-    if not todo:
-        st_["checado_em"] = time.time()
-        _write_state(st_)
-        return None
+        return f"o site publicado ({man.get('versao')}) é mais antigo que a base daqui ({st_['versao']}) — mantive a atual"
+    done = []
     work = Path("data/publicacao/_baixando")
     work.mkdir(parents=True, exist_ok=True)
-    got = {}
-    try:
-        for name in todo:                              # 1. baixa e confere TUDO antes de mexer em qualquer coisa
-            p = r.download(f"{SP.PREFIX}/{name}", work / name,
-                           progress=(lambda d, t: progress(d / t)) if (progress and name == SP.DB_GZ) else None)
-            if sha256_file(p) != files[name].get("sha256"):
-                raise RuntimeError(f"{name}: o arquivo baixado não confere (sha256) — mantive a base anterior")
-            got[name] = p
-        db_new = Path((st_.get("db") or "")) if SP.DB_GZ not in got else version_db_path(versao)
-        staging = None
-        if SP.DB_GZ in got:                            # 2a. base num arquivo próprio da versão
-            info = files[SP.DB_GZ]
-            db_new.parent.mkdir(parents=True, exist_ok=True)
-            tmp = db_new.with_name(db_new.name + ".novo")
+    files = man.get("arquivos") or {}
+    for name, info in files.items():
+        if have_db and (st_.get("sha") or {}).get(name) == info.get("sha256"):
+            continue
+        p = r.download(f"{SP.PREFIX}/{name}", work / name,
+                       progress=(lambda d, t: progress(d / t)) if (progress and name == SP.DB_GZ) else None)
+        if sha256_file(p) != info.get("sha256"):
+            p.unlink(missing_ok=True)
+            raise RuntimeError(f"{name}: o arquivo baixado não confere (sha256) — mantive a base anterior")
+        if name == SP.DB_GZ:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(dest.name + ".novo")
             try:
-                _gunzip_to(got[SP.DB_GZ], tmp)
+                _gunzip_to(p, tmp)
                 if info.get("sha256_descompactado") and sha256_file(tmp) != info["sha256_descompactado"]:
                     raise RuntimeError("o banco aberto não confere (sha256) — mantive a base anterior")
                 validate_sqlite(tmp, {"partidas": man.get("partidas"), "user_version": info.get("user_version"),
                                       "bytes_descompactado": info.get("bytes_descompactado")})
-                os.replace(tmp, db_new)                # arquivo NOVO: ninguém tem conexão aberta nele
-            finally:
+            except Exception:
                 tmp.unlink(missing_ok=True)
-        if SP.ART_TGZ in got:                          # 2b. artefatos na preparação, conferidos um a um
-            staging = STAGING / ("".join(ch for ch in versao if ch.isalnum()) or "v")
-            _extract_to_staging(got[SP.ART_TGZ], staging)
-    finally:
-        for p in got.values():
-            p.unlink(missing_ok=True)
-        for p in work.glob("*.baixando"):
-            p.unlink(missing_ok=True)
-    st_["pendente"] = {"versao": versao, "criado_em": man.get("criado_em"), "partidas": man.get("partidas"),
-                       "ultimo_jogo_com_placar": man.get("ultimo_jogo_com_placar"), "db": str(db_new),
-                       "staging": str(staging) if staging else None,
-                       "atualizado_em_base": man.get("atualizado_em_base") or man.get("criado_em"),
-                       "atualizado_em_scout": man.get("atualizado_em_scout"),
-                       "sha": {k: v.get("sha256") for k, v in files.items()}}
-    st_["checado_em"] = time.time()
-    _write_state(st_)                                  # 3. pendente (o app ainda usa a versão anterior)
-    return f"versão {versao} preparada ({', '.join(todo)})"
+                p.unlink(missing_ok=True)
+                raise
+            os.replace(tmp, dest)                    # conexões abertas seguem na base antiga até fechar
+            for side in (dest.with_name(dest.name + "-wal"), dest.with_name(dest.name + "-shm")):
+                side.unlink(missing_ok=True)
+            for old in Path("data/processed").glob("catalogo_*.parquet"):   # cópia do catálogo da base velha
+                old.unlink(missing_ok=True)
+        elif name == SP.ART_TGZ:
+            root = Path(".").resolve()
+            with tarfile.open(p, "r:gz") as tf:
+                for m in tf.getmembers():           # extração segura: só arquivos comuns dentro do projeto
+                    target = (root / m.name).resolve()
+                    if not m.isfile() or root not in target.parents:
+                        continue
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with tf.extractfile(m) as src, open(target, "wb") as out:
+                        shutil.copyfileobj(src, out)
+        p.unlink(missing_ok=True)
+        done.append(name)
+    st_ = {"versao": man.get("versao"), "criado_em": man.get("criado_em"), "partidas": man.get("partidas"),
+           "ultimo_jogo_com_placar": man.get("ultimo_jogo_com_placar"), "checado_em": time.time(),
+           "sha": {k: v.get("sha256") for k, v in files.items()}}
+    SITE_STATE.parent.mkdir(parents=True, exist_ok=True)
+    SITE_STATE.write_text(json.dumps(st_, ensure_ascii=False), encoding="utf-8")
+    if done:
+        try:                                         # base nova → o catálogo em memória é relido
+            from src.data_hub.db import DataHubDB
+
+            getattr(DataHubDB, "catalog_reset", lambda: None)()
+        except Exception:
+            pass
+        return f"base do site atualizada para a versão {man.get('versao')} ({', '.join(done)})"
+    return None
 
 
 _REFRESHER = {"on": False}
@@ -489,7 +274,7 @@ def start_refresher() -> None:
         while True:
             time.sleep(max(600, CHECK_EVERY_S))
             try:
-                ensure_site(force_check=True, live=True)   # só prepara; a troca é no próximo início
+                ensure_site(force_check=True)
             except Exception:
                 pass
 
@@ -497,10 +282,4 @@ def start_refresher() -> None:
 
 
 def site_status() -> dict:
-    """Versão ativa, datas da base e do Scout e se há versão nova esperando o próximo início."""
-    if not site_repo():
-        return {}
-    st_ = _state()
-    return {"versao": st_.get("versao"), "atualizado_em_base": st_.get("atualizado_em_base"),
-            "atualizado_em_scout": st_.get("atualizado_em_scout"),
-            "pendente": (st_.get("pendente") or {}).get("versao")}
+    return _state() if site_repo() else {}
