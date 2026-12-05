@@ -267,3 +267,38 @@ def test_refused_anchor_is_a_gap_not_a_penalty(monkeypatch):
     monkeypatch.setattr(O, "REFERENCE_CEILINGS", {}, raising=False)
     out = O.anchor_to_references(u.copy())
     assert float(out.loc[0, "qualidade"]) == 61.0
+
+
+def test_country_guard_edge_cases_from_review():
+    """Revisão do ChatGPT (#7430781053) ao SCOUT-ID-004: casos de borda do `_country_guard`."""
+    import pandas as pd
+
+    from src.scout import snapshot as S
+
+    def f(rows):
+        return pd.DataFrame(rows, columns=["nome", "clube", "clube_pais"])
+
+    # (a) país conhecido + país vazio, nomes diferentes: só o nome exato pedido
+    a = f([("A", "Barcelona", "Espanha"), ("B", "Barcelona SC", "")])
+    assert list(S._country_guard(a, "Barcelona")["nome"]) == ["A"]
+    assert list(S._country_guard(a, "Barcelona SC")["nome"]) == ["B"]
+    # (b) nomes distintos no mesmo país: o núcleo não prova; só equivalência explícita junta
+    b = f([("A", "Atlético Nacional", "Colômbia"), ("B", "Nacional", "Colômbia")])
+    assert list(S._country_guard(b, "Nacional")["nome"]) == ["B"]
+    ok = f([("A", "Arsenal FC", "Inglaterra"), ("B", "Arsenal", "Inglaterra"), ("C", "Arsenal de Sarandí", "")])
+    assert list(S._country_guard(ok, "Arsenal")["nome"]) == ["A", "B"]          # sufixo jurídico = mesmo clube
+    spurs = f([("A", "Tottenham", ""), ("B", "Tottenham Hotspur", "Inglaterra")])
+    assert list(S._country_guard(spurs, "Tottenham Hotspur")["nome"]) == ["A", "B"]   # apelido explícito da tabela
+    # (c) nome pedido ausente, candidatos de núcleo parecido: recusa
+    c = f([("A", "Barcelona SC", "Equador"), ("B", "Barcelona Sporting Club", "")])
+    assert S._country_guard(c, "Barcelona").empty
+    # (d) mesma grafia, um país conhecido e outro vazio: sem dica, segue (lacuna de metadado não prova homônimo);
+    #     com dica que não bate, ou dica sem país nas linhas, recusa; com dica certa, só as linhas daquele país
+    d = f([("A", "Nacional", "Uruguai"), ("B", "Nacional", "")])
+    assert list(S._country_guard(d, "Nacional")["nome"]) == ["A", "B"]
+    assert S._country_guard(d, "Nacional", country="Paraguai").empty
+    assert list(S._country_guard(d, "Nacional", country="Uruguai")["nome"]) == ["A"]
+    assert S._country_guard(f([("A", "Nacional", "")]), "Nacional", country="Uruguai").empty
+    # mesma grafia em dois países conhecidos (+ um vazio): sem dica, recusa
+    e = f([("A", "Nacional", "Uruguai"), ("B", "Nacional", "Paraguai"), ("C", "Nacional", "")])
+    assert S._country_guard(e, "Nacional").empty

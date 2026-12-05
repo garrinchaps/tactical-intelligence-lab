@@ -253,20 +253,10 @@ ANCHOR_WEIGHT_CLUB = .9  # rodada 27o: "Nome|Clube" é correção nominal do usu
 LAST_ANCHOR_AUDIT: Dict[str, Any] = {}
 
 
-_LEGAL_TOKENS = {"fc", "cf", "afc", "ec", "ac", "club", "clube", "futebol", "football", "calcio", "cd", "ca", "as", "sv",
-                 "vfl", "fk", "sk", "de", "do", "da", "esporte"}
-
-
 def _club_key(name: str) -> str:
-    """Chave para conferir "é o mesmo clube?" com UM só achado: apelido EXPLÍCITO da tabela (Tottenham → Tottenham
-    Hotspur, Inter → Internazionale, Atlético-MG → Atletico Mineiro) só no nome inteiro, depois tira sufixos jurídicos.
-    Diferente de `team_core`, NÃO tira "SC" — é ele que separa o Barcelona SC (Equador) do Barcelona (Espanha)."""
-    from src.data_lake.ids import ALIASES, norm as _norm
+    from src.scout.snapshot import _club_key as _k        # uma regra só (SCOUT-ID-004), mora no snapshot
 
-    n = _norm(name)
-    n = ALIASES.get(n, n)
-    toks = [t for t in n.replace("-", " ").split() if t and not t.isdigit() and t not in _LEGAL_TOKENS]
-    return " ".join(toks)
+    return _k(name)
 
 
 def _same_club_only(d: pd.DataFrame, hit: list, club: str) -> list:

@@ -504,33 +504,60 @@ def _club_scoped_rows(frame: pd.DataFrame, club: str) -> pd.DataFrame:
     return _country_guard(_club_scoped_rows_core(frame, club), club)
 
 
+_LEGAL_TOKENS = {"fc", "cf", "afc", "ec", "ac", "club", "clube", "futebol", "football", "calcio", "cd", "ca", "as", "sv",
+                 "vfl", "fk", "sk", "de", "do", "da", "esporte"}
+
+
+def _club_key(name: str) -> str:
+    """SCOUT-ID-004 — chave de EQUIVALÊNCIA EXPLÍCITA de clube: apelido da tabela `ids.ALIASES` só no nome inteiro
+    (Tottenham → Tottenham Hotspur, Inter → Internazionale, Atlético-MG → Atletico Mineiro) e sufixos jurídicos fora.
+    Diferente de `team_core`, NÃO tira "SC" — é ele que separa o Barcelona SC (Equador) do Barcelona (Espanha)."""
+    from src.data_lake.ids import ALIASES, norm as _norm
+
+    n = _norm(name)
+    n = ALIASES.get(n, n)
+    toks = [t for t in n.replace("-", " ").split() if t and not t.isdigit() and t not in _LEGAL_TOKENS]
+    return " ".join(toks)
+
+
 def _country_guard(rows: pd.DataFrame, club: str, country: str = "") -> pd.DataFrame:
-    """Rodada 27x (crítica cruzada do ChatGPT): o núcleo do nome junta "Barcelona" (Espanha) e "Barcelona SC" (Equador).
-    Se as linhas aceitas são de clubes com nomes EXATOS diferentes e de PAÍSES diferentes, ficam só as do clube pedido
-    (nome exato) e do mesmo país dele; se o nome pedido não bate exato com nenhum, a ligação é recusada (ambígua).
-    Vale igual para o caminho rápido (índice) e o lento."""
-    if rows is None or rows.empty or "clube" not in rows or "clube_pais" not in rows:
+    """Identidade do clube nas linhas que o núcleo do nome juntou ("Barcelona" e "Barcelona SC" têm o mesmo núcleo).
+
+    SCOUT-ID-004 (revisão do ChatGPT), regras em ordem:
+      1. Nomes DIFERENTES entre as linhas → ficam só as do clube pedido: nome exato ou equivalência explícita
+         (`_club_key`). O núcleo genérico não prova nada; linha com outro nome (com ou sem país) sai. Nenhuma bate →
+         recusa (vazio). Vale mesmo com um país só conhecido ou com país vazio.
+      2. Entre as que ficaram (mesmo clube pelo nome): país conhecido em MAIS DE UM lugar → precisa da dica de país
+         (`country`); sem dica, recusa.
+      3. Uma dica de país que não bate com o país conhecido → recusa. Com dica e país vazio nas linhas, nada prova o
+         país → recusa.
+      4. Mesmo nome, no máximo um país conhecido e sem dica → segue (lacuna de metadado não é prova de homônimo).
+    Recusar = lacuna (o chamador não liga nada), nunca escolher por minutos."""
+    if rows is None or rows.empty or "clube" not in rows:
         return rows
     from src.data_lake.ids import norm as _norm
 
-    names = rows["clube"].fillna("").astype(str).map(_norm)
-    pais = rows["clube_pais"].fillna("").astype(str).str.strip()
-    known = pais[pais.ne("")]
-    if known.nunique() <= 1:
-        return rows
-    if names[names.ne("")].nunique() <= 1:
-        # rodada 27x (ChatGPT): MESMO nome exato em países diferentes ("Nacional" do Uruguai × do Paraguai) — sem uma
-        # dica de país não dá para escolher; recusa em vez de misturar
-        return rows[pais.eq(country)] if country else rows.iloc[0:0]
-    want = _norm(club)
-    exact = names.eq(want)
-    if not exact.any():
+    raw = rows["clube"].fillna("").astype(str)
+    if "clube_tm" in rows:                       # sem clube nos jogos, vale o clube do cadastro (é por ele que casou)
+        raw = raw.where(raw.str.strip().ne(""), rows["clube_tm"].fillna("").astype(str))
+    names = raw.map(_norm)
+    pais = (rows["clube_pais"] if "clube_pais" in rows else pd.Series("", index=rows.index)
+            ).fillna("").astype(str).str.strip()
+    if names[names.ne("")].nunique() > 1:                                       # regra 1
+        want, wkey = _norm(club), _club_key(club)
+        same = names.eq(want) | raw.map(_club_key).eq(wkey)
+        same &= names.ne("")
+        if not same.any():
+            return rows.iloc[0:0]
+        rows, pais = rows[same], pais[same]
+    known = set(pais[pais.ne("")])
+    if country:                                                                 # regra 3
+        if country not in known:
+            return rows.iloc[0:0]
+        return rows[pais.eq(country)]
+    if len(known) > 1:                                                          # regra 2
         return rows.iloc[0:0]
-    countries = set(pais[exact & pais.ne("")])
-    keep = exact | (names.eq("") & (pais.isin(countries) | pais.eq("")))
-    if countries:
-        keep |= pais.isin(countries) & names.ne("") & ~names.isin(set(names[~exact & pais.ne("") & ~pais.isin(countries)]))
-    return rows[keep]
+    return rows                                                                 # regra 4
 
 
 def _club_scoped_rows_core(frame: pd.DataFrame, club: str) -> pd.DataFrame:
