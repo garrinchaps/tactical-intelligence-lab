@@ -27,6 +27,10 @@ Cloud. Nada foi reescrito: o que muda é só de onde vêm os dados.
 
 ## Passo a passo (uma vez, ~10 minutos)
 
+### 0. Medir antes (no PC, app fechado, ~5 min)
+`python -m src.tools.medir_site --montar` mostra o tamanho real do núcleo e o pico de memória ao abrir o catálogo e o
+Scout. Se o veredito não for "cabe com folga", rode de novo com `--anos 2` (ou 1). Cole o resumo no PR #26.
+
 ### 1. Token do Hugging Face
 1. https://huggingface.co/settings/tokens → **New token** → tipo **Write** → nome `til-site`.
 2. Copie o token (ele aparece uma vez só). **Não cole em chat, arquivo ou commit.**

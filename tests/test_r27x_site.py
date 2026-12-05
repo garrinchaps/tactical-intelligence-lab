@@ -337,3 +337,14 @@ def test_legacy_url_path_has_the_same_contract(tmp_path, monkeypatch):
     monkeypatch.setattr(httpx, "stream", lambda *a, **k: _Stream(gzip.compress(raw)))
     assert "baixada" in BN.ensure_database()
     assert sqlite3.connect(tmp_path / "db/n.db").execute("SELECT COUNT(*) FROM matches").fetchone()[0] == 4
+
+
+def test_measure_tool_reports_size_and_memory(tmp_path, monkeypatch):
+    from src.tools import medir_site as M
+
+    monkeypatch.chdir(tmp_path)
+    _db(tmp_path / "full.db")
+    rep = M.measure(tmp_path / "full.db", years=3, build=True)
+    assert rep["nucleo"]["bytes_aberto"] > rep["nucleo"]["bytes_gz"] > 0 and rep["estimativa"]["partidas"] == 4
+    assert [e["etapa"] for e in rep["etapas"]] == ["catálogo em memória", "fotografia do Scout"]
+    assert M.peak_rss_mb() > 0 and rep["veredito"]
