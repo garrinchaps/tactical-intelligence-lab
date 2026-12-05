@@ -102,6 +102,17 @@ def tag_numbers(text: str, evidence: Dict[str, Any], show_tags: bool = True) -> 
     return res, n
 
 
+def is_fixed_scope_text(res: Dict[str, Any]) -> bool:
+    """Dispensa do verificador só para texto FIXO de interface: as três condições juntas (marca tipada, motor local e
+    texto idêntico a um modelo). Saída do Gemini nunca entra; modelo que passe a interpolar a pergunta deixa de bater e
+    volta a ser conferido (falha fechada)."""
+    if res.get("response_kind") != "fixed_scope_text" or res.get("engine_used") != "LOCAL_SCOPE_GUARD":
+        return False
+    from src.intelligence.dynamic_analyst import LocalScopedWriter
+
+    return (res.get("report_markdown") or "") in LocalScopedWriter.FIXED_SCOPE_TEXTS.values()
+
+
 def present(res: Dict[str, Any], show_tags: bool = False) -> Dict[str, Any]:
     """
     Confere os números da resposta: trechos SEM ORIGEM saem do texto; o resultado da conferência fica em
@@ -110,6 +121,10 @@ def present(res: Dict[str, Any], show_tags: bool = False) -> Dict[str, Any]:
     if not res or res.get("report_raw") is not None:
         return res
     raw = res.get("report_markdown") or ""
+    if is_fixed_scope_text(res):                       # texto fixo de interface: não é análise, fica inteiro
+        res["guard_status"] = "nao_aplicavel"
+        res["number_tags"] = {"exato": 0, "derivado": 0, "sem_origem": 0, "ocultadas": 0}
+        return res
     try:
         tagged, n = tag_numbers(raw, res.get("evidence") or {}, show_tags=show_tags)
     except Exception as exc:               # a apresentação nunca derruba a resposta — mas NÃO finge que conferiu
@@ -124,7 +139,8 @@ def present(res: Dict[str, Any], show_tags: bool = False) -> Dict[str, Any]:
         except Exception:
             pass
         return res
-    res["guard_status"] = "conferido"
+    # sem evidência NÃO é "conferido": números sem origem já saíram do texto, mas o estado fica distinto
+    res["guard_status"] = "conferido" if res.get("evidence") else "sem_evidencia"
     try:                                   # seleções em português na tela (Brazil → Brasil)
         from src.ui.names import pt_text
 

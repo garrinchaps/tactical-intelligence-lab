@@ -438,9 +438,11 @@ def render(current_context, match_bar) -> None:
         with st.chat_message("assistant", avatar="⚽"):
             st.markdown(_chat_text(h.get("a")))
             gs = h.get("guard")
-            if gs == "falhou":                          # rodada 27v: o selo só aparece quando é preciso desconfiar
+            if gs in ("falhou", "sem_evidencia"):       # rodada 27v: o selo só aparece quando é preciso desconfiar
                 st.caption({"conferido": "🔒 Números conferidos pelo verificador contra os dados da partida.",
                             "motor": "📐 Números calculados direto dos dados do jogo pela IA do laboratório.",
+                            "sem_evidencia": "ℹ️ Esta resposta não tem dados da partida por trás; números sem "
+                                             "origem foram retirados do texto.",
                             "falhou": "⚠️ A conferência automática dos números falhou nesta resposta — confira os "
                                       "números na página do jogo."}.get(gs, ""))
             if h.get("gerado") and st.session_state.get("as_show_generated", False):

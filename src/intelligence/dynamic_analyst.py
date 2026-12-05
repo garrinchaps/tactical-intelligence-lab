@@ -1320,19 +1320,24 @@ class LocalScopedWriter:
         out.append(f"\n**Resumo:** {meta.get('placar', '')}. Para análises espaciais, escolha uma partida com eventos oficiais.")
         return "\n\n".join(out)
 
+    # Textos FIXOS de interface (saudação, ajuda, fora do assunto). Não são análise: o verificador de números não se aplica
+    # a eles (os números são exemplos de pergunta). A dispensa só vale para o texto IDÊNTICO a um destes modelos.
+    FIXED_SCOPE_TEXTS = {
+        "greeting": ("Olá! Estou com a partida carregada e pronto. Pergunte, por exemplo: "
+                     "*\"como foi a compactação defensiva do lado esquerdo no minuto 30?\"* ou "
+                     "*\"quem mais abasteceu o camisa 10 no segundo tempo?\"*"),
+        "help": ("Eu respondo sobre a partida carregada, no recorte que você pedir: minutos (\"entre 30 e 45\"), "
+                 "tempo (\"segundo tempo\"), lado (\"pela esquerda\"), fase (\"sem a bola\", \"transição\") ou atleta. "
+                 "Peça *\"relatório completo\"* para o dossiê inteiro."),
+        "off_topic": ("Essa foge do meu campo: não tenho dados nem xG sobre isso 😄. Aqui eu analiso futebol com os dados "
+                      "da partida carregada. Tente, por exemplo: *\"onde o adversário mais nos atacou no primeiro tempo?\"* "
+                      "ou *\"como foi a transição defensiva depois do minuto 60?\"*"),
+    }
+
     @staticmethod
     def off_topic(sc: QueryScope) -> str:
-        if sc.category == "greeting":
-            return ("Olá! Estou com a partida carregada e pronto. Pergunte, por exemplo: "
-                    "*\"como foi a compactação defensiva do lado esquerdo no minuto 30?\"* ou "
-                    "*\"quem mais abasteceu o camisa 10 no segundo tempo?\"*")
-        if sc.category == "help":
-            return ("Eu respondo sobre a partida carregada, no recorte que você pedir: minutos (\"entre 30 e 45\"), "
-                    "tempo (\"segundo tempo\"), lado (\"pela esquerda\"), fase (\"sem a bola\", \"transição\") ou atleta. "
-                    "Peça *\"relatório completo\"* para o dossiê inteiro.")
-        return ("Essa foge do meu campo: não tenho dados nem xG sobre isso 😄. Aqui eu analiso futebol com os dados da partida "
-                "carregada. Tente, por exemplo: *\"onde o adversário mais nos atacou no primeiro tempo?\"* ou "
-                "*\"como foi a transição defensiva depois do minuto 60?\"*")
+        cat = sc.category if sc.category in ("greeting", "help") else "off_topic"
+        return LocalScopedWriter.FIXED_SCOPE_TEXTS[cat]
 
 
 class DynamicTacticalAnalyst:
@@ -1601,7 +1606,8 @@ class DynamicTacticalAnalyst:
                     engine = f"GEMINI_API ({self.model_name})"
                 except Exception:
                     pass
-            return {"engine_used": engine, "report_markdown": text, "scope": sc.to_dict(), "evidence": None,
+            kind = {"response_kind": "fixed_scope_text"} if engine == "LOCAL_SCOPE_GUARD" else {}
+            return {"engine_used": engine, "report_markdown": text, "scope": sc.to_dict(), "evidence": None, **kind,
                     "hallucination_audit": {"is_grounded": True, "verified_decimals_count": 0,
                                             "verified_integers_count": 0, "unverified_decimals": [],
                                             "unverified_integers": [], "unverified_player_names": []}}
