@@ -162,6 +162,42 @@ def delete(email: str, path: Optional[Path] = None) -> None:
         c.execute("DELETE FROM contas WHERE email = ?", (str(email or "").lower(),))
 
 
+# ------------------------------------------------------------------ tentativas erradas (lado do servidor)
+# Rodada 27x (auditoria multi-IA): o contador de erros ficava só na sessão do navegador — recarregar a página zerava.
+# Agora fica no banco de contas: 5 erros seguidos travam a chave por 1 min, dobrando a cada novo erro (até 15 min).
+# A chave é "email:<e-mail>" no login com conta e "gate" na senha única da apresentação.
+THROTTLE_DDL = "CREATE TABLE IF NOT EXISTS tentativas (chave TEXT PRIMARY KEY, falhas INTEGER, travado_ate REAL)"
+THROTTLE_FREE, THROTTLE_BASE_S, THROTTLE_MAX_S = 5, 60.0, 900.0
+
+
+def throttle_wait(key: str, path: Optional[Path] = None, now: Optional[float] = None) -> int:
+    """Segundos que faltam para a chave poder tentar de novo (0 = liberada)."""
+    now = time.time() if now is None else now
+    with _conn(path) as c:
+        c.execute(THROTTLE_DDL)
+        r = c.execute("SELECT travado_ate FROM tentativas WHERE chave = ?", (str(key),)).fetchone()
+    return max(0, int(round((r[0] or 0) - now))) if r else 0
+
+
+def throttle_fail(key: str, path: Optional[Path] = None, now: Optional[float] = None) -> int:
+    """Registra um erro; devolve quantos segundos a chave fica travada (0 enquanto houver tentativas livres)."""
+    now = time.time() if now is None else now
+    with _conn(path) as c:
+        c.execute(THROTTLE_DDL)
+        r = c.execute("SELECT falhas FROM tentativas WHERE chave = ?", (str(key),)).fetchone()
+        n = (r[0] if r else 0) + 1
+        wait = 0.0 if n < THROTTLE_FREE else min(THROTTLE_MAX_S, THROTTLE_BASE_S * 2 ** (n - THROTTLE_FREE))
+        c.execute("INSERT INTO tentativas (chave, falhas, travado_ate) VALUES (?,?,?) ON CONFLICT(chave) DO UPDATE SET "
+                  "falhas = excluded.falhas, travado_ate = excluded.travado_ate", (str(key), n, now + wait))
+    return int(wait)
+
+
+def throttle_clear(key: str, path: Optional[Path] = None) -> None:
+    with _conn(path) as c:
+        c.execute(THROTTLE_DDL)
+        c.execute("DELETE FROM tentativas WHERE chave = ?", (str(key),))
+
+
 # ------------------------------------------------------------------ cookie assinado (lembrar neste aparelho)
 def make_token(email: str, days: int = COOKIE_DAYS, secret: Optional[bytes] = None) -> str:
     payload = f"{str(email).lower()}|{int(time.time()) + days * 86400}"

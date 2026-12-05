@@ -243,14 +243,21 @@ def _accounts_gate() -> None:
                 pw = st.text_input("Senha", type="password")
                 ok = st.form_submit_button("Entrar", type="primary", width="stretch")
             if ok:
+                key = "email:" + str(em or "").strip().lower()
+                wait = _throttle_wait(key)
+                if wait:                                  # rodada 27x: trava no servidor (recarregar não zera)
+                    st.error(f"Muitas tentativas erradas. Tente de novo em {wait} s.")
+                    st.stop()
                 if fails >= 5:
                     time.sleep(min(10, fails))
                 msg = A.verify(em, pw)
                 if not msg:
+                    _throttle_clear(key)
                     st.session_state["_til_user"] = {"email": em.strip().lower(), "metodo": "senha"}
                     st.session_state["_til_set_cookie"] = A.make_token(em)
                     st.session_state.pop("_gate_fails", None)
                     st.rerun()
+                _throttle_fail(key)
                 st.session_state["_gate_fails"] = fails + 1
                 st.error(msg)
         with t_new:
@@ -272,6 +279,33 @@ def _accounts_gate() -> None:
                         st.rerun()
                     st.error(msg)
     st.stop()
+
+
+def _throttle_wait(key: str) -> int:
+    try:
+        from src.ui import accounts as A
+
+        return A.throttle_wait(key)
+    except Exception:                                    # banco de contas indisponível: não trava ninguém
+        return 0
+
+
+def _throttle_fail(key: str) -> None:
+    try:
+        from src.ui import accounts as A
+
+        A.throttle_fail(key)
+    except Exception:
+        pass
+
+
+def _throttle_clear(key: str) -> None:
+    try:
+        from src.ui import accounts as A
+
+        A.throttle_clear(key)
+    except Exception:
+        pass
 
 
 def require() -> None:
@@ -308,13 +342,19 @@ def require() -> None:
             typed = st.text_input("Senha de acesso", type="password")
             ok = st.form_submit_button("Entrar", type="primary", width="stretch")
         if ok:
+            wait = _throttle_wait("gate")
+            if wait:                                     # rodada 27x: trava no servidor (recarregar não zera)
+                st.error(f"Muitas tentativas erradas. Tente de novo em {wait} s.")
+                st.stop()
             if fails >= 5:
                 time.sleep(min(10, fails))               # tentativa repetida fica lenta (sem bloquear o servidor todo)
             if check(typed):
+                _throttle_clear("gate")
                 st.session_state["_gate_ok"] = True
                 st.session_state["_gate_set_cookie"] = True
                 st.session_state.pop("_gate_fails", None)
                 st.rerun()
+            _throttle_fail("gate")
             st.session_state["_gate_fails"] = fails + 1
             st.error("Senha incorreta.")
     st.stop()
