@@ -106,6 +106,24 @@ origem é boa e fica como próximo passo (não feito nesta parte).
 * Teste novo: piso de 95% de números rastreáveis nas respostas do jogo-fixture. O próximo passo (não feito) é cada
   leitura devolver, junto com o texto, a chave de origem de cada número, para chegar a 100% sem depender do genérico.
 
+## 6b. Segunda rodada da crítica cruzada (ChatGPT, PRs #28/#25/#23)
+
+* **Origem por túnel** (`src/ui/gate.py`): o ngrok põe o IP real no FIM do `X-Forwarded-For` e o Tailscale Funnel não
+  manda cabeçalho de identidade. Agora `TIL_TUNEL` (posto pelo `apresentar.ps1`) decide: cloudflare → só
+  `cf-connecting-ip`; outros → último endereço do XFF; sem cabeçalho → chave por sessão + freio geral (até 8 s de espera
+  após muitos erros na janela de 15 min; só atrasa, nunca bloqueia todos). Primeiro valor do XFF, `x-real-ip` e
+  `tailscale-user-login` nunca são usados (forjáveis).
+* **API** (`apps/api/main.py`): `TIL_API_PROXY` (nenhum = par TCP; ultimo-xff; cloudflare); teto de 5.000 chaves sem
+  despejar balde ativo (chave nova com teto cheio = 429); `TIL_API_CONCORRENCIA` (4, devolve 503 sem fila);
+  `TIL_API_MAX_CORPO` (64 KB, 413) — limitação: corpo "chunked" sem Content-Length não é medido pelo middleware;
+  campos com tamanho e faixa (pydantic), `findings` sem objetos aninhados.
+* **Scout — Barcelona × Barcelona SC**: `snapshot._country_guard` (nome exato + mesmo país; sem nome exato e com dois
+  países = recusa) e `fill_homonyms_from_club` pelo nome exato do clube (antes o Pedri do Barcelona SC somava 120 min
+  nos dois; agora 90 e 30). Testes falham no código antigo.
+* **Jogo só com placar** (fixture `benchmark.score_only`): `brain._score_only_answer` diz que a base só tem placar e gols
+  e lista os gols; perguntas de placar seguem o caminho normal; mérito/posse/finalizações nunca viram número.
+  Prova fixa: **232/232** (10 + 74 perguntas × 3 jogos).
+
 ## 7. O que NÃO verifiquei
 
 * O documento da Mesa e a análise do ChatGPT (sem acesso).
@@ -115,5 +133,6 @@ origem é boa e fica como próximo passo (não feito nesta parte).
 
 ## 8. Testes
 
-* `python -m pytest -q`: **721 passed**.
-* Prova fixa do Assistente: **158/158**.
+* `python -m pytest -q`: **733 passed**.
+* Prova fixa do Assistente: **232/232**.
+* Baterias: 8 → 48/48 (fidelidade 0,905); 9 → 25/25 (0,938).

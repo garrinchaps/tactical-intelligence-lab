@@ -1338,6 +1338,14 @@ Rodada 27x (05/12/2026, 721 testes verdes) — auditoria conjunta multi-IA (Clau
   -journal; JWT exige `exp`/`sub`. Minutos à frente com UMA conta (`reasoning.match_end`: 120 com prorrogação — antes os
   gols de 108'/118' viravam 90' e duas leituras diziam ~74 e ~79). 97,6% dos números das respostas batem direto com os
   dados do jogo (teste com piso de 95%).
+- ✅ 2ª rodada da crítica cruzada (733 testes verdes): origem pelo TÚNEL (`gate.client_origin`, `TIL_TUNEL` posto pelo
+  `apresentar.ps1`: cloudflare = `cf-connecting-ip`; ngrok/outros = ÚLTIMO endereço do X-Forwarded-For; Funnel sem
+  cabeçalho = chave por sessão + freio geral de até 8 s após muitos erros — nunca bloqueio de todos). API: origem por
+  topologia (`TIL_API_PROXY` nenhum/ultimo-xff/cloudflare), teto real de 5.000 chaves sem despejar balde ativo,
+  simultaneidade 4 (503), corpo até 64 KB (413; corpo "chunked" sem tamanho não é medido — documentado), campos com
+  tamanho/faixa. Scout: Barcelona × Barcelona SC nunca se misturam (`snapshot._country_guard`, `fill_homonyms_from_club`
+  pelo nome exato do clube). Assistente: jogo SÓ COM PLACAR (`brain._score_only_answer`, fixture `benchmark.score_only`)
+  diz o que tem e o que não tem, sem número inventado; prova fixa 232/232 (10 + 74 × 3 jogos: estatísticas, lances, placar).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
