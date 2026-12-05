@@ -1346,6 +1346,14 @@ Rodada 27x (05/12/2026, 721 testes verdes) — auditoria conjunta multi-IA (Clau
   tamanho/faixa. Scout: Barcelona × Barcelona SC nunca se misturam (`snapshot._country_guard`, `fill_homonyms_from_club`
   pelo nome exato do clube). Assistente: jogo SÓ COM PLACAR (`brain._score_only_answer`, fixture `benchmark.score_only`)
   diz o que tem e o que não tem, sem número inventado; prova fixa 232/232 (10 + 74 × 3 jogos: estatísticas, lances, placar).
+- ✅ 3ª rodada com o ChatGPT (747 testes): commits do PR #28 trazidos com a autoria dele + contrato do verificador
+  (`present.is_fixed_scope_text`: marca + motor LOCAL_SCOPE_GUARD + texto idêntico ao modelo → `nao_aplicavel`; sem
+  evidência → `sem_evidencia`, nunca `conferido`); metadados do clube por id → nome exato → núcleo único
+  (`snapshot.attach_club_metadata`); âncoras Nome|Clube sem homônimo (`overall._same_club_only`) e contagem em
+  overall_calibration.json["ancoras"]; `TIL_API_PRIVADA=1` exige login nas rotas pesadas (padrão aberto: decisão do
+  dono); /readyz com quick_check a cada 5 min; prova fixa no CI. ATENÇÃO: comentários das IAs saem pela conta do dono —
+  nunca escrever "arroba-claude" (dispara o workflow com permissão de escrita; hoje não roda porque o token não existe).
+  Divisão combinada: ChatGPT = política/licenças por rota, Mesa e revisão estática; Claude = implementação + testes + CI.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
