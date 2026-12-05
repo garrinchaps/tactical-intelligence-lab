@@ -518,6 +518,35 @@ def quality_map() -> Dict[str, Dict[str, float]]:
 
 def _club_scoped_rows(frame: pd.DataFrame, club: str) -> pd.DataFrame:
     """Keep only rows explicitly associated with the requested club; never accept an unverified homonym."""
+    return _country_guard(_club_scoped_rows_core(frame, club), club)
+
+
+def _country_guard(rows: pd.DataFrame, club: str) -> pd.DataFrame:
+    """Rodada 27x (crítica cruzada do ChatGPT): o núcleo do nome junta "Barcelona" (Espanha) e "Barcelona SC" (Equador).
+    Se as linhas aceitas são de clubes com nomes EXATOS diferentes e de PAÍSES diferentes, ficam só as do clube pedido
+    (nome exato) e do mesmo país dele; se o nome pedido não bate exato com nenhum, a ligação é recusada (ambígua).
+    Vale igual para o caminho rápido (índice) e o lento."""
+    if rows is None or rows.empty or "clube" not in rows or "clube_pais" not in rows:
+        return rows
+    from src.data_lake.ids import norm as _norm
+
+    names = rows["clube"].fillna("").astype(str).map(_norm)
+    pais = rows["clube_pais"].fillna("").astype(str).str.strip()
+    known = pais[pais.ne("")]
+    if names[names.ne("")].nunique() <= 1 or known.nunique() <= 1:
+        return rows
+    want = _norm(club)
+    exact = names.eq(want)
+    if not exact.any():
+        return rows.iloc[0:0]
+    countries = set(pais[exact & pais.ne("")])
+    keep = exact | (names.eq("") & (pais.isin(countries) | pais.eq("")))
+    if countries:
+        keep |= pais.isin(countries) & names.ne("") & ~names.isin(set(names[~exact & pais.ne("") & ~pais.isin(countries)]))
+    return rows[keep]
+
+
+def _club_scoped_rows_core(frame: pd.DataFrame, club: str) -> pd.DataFrame:
     if frame is None or frame.empty or not club:
         return frame.iloc[0:0] if frame is not None else pd.DataFrame()
     from src.data_lake.ids import team_core

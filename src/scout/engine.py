@@ -3252,15 +3252,28 @@ def fill_homonyms_from_club(db, universe: pd.DataFrame, days: int = 365) -> pd.D
         return u
     if g.empty:
         return u
+    from src.data_lake.ids import norm as _norm
+
     g["core"] = g["player_name"].map(player_core)
     g["club_core"] = g["team_name"].map(team_core)
-    g = g.groupby(["core", "club_core"], as_index=False).agg(mins=("mins", "sum"), games=("games", "sum"),
-                                                            rating=("rating", "mean"))
-    key = dict(zip(zip(g["core"], g["club_core"]), g[["mins", "games", "rating"]].itertuples(index=False, name=None)))
+    g["club_exact"] = g["team_name"].map(lambda x: _norm(x))
+    agg = dict(mins=("mins", "sum"), games=("games", "sum"), rating=("rating", "mean"))
+    # rodada 27x (crítica cruzada do ChatGPT): "Barcelona" e "Barcelona SC" têm o MESMO núcleo ("barcelona") — somar pelo
+    # núcleo misturava os minutos de dois clubes. Primeiro o nome EXATO do clube; o núcleo só vale quando ele aponta
+    # para UM clube só (sem ambiguidade); ambíguo = nenhuma ligação.
+    exact = g.groupby(["core", "club_exact"], as_index=False).agg(**agg)
+    key_exact = dict(zip(zip(exact["core"], exact["club_exact"]),
+                         exact[["mins", "games", "rating"]].itertuples(index=False, name=None)))
+    n_clubs = g.groupby("club_core")["club_exact"].nunique()
+    solo = g[g["club_core"].map(n_clubs).fillna(0) == 1]
+    by_core = solo.groupby(["core", "club_core"], as_index=False).agg(**agg)
+    key = dict(zip(zip(by_core["core"], by_core["club_core"]),
+                   by_core[["mins", "games", "rating"]].itertuples(index=False, name=None)))
     for i in u.index[need]:
         for club_col in ("clube", "clube_tm"):
             c = _safe_str(u.at[i, club_col]) if club_col in u else ""
-            hit = key.get((str(u.at[i, "_core"]), team_core(c))) if c else None
+            hit = (key_exact.get((str(u.at[i, "_core"]), _norm(c))) or key.get((str(u.at[i, "_core"]), team_core(c)))) \
+                if c else None
             if hit:
                 m_, g_, r_ = hit
                 u.at[i, "minutos_12m"] = m_
