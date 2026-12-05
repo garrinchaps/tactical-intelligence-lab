@@ -121,7 +121,8 @@ def test_forged_first_xff_never_decides_the_key():
     assert gate.client_origin({"x-forwarded-for": "200.1.1.1"}, tunnel="ngrok") == "200.1.1.1"
     # identidade do Tailscale Serve e x-real-ip não valem (o Funnel não os envia; podem ser forjados)
     assert gate.client_origin({"tailscale-user-login": "a@b.com", "x-real-ip": "5.5.5.5"}, tunnel="tailscale") == "sem-origem"
-    assert gate.client_origin({"x-forwarded-for": "7.7.7.7, 100.64.0.9"}, tunnel="tailscale") == "100.64.0.9"
+    # GUARD-ORIGIN-005: o último XFF do Funnel só vale depois de teste observável no PC → por ora, sem origem
+    assert gate.client_origin({"x-forwarded-for": "7.7.7.7, 100.64.0.9"}, tunnel="tailscale") == "sem-origem"
 
 
 def test_cloudflare_uses_only_its_own_header():
@@ -229,9 +230,12 @@ def test_api_client_key_follows_declared_topology():
 
     req = SimpleNamespace(client=SimpleNamespace(host="10.0.0.2"),
                           headers={"x-forwarded-for": "6.6.6.6, 201.1.1.1", "cf-connecting-ip": "2001:db8::7"})
-    assert client_key(req, "nenhum") == "10.0.0.2"
-    assert client_key(req, "ultimo-xff") == "201.1.1.1"          # nunca o primeiro (forjável)
-    assert client_key(req, "cloudflare") == "2001:db8::7"
+    from apps.api.main import trusted_proxies
+
+    nets = trusted_proxies("10.0.0.0/8")                          # GUARD-ORIGIN-005: o par TCP é um proxy confiável
+    assert client_key(req, "nenhum", nets) == "10.0.0.2"
+    assert client_key(req, "ultimo-xff", nets) == "201.1.1.1"     # nunca o primeiro (forjável)
+    assert client_key(req, "cloudflare", nets) == "2001:db8::7"
 
 
 def test_api_limiter_has_a_real_cap_without_evicting_active_buckets():
@@ -299,3 +303,151 @@ def test_api_private_mode_requires_login_on_heavy_routes(tmp_path, monkeypatch):
     assert c.get("/api/v1/matches/1/report").status_code == 401
     monkeypatch.setenv("TIL_API_PRIVADA", "0")
     assert c.post("/api/v1/ai/lab/ask", json=body).status_code != 401                       # padrão: aberto
+
+
+
+# ---------------------------------------------------------------- GUARD-ORIGIN-005 (APPROVE com condições, ChatGPT)
+def test_g005_no_or_unknown_tunnel_never_trusts_headers(monkeypatch):
+    from src.ui import gate
+
+    for tun in ("", "xyz", "Tailscale", "auto"):
+        for forged in ("1.1.1.1", "2.2.2.2", "9.9.9.9, 8.8.8.8"):
+            assert gate.client_origin({"x-forwarded-for": forged, "cf-connecting-ip": "3.3.3.3"}, tunnel=tun) == "sem-origem"
+    monkeypatch.delenv("TIL_TUNEL", raising=False)
+    monkeypatch.setattr(gate, "_headers", lambda: {"x-forwarded-for": "1.1.1.1"})
+    tags = iter(["sessao-a", "sessao-a"])
+    monkeypatch.setattr(gate, "_session_tag", lambda: next(tags))
+    k1 = gate._tkey("gate")
+    monkeypatch.setattr(gate, "_headers", lambda: {"x-forwarded-for": "2.2.2.2"})
+    assert gate._tkey("gate") == k1 == "gate|sessao-a"            # trocar o XFF não troca a chave
+
+
+def test_g005_ngrok_validates_the_last_address():
+    from src.ui import gate
+
+    for forged in ("9.9.9.9", "lixo", "::1"):
+        assert gate.client_origin({"x-forwarded-for": f"{forged}, 200.1.1.1"}, tunnel="ngrok") == "200.1.1.1"
+    assert gate.client_origin({"x-forwarded-for": "200.1.1.1, 200.1.1.2"}, tunnel="ngrok") == "200.1.1.2"
+    assert gate.client_origin({"x-forwarded-for": "200.1.1.1, nao-e-ip"}, tunnel="ngrok") == "sem-origem"   # não recua
+    assert gate.client_origin({"x-forwarded-for": "2001:DB8::5"}, tunnel="ngrok") == "2001:db8::5"
+    assert gate.client_origin({"x-forwarded-for": "::ffff:200.1.1.9"}, tunnel="ngrok") == "200.1.1.9"
+    assert gate.client_origin({"x-forwarded-for": ""}, tunnel="ngrok") == "sem-origem"
+
+
+def test_g005_cloudflare_rejects_malformed_header():
+    from src.ui import gate
+
+    assert gate.client_origin({"cf-connecting-ip": "1.2.3.4"}, tunnel="cloudflare") == "1.2.3.4"
+    assert gate.client_origin({"cf-connecting-ip": "1.2.3.4, 5.6.7.8"}, tunnel="cloudflare") == "sem-origem"
+    assert gate.client_origin({"cf-connecting-ip": "<script>"}, tunnel="cloudflare") == "sem-origem"
+
+
+def test_g005_api_proxy_allowlist_parser():
+    import ipaddress
+
+    from apps.api.main import trusted_proxies
+
+    assert [str(n) for n in trusted_proxies()] == ["127.0.0.1/32", "::1/128"]      # padrão: loopback
+    assert trusted_proxies("") == []                                               # vazio = ninguém (falha fechada)
+    assert trusted_proxies("10.0.0.0/8, lixo") == []                               # um item inválido = ninguém
+    assert [str(n) for n in trusted_proxies("::ffff:10.0.0.0/104")] == ["10.0.0.0/8"]
+    assert ipaddress.ip_address("10.9.9.9") in trusted_proxies("10.0.0.0/8")[0]
+
+
+def test_g005_api_headers_only_from_trusted_peer():
+    from types import SimpleNamespace
+
+    from apps.api.main import client_key, trusted_proxies
+
+    def req(peer, **h):
+        return SimpleNamespace(client=SimpleNamespace(host=peer), headers=h)
+
+    loop = trusted_proxies()
+    # chegou direto (par TCP fora da lista) com cabeçalhos forjados → vale o par TCP
+    assert client_key(req("203.0.113.5", **{"cf-connecting-ip": "1.1.1.1"}), "cloudflare", loop) == "203.0.113.5"
+    assert client_key(req("203.0.113.5", **{"x-forwarded-for": "1.1.1.1"}), "ultimo-xff", loop) == "203.0.113.5"
+    # pelo proxy confiável (loopback, inclusive IPv4 mapeado em IPv6)
+    assert client_key(req("127.0.0.1", **{"cf-connecting-ip": "1.1.1.1"}), "cloudflare", loop) == "1.1.1.1"
+    assert client_key(req("::ffff:127.0.0.1", **{"x-forwarded-for": "6.6.6.6, 7.7.7.7"}), "ultimo-xff", loop) == "7.7.7.7"
+    assert client_key(req("::1", **{"x-forwarded-for": "lixo"}), "ultimo-xff", loop) == "::1"   # malformado → par
+    # configuração vazia/inválida = ninguém confiável
+    assert client_key(req("127.0.0.1", **{"cf-connecting-ip": "1.1.1.1"}), "cloudflare", []) == "127.0.0.1"
+    assert client_key(req("127.0.0.1", **{"cf-connecting-ip": "1.1.1.1"}), "desconhecido", loop) == "127.0.0.1"
+
+
+def _g005_app(tmp_path, calls):
+    from apps.api.main import create_app
+
+    app = create_app(tmp_path / "missing.db")
+
+    @app.post("/__eco")
+    async def _eco(request: __import__("fastapi").Request):
+        data = await request.body()
+        calls.append(len(data))
+        return {"n": len(data)}
+
+    return app
+
+
+def test_g005_chunked_body_is_limited_and_handler_never_runs(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from apps.api.main import MAX_BODY_BYTES
+
+    calls: list = []
+    c = TestClient(_g005_app(tmp_path, calls))
+
+    def chunks(total, size=4096):
+        data = b"x" * total
+        for i in range(0, total, size):
+            yield data[i:i + size]
+
+    ok = c.post("/__eco", content=chunks(MAX_BODY_BYTES))                     # exatamente o limite: passa
+    assert ok.status_code == 200 and ok.json()["n"] == MAX_BODY_BYTES
+    over = c.post("/__eco", content=chunks(MAX_BODY_BYTES + 1))               # +1 byte, sem Content-Length
+    assert over.status_code == 413 and calls == [MAX_BODY_BYTES]              # a rota não rodou de novo
+    big = c.post("/api/v1/ai/lab/ask", content=chunks(100_000), headers={"content-type": "application/json"})
+    assert big.status_code == 413                                             # antes era 422 (corpo lido)
+    assert c.post("/__eco", content=b"x" * (MAX_BODY_BYTES + 1)).status_code == 413
+    assert c.post("/__eco", content=b"x" * MAX_BODY_BYTES).status_code == 200
+
+
+def _g005_asgi(app, headers, messages):
+    import asyncio
+
+    sent: list = []
+    queue = list(messages)
+
+    async def receive():
+        return queue.pop(0) if queue else {"type": "http.disconnect"}
+
+    async def send(m):
+        sent.append(m)
+
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+             "scheme": "http", "path": "/__eco", "raw_path": b"/__eco", "query_string": b"", "root_path": "",
+             "headers": headers, "client": ("127.0.0.1", 5000), "server": ("testserver", 80)}
+    asyncio.run(app(scope, receive, send))
+    return sent
+
+
+def test_g005_invalid_or_excessive_content_length_and_disconnect(tmp_path):
+    calls: list = []
+    app = _g005_app(tmp_path, calls)
+    for cl in (b"abc", b"-5", b"999999999"):
+        sent = _g005_asgi(app, [(b"content-length", cl)], [{"type": "http.request", "body": b"{}", "more_body": False}])
+        assert sent[0]["status"] == 413
+    # corpo grande em pedaços com Content-Length MENTINDO (pequeno): conta o que é lido
+    sent = _g005_asgi(app, [(b"content-length", b"10")],
+                      [{"type": "http.request", "body": b"x" * 40000, "more_body": True},
+                       {"type": "http.request", "body": b"x" * 40000, "more_body": False}])
+    assert sent[0]["status"] == 413
+    # cliente desconecta no meio: o limite repassa a desconexão como veio (o servidor encerra a conexão),
+    # não inventa 413 e a rota não termina
+    from starlette.requests import ClientDisconnect
+
+    try:
+        sent = _g005_asgi(app, [], [{"type": "http.request", "body": b"x" * 100, "more_body": True}])
+    except ClientDisconnect:
+        sent = []
+    assert calls == [] and not any(m.get("status") == 413 for m in sent)

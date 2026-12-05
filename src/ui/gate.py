@@ -283,24 +283,37 @@ def _accounts_gate() -> None:
     st.stop()
 
 
-def client_origin(headers: dict | None = None, tunnel: str | None = None) -> str:
-    """Origem do visitante para o limite de tentativas — POR TÚNEL (rodada 27x, 2ª crítica cruzada do ChatGPT).
+def _ip_or_none(value) -> str | None:
+    """Endereço IP válido e normalizado (IPv4, IPv6, IPv4 mapeado em IPv6 → IPv4); qualquer outra coisa = None."""
+    import ipaddress
 
-    Só vale cabeçalho que o próprio túnel ESCREVE; nada que o visitante possa forjar decide a chave:
-    * cloudflare (TIL_TUNEL=cloudflare): `cf-connecting-ip`, que o cloudflared sobrescreve;
-    * ngrok: o ÚLTIMO endereço de `x-forwarded-for` — o ngrok acrescenta o IP real à DIREITA e mantém o que o cliente
-      mandou à esquerda (doc. ngrok "upstream headers"; MDN X-Forwarded-For);
-    * tailscale (Funnel): o Funnel não manda os cabeçalhos de identidade (eles são do Serve, dentro da tailnet). O proxy
-      do tailscaled acrescenta o par TCP ao `x-forwarded-for`, então vale o último endereço — A CONFERIR no smoke test
-      do PC; sem ele, "sem-origem".
-    * sem TIL_TUNEL: o último endereço de `x-forwarded-for` (o mais próximo do app), senão "sem-origem".
-    `tailscale-user-login`, `x-real-ip` e o PRIMEIRO endereço de `x-forwarded-for` não são mais usados."""
+    try:
+        ip = ipaddress.ip_address(str(value or "").strip())
+    except ValueError:
+        return None
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return str(mapped or ip)
+
+
+def client_origin(headers: dict | None = None, tunnel: str | None = None) -> str:
+    """Origem do visitante para o limite de tentativas — POR TÚNEL DECLARADO (GUARD-ORIGIN-005, aprovado pelo ChatGPT).
+
+    Só vale cabeçalho que o túnel declarado em `TIL_TUNEL` ESCREVE, e só se for um IP válido:
+    * cloudflare: `cf-connecting-ip` (o cloudflared sobrescreve);
+    * ngrok: o ÚLTIMO endereço de `x-forwarded-for` (o ngrok acrescenta o IP real à DIREITA; o da esquerda é do
+      visitante e pode ser forjado). Último malformado = sem origem (nunca recua para um endereço anterior);
+    * tailscale (Funnel): sem origem — o Funnel não manda os cabeçalhos de identidade (são do Serve) e o último XFF
+      só passa a valer depois de um teste observável no PC do dono;
+    * ausente ou desconhecido: sem origem — nenhum cabeçalho decide a chave.
+    "sem-origem" vira chave POR SESSÃO + freio geral que só atrasa (nunca uma chave única para todos)."""
     hd = _headers() if headers is None else {str(k).lower(): v for k, v in headers.items()}
     tun = (os.getenv("TIL_TUNEL", "") if tunnel is None else tunnel).strip().lower()
     if tun == "cloudflare":
-        return str(hd.get("cf-connecting-ip") or "").strip()[:80] or "sem-origem"
-    parts = [x.strip() for x in str(hd.get("x-forwarded-for") or "").split(",") if x.strip()]
-    return parts[-1][:80] if parts else "sem-origem"
+        return _ip_or_none(hd.get("cf-connecting-ip")) or "sem-origem"
+    if tun == "ngrok":
+        parts = [x.strip() for x in str(hd.get("x-forwarded-for") or "").split(",") if x.strip()]
+        return (_ip_or_none(parts[-1]) if parts else None) or "sem-origem"
+    return "sem-origem"
 
 
 def _session_tag() -> str:
