@@ -136,3 +136,20 @@ origem é boa e fica como próximo passo (não feito nesta parte).
 * `python -m pytest -q`: **733 passed**.
 * Prova fixa do Assistente: **232/232**.
 * Baterias: 8 → 48/48 (fidelidade 0,905); 9 → 25/25 (0,938).
+
+## 9. GUARD-ORIGIN-005 (APPROVE com condições do ChatGPT, #7437894974)
+
+Falhas reproduzidas no `a3475912` antes da correção (#7437865788): corpo de ~100 KB em pedaços passava pelo limite de
+64 KB (422 = lido pela rota); sem `TIL_TUNEL`, o X-Forwarded-For enviado pelo visitante virava a chave da trava.
+
+* **App (`src/ui/gate.py`)** — só o túnel DECLARADO decide: `cloudflare` → `cf-connecting-ip`; `ngrok` → último XFF;
+  ambos só se for IP válido (IPv4/IPv6, IPv4 mapeado vira IPv4; malformado = sem origem, nunca recua para outro valor).
+  `tailscale`, ausente ou desconhecido = sem origem → chave por sessão + freio geral que só atrasa. O último XFF do
+  Funnel só passa a valer depois de um teste observável no PC.
+* **API (`apps/api/main.py`)** — `TIL_API_PROXY_IPS` (IP/CIDR, padrão loopback; vazio ou com item inválido = ninguém
+  confiável). `cloudflare`/`ultimo-xff` só usam o cabeçalho quando o par TCP está nessa lista; senão, o par TCP.
+* **Corpo** — `BodyLimitMiddleware` (ASGI, camada de fora) conta os bytes LIDOS: 64 KiB exatos passam, +1 dá 413, com ou
+  sem Content-Length; Content-Length negativo/inválido/excessivo = 413 sem ler nada; a rota não roda depois do excesso.
+* `scripts/apresentar.ps1` não mudou: o `ValidateSet("auto","tailscale","ngrok","cloudflare")` + a troca do `auto` já
+  garantem que `TIL_TUNEL` é um dos três valores.
+* Testes: 7 novos + 2 ajustados em `tests/test_r27x_security.py` (falham no `a3475912`, passam aqui).

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import sqlite3
 from pathlib import Path
@@ -141,20 +142,60 @@ class _RateLimiter:
             q.append(now)
 
 
-def client_key(request: "Request", topology: str | None = None) -> str:
-    """Endereço do cliente para o limite, conforme a TOPOLOGIA DECLARADA em TIL_API_PROXY (rodada 27x):
-    * "nenhum" (padrão): a API é acessada direto — vale o par TCP (request.client.host);
-    * "ultimo-xff": há UM proxy confiável na frente que acrescenta o IP ao x-forwarded-for — vale o ÚLTIMO endereço;
-    * "cloudflare": vale cf-connecting-ip (o Cloudflare sobrescreve).
-    Nunca o primeiro endereço do x-forwarded-for (o cliente pode forjá-lo)."""
+DEFAULT_PROXY_IPS = "127.0.0.1/32,::1/128"
+
+
+def _norm_ip(value) -> str | None:
+    """IP válido e normalizado (IPv4 mapeado em IPv6 → IPv4); qualquer outra coisa = None."""
+    try:
+        ip = ipaddress.ip_address(str(value or "").strip())
+    except ValueError:
+        return None
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return str(mapped or ip)
+
+
+def trusted_proxies(raw: str | None = None) -> list:
+    """Proxies em que a API confia (TIL_API_PROXY_IPS, IPs ou CIDR separados por vírgula; padrão: loopback).
+    Lista vazia ou com QUALQUER item inválido = nenhum proxy confiável (falha fechada: vale o par TCP)."""
+    raw = os.getenv("TIL_API_PROXY_IPS", DEFAULT_PROXY_IPS) if raw is None else raw
+    nets = []
+    for item in str(raw).split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            net = ipaddress.ip_network(item, strict=False)
+        except ValueError:
+            return []
+        mapped = getattr(net.network_address, "ipv4_mapped", None)
+        if mapped is not None and net.prefixlen >= 96:              # ::ffff:10.0.0.0/104 → 10.0.0.0/8
+            net = ipaddress.ip_network(f"{mapped}/{net.prefixlen - 96}", strict=False)
+        nets.append(net)
+    return nets
+
+
+def client_key(request: "Request", topology: str | None = None, trusted: list | None = None) -> str:
+    """Endereço do cliente para o limite, conforme a TOPOLOGIA DECLARADA em TIL_API_PROXY (GUARD-ORIGIN-005):
+    * "nenhum" (padrão) ou valor desconhecido: o par TCP (request.client.host);
+    * "ultimo-xff": o ÚLTIMO endereço do x-forwarded-for — só se o par TCP for um proxy confiável;
+    * "cloudflare": cf-connecting-ip — só se o par TCP for um proxy confiável.
+    Par TCP fora de TIL_API_PROXY_IPS = o cabeçalho é ignorado (alguém chegou direto e pode tê-lo forjado).
+    Nunca o primeiro endereço do x-forwarded-for."""
     topo = (os.getenv("TIL_API_PROXY", "nenhum") if topology is None else topology).strip().lower()
-    peer = request.client.host if request.client else "desconhecido"
+    raw_peer = request.client.host if request.client else ""
+    peer = _norm_ip(raw_peer)
+    fallback = peer or (str(raw_peer)[:80] or "desconhecido")
+    if topo not in ("cloudflare", "ultimo-xff") or peer is None:
+        return fallback
+    nets = trusted_proxies() if trusted is None else trusted
+    peer_ip = ipaddress.ip_address(peer)
+    if not any(peer_ip.version == n.version and peer_ip in n for n in nets):
+        return fallback
     if topo == "cloudflare":
-        return str(request.headers.get("cf-connecting-ip") or peer)[:80]
-    if topo == "ultimo-xff":
-        parts = [x.strip() for x in str(request.headers.get("x-forwarded-for") or "").split(",") if x.strip()]
-        return (parts[-1] if parts else peer)[:80]
-    return peer
+        return _norm_ip(request.headers.get("cf-connecting-ip")) or fallback
+    parts = [x.strip() for x in str(request.headers.get("x-forwarded-for") or "").split(",") if x.strip()]
+    return (_norm_ip(parts[-1]) if parts else None) or fallback
 
 
 class _Concurrency:
@@ -176,6 +217,68 @@ class _Concurrency:
 
 
 MAX_BODY_BYTES = int(os.getenv("TIL_API_MAX_CORPO", "65536"))
+
+
+class _BodyTooLarge(HTTPException):
+    """413 levantado DENTRO da leitura do corpo: o FastAPI repassa HTTPException (não vira 400) e a rota não roda."""
+
+    def __init__(self) -> None:
+        super().__init__(status_code=413, detail="Corpo da requisição grande demais.")
+
+
+class BodyLimitMiddleware:
+    """Limite de corpo de verdade (GUARD-ORIGIN-005): conta os bytes LIDOS, com ou sem Content-Length.
+    * Content-Length acima do limite, negativo ou inválido → 413 sem ler nada;
+    * sem Content-Length (envio em pedaços): soma cada pedaço ao ser lido e corta ao passar do limite — no máximo
+      limite + 1 pedaço passa pela memória, nunca o corpo inteiro;
+    * limite exato passa; limite + 1 byte → 413. Desconexão do cliente segue normal."""
+
+    def __init__(self, app, max_bytes: int | None = None) -> None:
+        self.app, self.max_bytes = app, max_bytes
+
+    @staticmethod
+    async def _reject(send) -> None:
+        body = b'{"detail":"Corpo da requisi\\u00e7\\u00e3o grande demais."}'
+        await send({"type": "http.response.start", "status": 413,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        limit = MAX_BODY_BYTES if self.max_bytes is None else self.max_bytes
+        declared = dict(scope.get("headers") or []).get(b"content-length")
+        if declared is not None:
+            try:
+                size = int(declared)
+            except ValueError:
+                size = -1
+            if size < 0 or size > limit:
+                await self._reject(send)
+                return
+        seen, started = 0, False
+
+        async def limited_receive():
+            nonlocal seen
+            message = await receive()
+            if message.get("type") == "http.request":
+                seen += len(message.get("body") or b"")
+                if seen > limit:
+                    raise _BodyTooLarge()
+            return message
+
+        async def tracking_send(message):
+            nonlocal started
+            if message.get("type") == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except _BodyTooLarge:
+            if not started:
+                await self._reject(send)
 
 
 def _db_path(explicit: Path | str | None = None) -> Path:
@@ -221,18 +324,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     busy = _Concurrency()
     app.state.limiter, app.state.busy = limiter, busy
 
-    @app.middleware("http")
-    async def _body_limit(request: Request, call_next):
-        """Corpo grande demais é recusado (413) antes de qualquer leitura de banco."""
-        try:
-            size = int(request.headers.get("content-length") or 0)
-        except ValueError:
-            size = MAX_BODY_BYTES + 1
-        if size > MAX_BODY_BYTES:
-            from fastapi.responses import JSONResponse
-
-            return JSONResponse({"detail": "Corpo da requisição grande demais."}, status_code=413)
-        return await call_next(request)
+    app.add_middleware(BodyLimitMiddleware)   # depois do CORS = camada de fora: corta antes de qualquer rota
 
     def _limit(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
         # rodada 27x (pergunta do ChatGPT no PR #25): com TIL_API_PRIVADA=1 as rotas pesadas exigem login (token do
