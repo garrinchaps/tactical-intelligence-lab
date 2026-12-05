@@ -27,7 +27,8 @@ def _database(path):
         conn.close()
 
 
-def test_api_exposes_paged_shared_data_without_writing(tmp_path):
+def test_api_exposes_paged_shared_data_without_writing(tmp_path, monkeypatch):
+    monkeypatch.setenv("TIL_API_FONTES", "todas")      # fontes de exemplo fora da matriz: modo privado do dono
     db = tmp_path / "api.sqlite"
     _database(db)
     client = TestClient(create_app(db))

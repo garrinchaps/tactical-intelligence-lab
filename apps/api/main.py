@@ -372,8 +372,14 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         data_level: str | None = Query(None, pattern=r"^[A-Z_]{3,20}$"),
         data_source: str | None = Query(None, min_length=1, max_length=40),
     ) -> dict[str, Any]:
+        from src.data_hub import license_policy as lic
+
         clauses: list[str] = []
         params: list[Any] = []
+        lic_sql, lic_params = lic.sql_filter()          # licença ANTES de ordenar e paginar
+        if lic_sql:
+            clauses.append(lic_sql)
+            params.extend(lic_params)
         if data_level:
             clauses.append("data_level = ?")
             params.append(data_level)
@@ -392,20 +398,33 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             )
         finally:
             conn.close()
-        return {"items": items, "limit": limit, "offset": offset}
+        for it in items:
+            note = lic.ATTRIBUTION.get(str(it.get("data_source") or "").lower())
+            if note:
+                it["attribution"] = note
+        return {"items": items, "limit": limit, "offset": offset, "license_mode": lic.mode()}
 
     @app.get("/api/v1/sources")
     def sources() -> dict[str, list[dict[str, Any]]]:
+        from src.data_hub import license_policy as lic
+
+        lic_sql, lic_params = lic.sql_filter()          # fonte barrada não aparece nem na contagem
+        where = f" WHERE {lic_sql}" if lic_sql else ""
         conn = _connect_read_only(path)
         try:
             items = _rows(
                 conn,
                 "SELECT COALESCE(data_source, 'unknown') AS source, "
                 "COUNT(*) AS matches, MAX(match_date) AS latest_match "
-                "FROM matches GROUP BY COALESCE(data_source, 'unknown') ORDER BY source",
+                f"FROM matches{where} GROUP BY COALESCE(data_source, 'unknown') ORDER BY source",
+                lic_params,
             )
         finally:
             conn.close()
+        for it in items:
+            it["license"] = lic.level(it["source"])
+            if it["source"] in lic.ATTRIBUTION:
+                it["attribution"] = lic.ATTRIBUTION[it["source"]]
         return {"items": items}
 
     @app.get("/api/v1/me")
@@ -438,7 +457,9 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
                                "competition_name, match_date FROM matches WHERE match_id = ?", (int(match_id),))
         finally:
             conn.close()
-        if not rows:
+        from src.data_hub import license_policy as lic
+
+        if not rows or not lic.is_public(rows[0].get("data_source")):   # fonte barrada = mesma resposta de inexistente
             raise HTTPException(status_code=404, detail="Partida não encontrada.")
         meta = rows[0]
         db = _ReadOnlyDB(path)
