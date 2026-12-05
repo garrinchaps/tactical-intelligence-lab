@@ -445,6 +445,43 @@ class NumericHallucinationGuard:
         r"cadeias?|eventos?|turnovers?|minutos?|min\b|sequ(?:ê|e)ncias?"
     )
 
+    # Origem número → MÉTRICA: "18 finalizações" só vale se o 18 estiver numa métrica de finalização. O substantivo da
+    # contagem escolhe a família; o fato tem de ter a família no caminho ou nos rótulos do mesmo objeto. Substantivos
+    # genéricos (ações, bolas, jogadas, minutos...) não têm família e seguem a conferência só por valor.
+    METRIC_FAMILIES: Dict[str, Tuple[str, Tuple[str, ...], Tuple[str, ...]]] = {
+        # família: (regex do substantivo no texto, prefixos aceitos nos tokens do fato, tokens exatos aceitos)
+        "passes": (r"passes?$", ("pass", "abastec", "recebe", "recebi", "receb"), ()),   # quem abastece / onde recebe = passes
+        "finalizações": (r"finaliza\w*$|chutes?$", ("shot", "chute", "finaliz", "remate"), ()),
+        "gols": (r"gols?$", (), ("gol", "gols", "golo", "golos", "goal", "goals", "score", "placar", "hs", "as")),
+        "desarmes": (r"desarmes?$", ("tackl", "desarm", "duel"), ()),   # no StatsBomb o desarme é um tipo de duelo
+        "interceptações": (r"intercepta\w*$", ("intercep",), ()),
+        "cruzamentos": (r"cruzamentos?$", ("cross", "cruzament"), ()),
+        "faltas": (r"faltas?$", ("foul", "falta"), ()),
+        "escanteios": (r"escanteios?$", ("corner", "escante"), ()),
+        "dribles": (r"dribles?$", ("dribbl", "drible"), ()),
+        "duelos": (r"duelos?$", ("duel", "aerial", "aereo"), ()),
+    }
+
+    @staticmethod
+    def _tokens(text: str) -> List[str]:
+        import unicodedata
+
+        t = unicodedata.normalize("NFKD", re.sub(r"([a-z])([A-Z])", r"\1 \2", text or ""))
+        t = "".join(ch for ch in t if not unicodedata.combining(ch)).lower()
+        return [w for w in re.split(r"[^a-z0-9]+", t) if w]
+
+    @classmethod
+    def metric_family(cls, noun: str) -> Optional[str]:
+        for fam, (rx, _, _) in cls.METRIC_FAMILIES.items():
+            if re.match(rx, noun or "", re.IGNORECASE):
+                return fam
+        return None
+
+    @classmethod
+    def fact_in_family(cls, context: str, family: str) -> bool:
+        _, prefixes, exact = cls.METRIC_FAMILIES[family]
+        return any(w in exact or any(w.startswith(p) for p in prefixes) for w in cls._tokens(context))
+
     NAME_STOPWORDS: Set[str] = {
         "Plano", "Alternativa", "Fase", "Terço", "Terco", "Corredor", "Zona", "Meio",
         "Espaço", "Espaco", "Eixo", "Lado", "Grande", "Área", "Area", "Ofensivo",
@@ -537,7 +574,8 @@ class NumericHallucinationGuard:
         gt = GroundTruthSet.from_evidence(evidence_bundle)
         constants = {float(c.replace(",", ".")) for c in cls.STRUCTURAL_CONSTANTS}
         clf = NumberClassifier(gt, constants=constants)
-        count_rx = re.compile(rf"^\s*(?:%\s*)?(?:\*\*)?\s*(?:[\wÀ-ÿ]+\s+){{0,2}}?(?:{cls.COUNT_NOUNS})", re.IGNORECASE)
+        count_rx = re.compile(rf"^\s*(?:%\s*)?(?:\*\*)?\s*(?:[\wÀ-ÿ]+\s+){{0,2}}?(?P<noun>{cls.COUNT_NOUNS})", re.IGNORECASE)
+        fam_clf: Dict[str, Any] = {}
         minute_before = re.compile(r"(?:minuto|min\.?)\s*$", re.IGNORECASE)
         out: List[Dict[str, Any]] = []
         for m in NumericExtractor.extract(text or ""):
@@ -545,10 +583,24 @@ class NumericHallucinationGuard:
             after = text[m.end:m.end + 40]
             before = text[max(0, m.start - 10):m.start]
             ctx = ""
+            family = None
             if minute_before.search(before) or m.unit in ("'", "’", "min", "minuto", "minutos"):
                 ctx = "minuto"
-            elif m.is_integer and count_rx.match(after):
-                ctx = "contagem"
+            else:
+                cm = count_rx.match(after) if m.is_integer else None
+                if cm:
+                    ctx = "contagem"
+                    word = re.match(r"[\wÀ-ÿ]+", after[cm.start("noun"):])   # a palavra INTEIRA ("goleiros" ≠ "gols")
+                    family = cls.metric_family(word.group(0) if word else "")
+            if family and c.label != NAO_RASTREAVEL:
+                if family not in fam_clf:
+                    keep = [cls.fact_in_family(gt.context(f), family) for f in gt.facts]
+                    fam_clf[family] = NumberClassifier(gt.subset(keep), constants=constants)
+                c2 = fam_clf[family].classify(m)
+                if c2.label in (NAO_RASTREAVEL, CONSTANTE):
+                    c = type(c)(m, NAO_RASTREAVEL, f"o número existe nos dados, mas não numa métrica de {family}")
+                else:
+                    c = c2
             label = c.label
             if label == CONSTANTE:
                 if ctx == "contagem" or (ctx == "minuto" and m.value not in
