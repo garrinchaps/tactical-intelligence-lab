@@ -234,7 +234,11 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             return JSONResponse({"detail": "Corpo da requisição grande demais."}, status_code=413)
         return await call_next(request)
 
-    def _limit(request: Request):
+    def _limit(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        # rodada 27x (pergunta do ChatGPT no PR #25): com TIL_API_PRIVADA=1 as rotas pesadas exigem login (token do
+        # Supabase); o padrão continua aberto porque o painel React ainda não envia o token — decisão do dono.
+        if os.getenv("TIL_API_PRIVADA", "0").strip().lower() in ("1", "true", "sim"):
+            current_user(credentials)
         limiter.check(client_key(request))
         with busy:
             yield
@@ -243,12 +247,24 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
+    ready_cache: dict[str, Any] = {"t": 0.0, "ok": None}
+    READY_TTL = float(os.getenv("TIL_API_READY_TTL", "300"))
+
     @app.get("/readyz")
     def readyz() -> dict[str, str]:
+        # rodada 27x (ChatGPT): quick_check lê o banco inteiro (vários GB) — roda no máximo a cada 5 min; nas outras
+        # sondagens só confere que o arquivo abre (SELECT 1)
+        import time as _t
+
         try:
             conn = _connect_read_only(path)
             try:
-                result = conn.execute("PRAGMA quick_check").fetchone()
+                if ready_cache["ok"] is None or _t.monotonic() - ready_cache["t"] > READY_TTL:
+                    result = conn.execute("PRAGMA quick_check").fetchone()
+                    ready_cache.update(t=_t.monotonic(), ok=bool(result and result[0] == "ok"))
+                else:
+                    conn.execute("SELECT 1").fetchone()
+                result = ("ok",) if ready_cache["ok"] else None
             finally:
                 conn.close()
         except FileNotFoundError as exc:

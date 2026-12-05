@@ -282,3 +282,20 @@ def test_api_rejects_oversized_fields_and_body(tmp_path):
     big = c.post("/api/v1/ai/lab/ask", content=b"{" + b" " * 70000 + b"}",
                  headers={"content-type": "application/json"})
     assert big.status_code == 413
+
+
+def test_api_private_mode_requires_login_on_heavy_routes(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from apps.api.main import create_app
+
+    monkeypatch.setenv("TIL_API_PRIVADA", "1")
+    monkeypatch.setenv("SUPABASE_URL", "https://exemplo.invalid")
+    c = TestClient(create_app(tmp_path / "missing.db"))
+    body = {"match_id": 1, "question": "quem venceu?"}
+    assert c.post("/api/v1/ai/lab/ask", json=body).status_code == 401                       # anônimo
+    assert c.post("/api/v1/ai/lab/ask", json=body,
+                  headers={"Authorization": "Bearer nao.e.um.jwt"}).status_code == 401      # token inválido
+    assert c.get("/api/v1/matches/1/report").status_code == 401
+    monkeypatch.setenv("TIL_API_PRIVADA", "0")
+    assert c.post("/api/v1/ai/lab/ask", json=body).status_code != 401                       # padrão: aberto

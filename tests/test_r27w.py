@@ -100,3 +100,13 @@ def test_recommended_plan_shape():
 
     plan = LB.recommended_plan()
     assert all(set(x) == {"etapa", "porque"} and x["etapa"] in {"intencoes", "seletor", "redacao"} for x in plan)
+
+
+def test_full_benchmark_runs_in_ci():
+    """Pedido do ChatGPT: a prova fixa inteira (10 + 74 × 3 jogos) roda no CI, ligada ao SHA do commit."""
+    from src.intelligence.lab_ai import benchmark as BM
+
+    r = BM.run(verbose=False)
+    b = BM.run_broad(verbose=False)
+    assert r["aprovadas"] == r["total"] == 10
+    assert b["aprovadas"] == b["total"] and b["total"] >= 222, (b["aprovadas"], b["total"])
