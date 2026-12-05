@@ -35,7 +35,7 @@ próprio (rodada 27p), então o PR não afeta a maior parte das respostas atuais
 |---|---|---|---|
 | S1 | O Streamlit ouvia **todas** as interfaces (sem `server.address`). `gate.is_visitor` trata `Host: localhost` sem cabeçalho de proxy como o DONO. Alguém na mesma rede (Wi-Fi público, república) podia forjar o Host e ganhar poderes de dono (sincronizar, contas). | média | **corrigido** nesta rodada: `address = "127.0.0.1"`; túneis apontam para 127.0.0.1 |
 | S2 | Limite de senhas erradas só na sessão do navegador (`st.session_state["_gate_fails"]`): recarregar zera. Senha única da apresentação e contas de 8 caracteres ficavam abertas a força bruta pelo link público. | média | **corrigido**: trava no servidor (`accounts.throttle_*`, tabela `tentativas` em `data/contas.db`), 5 erros → 1 min, dobra até 15 min, por e-mail e para a senha única |
-| S3 | `data/perf.jsonl` era versionado e muda a cada execução dos testes (risco de commit acidental com dados de uso). `*.db` só era ignorado em pastas específicas. | baixa | **em parte**: regras gerais `*.db`, `*.sqlite*`, `data/erros_tela.log`. `data/perf.jsonl` continua versionado de propósito: tirar do Git APAGARIA o arquivo do PC no próximo `git pull` (histórico de velocidade). Proposta: o responsável faz `git rm --cached data/perf.jsonl` no próprio PC |
+| S3 | `data/perf.jsonl` era versionado e muda a cada execução dos testes (risco de commit acidental com dados de uso). `*.db` só era ignorado em pastas específicas. | baixa | **em parte**: regras gerais `*.db`, `*.sqlite`, `*.sqlite3` e os arquivos auxiliares `-wal`/`-shm`/`-journal` de cada um, `data/erros_tela.log`. `data/perf.jsonl` continua versionado de propósito: tirar do Git APAGARIA o arquivo do PC no próximo `git pull` (histórico de velocidade). Proposta: o responsável faz `git rm --cached data/perf.jsonl` no próprio PC |
 | S4 | **corrigido na 2ª parte** (limite de 30 chamadas/min por endereço nas rotas pesadas, `TIL_API_LIMITE`; cliente JWKS em cache). Antes: API (`apps/api`): só `/api/v1/me` exige login; `/ai/lab/ask` e `/ai/genetic/lineup` são públicos e pesados. Limites de tamanho existem (pergunta ≤ 500, ≤ 60 jogadores, ≤ 500 gerações), mas não há limite de taxa. `PyJWKClient` é criado a cada requisição (busca as chaves toda vez). | baixa hoje (API não publicada) | proposta: limite de taxa e cliente JWKS em cache antes de publicar |
 | S5 | Cookies: assinatura HMAC, segredo local fora do Git, conta bloqueada cai em 2 min, convite exigido também no Google (27p). Sem achado. | — | ok |
 | S6 | Varredura de segredos nos arquivos versionados (padrões Google/GitHub/AWS/OpenAI/HF/chaves privadas): nada encontrado. `.env`, `contas.db`, `contas_segredo.bin`, `secrets.toml` são ignorados. | — | ok |
@@ -77,14 +77,31 @@ próprio (rodada 27p), então o PR não afeta a maior parte das respostas atuais
 * **Prova fixa** passou de 114 para **158 casos (158/158)**, com 22 perguntas novas × 2 jogos e critério por pergunta.
   Seminário: 28 intenções (antes 27), 27/27 fatos; Croácia × Brasil 99,3% e 5/5 fatos; baterias 8 e 9 iguais.
 
-## 5. O que NÃO verifiquei
+## 5. Resposta à crítica cruzada do ChatGPT (PR #28, comentário de 01:16)
+
+Os cinco pontos sobre a trava de senhas **procedem** e foram corrigidos (commit desta parte):
+1. Bloqueio global da senha única → a chave agora inclui a ORIGEM do visitante (`gate.client_origin`: `cf-connecting-ip`
+   e `tailscale-user-login` primeiro, porque o próprio túnel os escreve; `x-forwarded-for` só o primeiro endereço).
+2. Bloqueio direcionado de contas → chave `email:<e-mail>|<origem>`: quem erra a senha de outra pessoa só tranca a si.
+   Limite: um ataque distribuído (muitas origens) não é contido por origem — fica o atraso por sessão e as senhas de 8+.
+3. Tabela sem limite → janela de 15 min (erro antigo não soma), linhas vencidas há 1 dia apagadas, teto de 5.000 linhas.
+4. Fail-open → se o banco de tentativas falhar, vale um limitador em memória do processo (`accounts.mem_*`).
+5. Testes novos para cada caso (origem, janela, teto, limpeza, falha do banco, tabela antiga sem a coluna nova).
+
+Também aceitos: teste de saúde do `apresentar.ps1` em `127.0.0.1`; `.gitignore` com os auxiliares `-wal/-shm/-journal`
+de `.db`, `.sqlite` e `.sqlite3` (o texto do relatório foi alinhado à regra real); e, do PR #25, `jwt.decode` agora exige
+`exp` e `sub`. Sobre o cérebro do Assistente: concordo que "motor" = resposta montada a partir dos fatos do jogo por
+construção, não uma 2ª conferência independente do texto; a proposta de testes que liguem cada número final à métrica de
+origem é boa e fica como próximo passo (não feito nesta parte).
+
+## 6. O que NÃO verifiquei
 
 * O documento da Mesa e a análise do ChatGPT (sem acesso).
 * As "11 alterações locais" do PC citadas no PR #28 e o banco SQLite do PC (não tenho acesso ao computador).
 * Comportamento real no Windows do `address = "127.0.0.1"` com Tailscale Funnel (pela documentação o Funnel encaminha
   para 127.0.0.1; precisa ser conferido no PC rodando `scripts/apresentar.ps1`).
 
-## 6. Testes
+## 7. Testes
 
-* `python -m pytest -q`: **713 passed**.
+* `python -m pytest -q`: **719 passed**.
 * Prova fixa do Assistente: **158/158**.
