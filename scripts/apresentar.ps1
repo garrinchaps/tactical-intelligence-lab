@@ -108,7 +108,7 @@ if ($Tunel -eq "tailscale") {
     if ($dns) { $url = "https://$dns" }
 } elseif ($Tunel -eq "ngrok") {
     Write-Host "Abrindo o ngrok (domínio fixo da sua conta)..."
-    $tun = Start-Process -FilePath $ng -PassThru -WindowStyle Hidden -ArgumentList @("http", "$Porta", "--log", "stdout") -RedirectStandardOutput $log
+    $tun = Start-Process -FilePath $ng -PassThru -WindowStyle Hidden -ArgumentList @("http", "127.0.0.1:$Porta", "--log", "stdout") -RedirectStandardOutput $log
     for ($i = 0; $i -lt 30 -and -not $url; $i++) {
         Start-Sleep -Seconds 1
         try { $url = ((Invoke-RestMethod "http://127.0.0.1:4040/api/tunnels").tunnels | Where-Object { $_.public_url -like "https*" } | Select-Object -First 1).public_url } catch {}
@@ -117,7 +117,7 @@ if ($Tunel -eq "tailscale") {
     $fixo = $false
     Write-Host "Abrindo o túnel rápido da Cloudflare..."
     $tun = Start-Process -FilePath $cf -PassThru -WindowStyle Hidden -RedirectStandardError $log -ArgumentList @(
-        "tunnel", "--no-autoupdate", "--url", "http://localhost:$Porta")
+        "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:$Porta")
     for ($i = 0; $i -lt 60 -and -not $url; $i++) {
         Start-Sleep -Seconds 1
         if (Test-Path $log) {

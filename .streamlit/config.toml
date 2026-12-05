@@ -11,6 +11,11 @@ font = "sans-serif"
 
 [server]
 runOnSave = false
+# Rodada 27x (auditoria multi-IA): o app só atende o próprio PC. Antes ele ouvia todas as interfaces e alguém na mesma
+# rede podia forjar o cabeçalho Host: localhost e ser tratado como DONO (gate.is_visitor). Os túneis (Tailscale,
+# Cloudflare, ngrok) já se conectam ao 127.0.0.1, então o link de apresentação continua funcionando.
+# Para abrir de outro aparelho da rede de propósito: streamlit run app.py --server.address 0.0.0.0
+address = "127.0.0.1"
 
 [runner]
 fastReruns = true
