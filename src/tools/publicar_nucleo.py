@@ -78,6 +78,21 @@ def build(src: Path, out: Path = OUT, years: int = 3, progress=print) -> dict:
     for t in WHOLE:
         if t in tables:
             d.execute(f"INSERT INTO {t} SELECT * FROM src.{t}")
+    # rodada 27x (site): as demais tabelas não ficam mais VAZIAS — com coluna match_id seguem o corte de data; sem ela
+    # (cadastros, elencos, apelidos, avaliações…) vão inteiras. Lances (events) e registros internos continuam fora.
+    done = {"matches", "source_state", *BY_MATCH, *WHOLE}
+    for t in tables:
+        if t in done or t in SKIP or t.startswith("sqlite_"):
+            continue
+        cols = [r[1] for r in d.execute(f"PRAGMA src.table_info({t})")]
+        try:
+            if "match_id" in cols:
+                d.execute(f"INSERT INTO {t} SELECT * FROM src.{t} WHERE match_id IN "
+                          f"(SELECT match_id FROM src.matches WHERE match_date >= ?)", (cut,))
+            else:
+                d.execute(f"INSERT INTO {t} SELECT * FROM src.{t}")
+        except sqlite3.Error as exc:
+            progress(f"  {t}: pulada ({exc})")
     if "source_state" in tables:
         d.execute("INSERT INTO source_state SELECT * FROM src.source_state WHERE source IN ('cache')")
     d.commit()

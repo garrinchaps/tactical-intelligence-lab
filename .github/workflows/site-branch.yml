@@ -1,0 +1,34 @@
+# Rodada 27x — mantém o branch `site` (o que o Streamlit Community Cloud publica) igual ao branch de trabalho, só com a
+# configuração da nuvem: sem `address = 127.0.0.1` (no PC o app fica preso ao próprio computador; na nuvem o servidor
+# do Streamlit precisa aceitar o proxy deles). Nenhum secret é usado aqui.
+name: Site - atualizar branch site
+
+on:
+  push:
+    branches: [claude/gifted-knuth-q93cbz]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: site-branch
+  cancel-in-progress: true
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Configuração da nuvem
+        run: |
+          python3 scripts/site_config_nuvem.py .streamlit/config.toml
+          git config user.name "til-site-bot"
+          git config user.email "til-site-bot@users.noreply.github.com"
+          git checkout -B site
+          git add .streamlit/config.toml requirements.txt
+          git commit -m "site: configuração da nuvem sobre ${GITHUB_SHA::7}" || true
+          git push --force origin site
