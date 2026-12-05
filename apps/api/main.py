@@ -7,7 +7,11 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+import threading
+import time
+from collections import deque
+
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
@@ -95,6 +99,31 @@ class _ReadOnlyDB:
 DEFAULT_DB = Path("database/tactical_lab.db")
 
 
+class _RateLimiter:
+    """Rodada 27x (auditoria multi-IA): limite de chamadas por endereço nas rotas pesadas (IA, relatório, genético).
+    Janela deslizante de 60 s em memória; TIL_API_LIMITE chamadas por minuto (padrão 30; 0 desliga)."""
+
+    def __init__(self, per_minute: int | None = None):
+        self.per_minute = int(os.getenv("TIL_API_LIMITE", "30")) if per_minute is None else int(per_minute)
+        self._hits: dict[str, deque] = {}
+        self._lock = threading.Lock()
+
+    def check(self, key: str, now: float | None = None) -> None:
+        if self.per_minute <= 0:
+            return
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            q = self._hits.setdefault(key, deque())
+            while q and now - q[0] > 60:
+                q.popleft()
+            if len(q) >= self.per_minute:
+                raise HTTPException(status_code=429, detail="Muitas chamadas seguidas — tente de novo em um minuto.")
+            q.append(now)
+            if len(self._hits) > 5000:                    # não cresce sem limite
+                for k in [k for k, v in self._hits.items() if not v or now - v[-1] > 60]:
+                    self._hits.pop(k, None)
+
+
 def _db_path(explicit: Path | str | None = None) -> Path:
     return Path(explicit or os.getenv("TACTICAL_DB_PATH") or os.getenv("DATABASE_PATH") or DEFAULT_DB)
 
@@ -134,6 +163,11 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     bearer = HTTPBearer(auto_error=False)
+    limiter = _RateLimiter()
+    app.state.limiter = limiter
+
+    def _limit(request: Request) -> None:
+        limiter.check(request.client.host if request.client else "desconhecido")
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -234,17 +268,28 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         box = db.load_boxscore(match_id)
         return meta, (df if df is not None and not df.empty else None), box, db
 
-    @app.post("/api/v1/ai/lab/ask")
+    @app.post("/api/v1/ai/lab/ask", dependencies=[Depends(_limit)])
     def lab_ask(payload: LabAskRequest) -> dict[str, Any]:
-        """IA do laboratório: responde a pergunta com os números do jogo (não registra nada pela API)."""
+        """IA do laboratório: responde pelo MESMO cérebro do Assistente do app (rodada 27x; antes era o motor antigo).
+        Sem resposta do cérebro, cai no motor anterior. Não registra nada pela API."""
         from src.intelligence.lab_ai import engine as lab
 
         meta, df, box, db = _match_inputs(payload.match_id)
+        try:
+            from src.intelligence.lab_ai import brain
+            from src.intelligence.lab_ai.clean import clean
+
+            b = brain.respond(payload.question, meta, df, box, payload.focus, db=db)
+        except Exception:                                 # noqa: BLE001 — nunca derruba a rota
+            b = None
+        if b and b.get("markdown"):
+            return {"match": meta, "markdown": clean(b["markdown"], payload.question),
+                    "engine": "lab_brain:" + str(b.get("intent") or ""), "n_facts": 0, "facts": []}
         r = lab.answer(payload.question, meta, df, box, payload.focus, db=db)
         return {"match": meta, "markdown": r["markdown"], "engine": r["engine"], "n_facts": r["n_facts"],
                 "facts": [{k: f[k] for k in ("key", "team", "player", "score")} for f in r["facts"]]}
 
-    @app.get("/api/v1/matches/{match_id}/report")
+    @app.get("/api/v1/matches/{match_id}/report", dependencies=[Depends(_limit)])
     def lab_report(match_id: int, focus: str | None = None) -> dict[str, Any]:
         """Relatório completo da IA do laboratório para a partida."""
         from src.intelligence.lab_ai import engine as lab
@@ -252,7 +297,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         meta, df, box, db = _match_inputs(match_id)
         return {"match": meta, **lab.report(meta, df, box, focus, db=db)}
 
-    @app.post("/api/v1/ai/genetic/lineup")
+    @app.post("/api/v1/ai/genetic/lineup", dependencies=[Depends(_limit)])
     def genetic_lineup(payload: GeneticRequest) -> dict[str, Any]:
         """Algoritmo genético de escalação contra as fraquezas informadas (comparado com o melhor XI húngaro)."""
         import pandas as pd
