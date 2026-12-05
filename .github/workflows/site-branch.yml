@@ -1,34 +1,56 @@
-# Rodada 27x — mantém o branch `site` (o que o Streamlit Community Cloud publica) igual ao branch de trabalho, só com a
-# configuração da nuvem: sem `address = 127.0.0.1` (no PC o app fica preso ao próprio computador; na nuvem o servidor
-# do Streamlit precisa aceitar o proxy deles). Nenhum secret é usado aqui.
-name: Site - atualizar branch site
+# Rodada 27x — publica no branch `site` (o que o Streamlit Community Cloud lê) UM commit escolhido pelo dono, com a
+# configuração da nuvem por cima (sem `address = 127.0.0.1`, com `headless`, Authlib no requirements).
+#
+# Revisão do ChatGPT (#7430781534/#7430986411): NADA é publicado por push. Só por disparo manual, com o SHA exato,
+# depois da dupla aprovação; o ambiente `site` exige o revisor (o dono). Sem forçar o push: cada publicação é um commit NOVO
+# por cima do `site` anterior (histórico imutável e auditável; voltar = publicar o SHA antigo de novo).
+# Nenhum secret é usado aqui.
+name: Site - publicar um commit aprovado no branch site
 
 on:
-  push:
-    branches: [claude/gifted-knuth-q93cbz]
   workflow_dispatch:
+    inputs:
+      sha:
+        description: "SHA completo (40 caracteres) do branch de trabalho, já aprovado pelos dois revisores"
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 concurrency:
   group: site-branch
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   site:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: site
+    env:
+      SHA: ${{ inputs.sha }}
+      WORK_BRANCH: claude/gifted-knuth-q93cbz
     steps:
+      - name: Conferir o SHA
+        run: |
+          if ! printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "SHA inválido (precisa dos 40 caracteres)"; exit 1
+          fi
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
-      - name: Configuração da nuvem
+          fetch-depth: 0
+      - name: O SHA pertence ao branch de trabalho
         run: |
+          git fetch origin "$WORK_BRANCH"
+          git merge-base --is-ancestor "$SHA" "origin/$WORK_BRANCH" || { echo "SHA fora do branch de trabalho"; exit 1; }
+      - name: Commit novo por cima do site anterior (push comum)
+        run: |
+          git checkout --detach "$SHA"
           python3 scripts/site_config_nuvem.py .streamlit/config.toml
           git config user.name "til-site-bot"
           git config user.email "til-site-bot@users.noreply.github.com"
-          git checkout -B site
           git add .streamlit/config.toml requirements.txt
-          git commit -m "site: configuração da nuvem sobre ${GITHUB_SHA::7}" || true
-          git push --force origin site
+          TREE=$(git write-tree)
+          if git fetch origin site 2>/dev/null; then PARENT="-p FETCH_HEAD"; else PARENT=""; fi
+          COMMIT=$(git commit-tree "$TREE" $PARENT -m "site: ${SHA} + configuração da nuvem")
+          git push origin "$COMMIT:refs/heads/site"

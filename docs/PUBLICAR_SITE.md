@@ -1,6 +1,7 @@
-# Publicar o site (grátis, 24 h, atualizado todo dia)
+# Publicar o site (piloto privado, grátis, base atualizada todo dia)
 
-> **RASCUNHO — proposta SITE-PUBLISH-001, aguardando a aprovação do ChatGPT (PR #26) e a autorização do dono.**
+> **RASCUNHO — proposta SITE-PUBLISH-001(b), aguardando a aprovação do ChatGPT (PR #26) e a autorização do dono.**
+> Piloto privado, **sem garantia de disponibilidade** (o app hiberna; veja Limites).
 > Perfil deste guia: **B — privado, só o dono** (uso pessoal, como hoje no PC). Login ou senha NÃO tornam
 > redistribuível FotMob/ESPN/Transfermarkt; um perfil público (A) só com fontes de licença aberta e filtro por
 > linha — trabalho separado, ainda não feito.
@@ -15,13 +16,21 @@ Cloud. Nada foi reescrito: o que muda é só de onde vêm os dados.
 | App (telas) | Streamlit Community Cloud, publicando o branch `site` | R$ 0 |
 | Base do site (`nucleo.db.gz`) e prontos (`artefatos.tar.gz`: Scout, réguas, modelos da IA, lake) | dataset **privado** do Hugging Face `garrinchaps/tactical-intelligence-db`, pasta `site/` | R$ 0 |
 | Atualização diária (FotMob + ESPN: jogos de ontem, estatísticas, escalações, notas) | GitHub Actions, `Site - atualizar base (diário)`, 06:23 em Brasília | R$ 0 (repositório público) |
-| Recriar a base a partir do banco completo do PC | GitHub Actions, `Site - recriar base (sem o PC)`, domingos e no botão | R$ 0 |
+| Base nova completa e notas do Scout | só do PC (`publicar_site.ps1`) | R$ 0 |
 | Lances (StatsBomb, OpenPlay) | baixados das fontes públicas quando alguém abre o jogo | R$ 0 |
 
-- O branch `site` é refeito sozinho a cada envio ao branch de trabalho (workflow `Site - atualizar branch site`). A
-  diferença é só a configuração da nuvem: sem `address = 127.0.0.1` e com o Authlib, para o "Entrar com Google".
-- O app no site confere o `manifest.json` a cada 6 h e troca a base sozinho. O sha256 de cada arquivo é conferido:
-  um arquivo corrompido é recusado e a base anterior continua no ar.
+- O branch `site` **só muda quando o dono manda**: workflow `Site - publicar um commit aprovado no branch site`
+  (Actions → Run workflow → SHA completo, já aprovado pelos dois revisores). O ambiente `site` pede a aprovação do
+  dono antes de rodar. Cada publicação é um commit novo por cima do anterior (sem forçar); voltar atrás = publicar o
+  SHA antigo de novo. A diferença para o branch de trabalho é só a configuração da nuvem (sem `address = 127.0.0.1`,
+  com o Authlib).
+- O app no site confere o `manifest.json` a cada 6 h e **prepara** a versão nova: baixa, confere o sha256 de cada
+  arquivo, guarda a base num arquivo próprio da versão e os arquivos de apoio numa pasta de preparação. A troca só
+  acontece **no próximo início do app** (depois de hibernar ou reiniciar), nunca com o app aberto. Qualquer falha antes
+  da troca mantém a versão anterior; falha no meio da troca é refeita no início seguinte.
+- O manifest guarda duas datas: `atualizado_em_base` (todo dia) e `atualizado_em_scout` (só quando o PC republica).
+- Só entram no pacote os arquivos da lista explícita `ARTIFACTS` (`src/tools/site_pacote.py`), cada um com origem, uso
+  e perfil permitido. Nenhum está liberado para um perfil público.
 - **O dataset e o app têm de continuar PRIVADOS (só o dono).** FotMob e ESPN são de uso pessoal e não comercial; não
   convide outras pessoas para este perfil.
 
@@ -30,6 +39,7 @@ Cloud. Nada foi reescrito: o que muda é só de onde vêm os dados.
 ### 0. Medir antes (no PC, app fechado, ~5 min)
 `python -m src.tools.medir_site --montar` mostra o tamanho real do núcleo e o pico de memória ao abrir o catálogo e o
 Scout. Se o veredito não for "cabe com folga", rode de novo com `--anos 2` (ou 1). Cole o resumo no PR #26.
+O próprio relatório lista o que ele **não** mede (partida, Assistente, várias sessões, abertura a frio no servidor).
 
 ### 1. Token do Hugging Face
 1. https://huggingface.co/settings/tokens → **New token** → tipo **Write** → nome `til-site`.
@@ -39,12 +49,10 @@ Scout. Se o veredito não for "cabe com folga", rode de novo com `--anos 2` (ou 
 https://github.com/garrinchaps/tactical-intelligence-lab/settings/secrets/actions → **New repository secret** →
 nome `HF_TOKEN`, valor = o token. Sem esse secret os workflows só avisam e não fazem nada.
 
-### 3. Primeira base do site (escolha UM)
-- **No PC (melhor, leva o Scout e os modelos atuais):** com o app fechado, rode
-  `.\scripts\publicar_site.ps1` e cole o token quando ele pedir. O token fica só na memória daquela janela.
-- **Sem o PC:** em https://github.com/garrinchaps/tactical-intelligence-lab/actions abra
-  **Site - recriar base (sem o PC)** → **Run workflow**. Ele corta a base do `tactical_lab.db.gz` que já está no
-  dataset. Sem artefatos do PC, o Scout e os Rankings ficam vazios até o passo do PC ser feito uma vez.
+### 3. Primeira base do site (no PC)
+Antes, um teste com um dataset **descartável** e arquivo pequeno (token de escrita só naquele dataset) — nenhum byte da
+base real até isso passar. Depois, com o app fechado, rode `.\scripts\publicar_site.ps1` e cole o token quando ele
+pedir. O token fica só na memória daquela janela.
 
 ### 4. Publicar o app (um clique)
 1. Abra: https://share.streamlit.io/deploy?repository=garrinchaps/tactical-intelligence-lab&branch=site&mainModule=app.py
@@ -75,7 +83,8 @@ TIL_CONVITE = "<código de convite para criar conta com senha>"
 
 ## No dia a dia
 - **Nada a fazer.** Todo dia, às 06:23, o GitHub baixa a base do site, busca os jogos que faltam (até 30 dias para trás),
-  baixa os detalhes e reenvia. Se nada mudou, não envia.
+  baixa os detalhes e reenvia. Se nenhuma tabela publicada mudou (impressão digital do conteúdo — correção de placar
+  também conta), não envia. As notas do Scout NÃO são refeitas na nuvem.
 - Para o Scout, as réguas e os modelos da IA ficarem iguais aos do PC, rode `.\scripts\publicar_site.ps1` quando quiser
   (por exemplo, depois do `atualizar_tudo.ps1`).
 - Para trocar a senha, edite os Secrets no Streamlit (o app reinicia sozinho).
@@ -97,6 +106,7 @@ TIL_CONVITE = "<código de convite para criar conta com senha>"
   Google não há senha guardada, mas a lista de contas aprovadas também recomeça.
 - **Atualização diária** = FotMob + ESPN (o que a nuvem consegue baixar sozinha). Transfermarkt, OpenPlay e as bases
   históricas continuam vindo do PC (`publicar_site.ps1`).
-- O app dorme depois de alguns dias sem visita. Quem abrir o link acorda o app (cerca de 1 minuto).
+- **Não é 24 h:** o Streamlit Community Cloud hiberna o app depois de ~12 h sem tráfego; quem abrir o link acorda o
+  app (alguns minutos na primeira vez). Não há garantia de disponibilidade e não usamos "pings" para driblar isso.
 - O envio por Hugging Face foi testado contra um servidor de testes que imita o protocolo, não contra o HF real. Se o
   primeiro envio falhar, a mensagem diz em que etapa. Nada fica pela metade, porque o manifest só muda no fim.

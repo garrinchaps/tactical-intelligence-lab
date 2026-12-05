@@ -116,6 +116,14 @@ def measure(src: Path, years: int = 3, build: bool = False) -> dict:
     peak = peak_rss_mb()
     rep["pico_memoria_mb"] = peak
     rep["cabe_no_streamlit"] = bool(peak and peak < LIMITE_STREAMLIT_MB * 0.6)   # margem para sessões e telas
+    # o que este medidor NÃO prova (revisão do ChatGPT #7430986411 item 6) — fica escrito no próprio relatório
+    rep["nao_medido"] = [
+        "página de uma partida e respostas do Assistente",
+        "2 e 5 sessões ao mesmo tempo (concorrência)",
+        "abertura a frio no servidor: p50/p95 por tela",
+        "tamanho final do artefatos.tar.gz comprimido",
+        "memória dentro do limite real do Streamlit Community Cloud (aqui é o PC)",
+    ]
     rep["veredito"] = ("sem medida de memória neste sistema" if not peak else
                        "cabe com folga" if peak < LIMITE_STREAMLIT_MB * 0.6 else
                        "apertado: reduza --anos ou a fotografia" if peak < LIMITE_STREAMLIT_MB else "NÃO cabe")
@@ -138,7 +146,7 @@ def main(argv=None) -> int:
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     print(f"\nPico de memória: {rep['pico_memoria_mb']} MB (limite do Streamlit ~{LIMITE_STREAMLIT_MB} MB) → "
-          f"{rep['veredito']}.\nRelatório: {OUT}")
+          f"{rep['veredito']}.\nAinda NÃO medido: " + "; ".join(rep["nao_medido"]) + f".\nRelatório: {OUT}")
     return 0
 
 

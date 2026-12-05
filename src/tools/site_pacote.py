@@ -4,8 +4,8 @@ Rodada 27x — PACOTE DO SITE: tudo o que o app publicado precisa, num dataset P
 Arquivos (pasta `site/` do dataset):
 
   * `nucleo.db.gz`      — base núcleo (todas as partidas + estatísticas/escalações dos últimos N anos, sem lances);
-  * `artefatos.tar.gz`  — prontos que a nuvem não consegue refazer sozinha: fotografia do Scout, avaliações, índice de
-                          jogadores, réguas, modelos da IA (data/learning, models/registry) e o lake do Transfermarkt;
+  * `artefatos.tar.gz`  — prontos que a nuvem não consegue refazer sozinha (lista EXPLÍCITA em `ARTIFACTS`, com
+                          origem, uso e perfil) + `_artefatos.json` com o sha256 de cada arquivo;
   * `manifest.json`     — versão, data, sha256 e tamanho de cada arquivo, nº de partidas e a última data com jogo.
 
 Comandos (no PC, com o app FECHADO; ou no GitHub Actions):
@@ -40,17 +40,65 @@ MANIFEST = "manifest.json"
 DB_GZ = "nucleo.db.gz"
 ART_TGZ = "artefatos.tar.gz"
 
-# o que vai nos artefatos (relativo à raiz do projeto)
-ART_GLOBS = [
-    "data/processed/*.parquet", "data/processed/*.json", "data/processed/*.csv.gz", "data/processed/*.pkl",
-    "data/learning/*.json", "data/learning/intent_nn/**/*", "data/learning/**/*.npz",
-    "models/registry/**/*", "data/lake/**/*.parquet", "data/crests/**/*",
+INNER_MANIFEST = "_artefatos.json"   # dentro do tar: caminho → sha256 de cada arquivo (conferido ANTES de extrair)
+
+# LISTA EXPLÍCITA do que pode ir nos artefatos (revisão do ChatGPT #7430781534/#7430986411): cada entrada diz de onde
+# vêm os dados, para que servem e em qual perfil pode ser publicada. Perfil "B" = site PRIVADO, só o dono (o mesmo uso
+# pessoal do PC). Perfil "A" (público) ainda não tem nenhum artefato liberado — depende da matriz de licenças.
+# Arquivo fora desta lista NUNCA entra no pacote.
+ARTIFACTS = [
+    {"padrao": "data/processed/scout_universe_v*.pkl", "origem": "FotMob/ESPN/Transfermarkt (derivado)",
+     "uso": "fotografia do Scout (notas, potencial)", "perfis": ("B",)},
+    {"padrao": "data/processed/scout_universe_v*.json", "origem": "derivado", "uso": "metadados da fotografia",
+     "perfis": ("B",)},
+    {"padrao": "data/processed/evaluations.*", "origem": "FotMob/ESPN (derivado)", "uso": "Rankings",
+     "perfis": ("B",)},
+    {"padrao": "data/processed/player_index.*", "origem": "todas as fontes (derivado)", "uso": "busca de jogadores",
+     "perfis": ("B",)},
+    {"padrao": "data/processed/matchup_ref*.parquet", "origem": "derivado", "uso": "régua dos confrontos (pré-jogo)",
+     "perfis": ("B",)},
+    {"padrao": "data/processed/rating_ref*.parquet", "origem": "derivado", "uso": "réguas das notas", "perfis": ("B",)},
+    {"padrao": "data/processed/empirical_pool.csv.gz", "origem": "StatsBomb/OpenPlay (derivado)",
+     "uso": "jogo típico (Assistente)", "perfis": ("B",)},
+    {"padrao": "data/processed/reference_baselines.json", "origem": "derivado", "uso": "régua do jogo típico",
+     "perfis": ("B",)},
+    {"padrao": "data/processed/lab_ai_reference.json", "origem": "derivado", "uso": "régua da IA do laboratório",
+     "perfis": ("B",)},
+    {"padrao": "data/processed/benchmark_perigo.json", "origem": "derivado", "uso": "painel da rede de perigo",
+     "perfis": ("B",)},
+    {"padrao": "data/processed/overall_calibration.json", "origem": "derivado", "uso": "explicação da nota",
+     "perfis": ("B",)},
+    {"padrao": "data/processed/team_alias*.json", "origem": "derivado", "uso": "apelidos de times entre fontes",
+     "perfis": ("B",)},
+    {"padrao": "data/processed/league_level*.json", "origem": "derivado", "uso": "nível das ligas", "perfis": ("B",)},
+    {"padrao": "data/learning/*.json", "origem": "feedback do dono + modelos próprios", "uso": "IA do Assistente",
+     "perfis": ("B",)},
+    {"padrao": "data/learning/intent_nn/**/*", "origem": "modelo próprio", "uso": "entender a pergunta",
+     "perfis": ("B",)},
+    {"padrao": "data/learning/**/*.npz", "origem": "modelo próprio", "uso": "pesos das redes", "perfis": ("B",)},
+    {"padrao": "models/registry/**/*", "origem": "StatsBomb Open Data (treino)", "uso": "rede de perigo",
+     "perfis": ("B",)},
+    {"padrao": "data/lake/**/*.parquet", "origem": "Transfermarkt (dcaribou)", "uso": "cadastro, valores, elencos",
+     "perfis": ("B",)},
+    {"padrao": "data/crests/**/*", "origem": "escudos (CDN FotMob/ESPN)", "uso": "escudos", "perfis": ("B",)},
 ]
-# o que NÃO vai (refeito na nuvem, temporário, pessoal ou antigo)
-ART_SKIP_PREFIX = ("data/processed/catalogo_", "data/processed/elo_", "data/processed/xt_summary_",
-                   "data/processed/clustering_", "data/processed/diagnostics_", "data/processed/sem_dados")
-ART_SKIP_SUFFIX = (".tmp", ".baixando", ".partial", ".log", ".jsonl")
+ART_SKIP_SUFFIX = (".tmp", ".baixando", ".partial", ".log", ".jsonl", ".novo")
 MAX_FILE = 1_500_000_000
+
+
+def allowed_patterns(profile: str = "B") -> List[str]:
+    return [a["padrao"] for a in ARTIFACTS if profile in a["perfis"]]
+
+
+def is_allowed(rel: str, profile: str = "B") -> bool:
+    """O caminho (relativo, com /) bate com algum padrão liberado para o perfil?"""
+    import fnmatch
+
+    rel = rel.replace("\\", "/")
+    for pat in allowed_patterns(profile):
+        if fnmatch.fnmatchcase(rel, pat) or ("**/" in pat and fnmatch.fnmatchcase(rel, pat.replace("**/", ""))):
+            return True
+    return False
 
 
 def repo_name() -> str:
@@ -66,19 +114,19 @@ def _scout_current() -> Optional[str]:
         return None
 
 
-def artifact_files(root: Path = Path(".")) -> List[Path]:
+def artifact_files(root: Path = Path("."), profile: str = "B") -> List[Path]:
     from src.tools.hf_http import iter_files
 
     snap = _scout_current()
     out = []
-    for p in iter_files(root, ART_GLOBS):
+    for p in iter_files(root, allowed_patterns(profile)):
         rel = p.relative_to(root).as_posix()
-        if rel.startswith(ART_SKIP_PREFIX) or rel.endswith(ART_SKIP_SUFFIX) or p.stat().st_size > MAX_FILE:
+        if not is_allowed(rel, profile) or rel.endswith(ART_SKIP_SUFFIX) or p.stat().st_size > MAX_FILE:
             continue
         if "/scout_universe_v" in rel and snap and not rel.startswith(snap.rsplit(".", 1)[0]):
             continue                                       # só a fotografia do Scout em uso (e seu .json)
         out.append(p)
-    return out
+    return sorted(set(out))
 
 
 def _gzip(src: Path, dst: Path) -> None:
@@ -123,12 +171,19 @@ def build(src_db: Optional[Path], years: int = 3, with_artifacts: bool = True, o
         arts = artifact_files()
         tgz = out_dir / ART_TGZ
         progress(f"Empacotando {len(arts)} artefatos…")
+        inner = {p.as_posix(): sha256_file(p) for p in arts}
+        inner_path = out_dir / INNER_MANIFEST
+        inner_path.write_text(json.dumps(inner, ensure_ascii=False, indent=0), encoding="utf-8")
         with tarfile.open(tgz, "w:gz", compresslevel=6) as tf:
+            tf.add(inner_path, arcname=INNER_MANIFEST)       # 1º membro: a lista com o sha de cada arquivo
             for p in arts:
                 tf.add(p, arcname=p.as_posix())
         files[ART_TGZ] = {"sha256": sha256_file(tgz), "bytes": tgz.stat().st_size, "arquivos": len(arts)}
     now = datetime.now(timezone.utc)
-    man = {"versao": now.strftime("%Y%m%dT%H%M%SZ"), "criado_em": now.isoformat(timespec="seconds"),
+    stamp = now.isoformat(timespec="seconds")
+    # duas datas separadas (#7430986411 item 4): a base é atualizada todo dia; o Scout só quando o PC republica
+    man = {"versao": now.strftime("%Y%m%dT%H%M%SZ"), "criado_em": stamp, "atualizado_em_base": stamp,
+           "atualizado_em_scout": stamp if with_artifacts else None,
            "origem": origin, "anos_com_detalhes": years, **facts, "arquivos": files}
     (out_dir / MANIFEST).write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
     progress(f"Pacote pronto em {out_dir}: " + ", ".join(f"{k} {v['bytes'] / 1e6:.0f} MB" for k, v in files.items()))
@@ -148,6 +203,7 @@ def send(out_dir: Path = OUT_DIR, repo: Optional[str] = None, progress=print) ->
             old = json.loads(r.read_text(f"{PREFIX}/{MANIFEST}"))
             if ART_TGZ in (old.get("arquivos") or {}):
                 man["arquivos"][ART_TGZ] = old["arquivos"][ART_TGZ]
+                man["atualizado_em_scout"] = old.get("atualizado_em_scout") or old.get("criado_em")
                 (out_dir / MANIFEST).write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
         except Exception:
             pass

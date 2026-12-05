@@ -9,7 +9,8 @@ Rodada 27x — ATUALIZAÇÃO DIÁRIA DO SITE (roda no GitHub Actions, sem o PC):
     python -m src.tools.site_atualizar               # tudo
     python -m src.tools.site_atualizar --sem-enviar  # testa sem publicar
 
-Se nada novo entrou, não envia (economiza espaço no histórico do dataset).
+Se nenhuma tabela publicada mudou (impressão digital do conteúdo, não só a contagem), não envia.
+Os artefatos (Scout) NÃO são refeitos aqui: o manifest guarda `atualizado_em_scout` separado.
 """
 
 from __future__ import annotations
@@ -22,14 +23,43 @@ import time
 from pathlib import Path
 
 
-def _count(db: Path) -> tuple:
+import hashlib
+import re
+
+# tabelas de controle das fontes (o que já foi tentado, estado do sync…) não são dado publicado
+_BOOKKEEPING = re.compile(r"(^sqlite_|state|tried|_log$|^sync|cache|_queue$)", re.I)
+
+
+def fingerprint(db: Path) -> dict:
+    """Impressão digital do CONTEÚDO de cada tabela publicada (revisão do ChatGPT #7430788944): nº de linhas, maior rowid
+    e sha256 das linhas em ordem de rowid. Pega inserção, remoção E correção no lugar (placar, escalação, estatística)
+    — a contagem antiga perdia a correção sem linha nova."""
+    out = {}
     with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as c:
-        n = c.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
-        try:
-            d = c.execute("SELECT COUNT(DISTINCT match_id) FROM match_team_stats").fetchone()[0]
-        except sqlite3.Error:
-            d = 0
-    return int(n), int(d)
+        names = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+        for t in names:
+            if _BOOKKEEPING.search(t):
+                continue
+            q = t.replace('"', '""')
+            h = hashlib.sha256()
+            try:
+                cur = c.execute(f'SELECT rowid, * FROM "{q}" ORDER BY rowid')
+            except sqlite3.Error:                     # tabela WITHOUT ROWID: ordena pela 1ª coluna
+                cur = c.execute(f'SELECT * FROM "{q}" ORDER BY 1')
+            n, last = 0, None
+            for row in cur:
+                h.update(repr(row).encode("utf-8", "surrogatepass"))
+                n, last = n + 1, row[0]
+            out[t] = (n, last, h.hexdigest())
+    return out
+
+
+def changed_tables(before: dict, after: dict) -> list:
+    return sorted(t for t in set(before) | set(after) if before.get(t) != after.get(t))
+
+
+def _summary(fp: dict) -> tuple:
+    return (fp.get("matches", (0,))[0], fp.get("match_team_stats", (0,))[0])
 
 
 def main(argv=None) -> int:
@@ -43,8 +73,9 @@ def main(argv=None) -> int:
     work = SP.OUT_DIR
     man = SP.fetch(dest_dir=work)
     db = work / "nucleo.db"
-    before = _count(db)
-    print(f"Base publicada: versão {man['versao']} · {before[0]} partidas · {before[1]} com estatísticas")
+    before = fingerprint(db)
+    b0 = _summary(before)
+    print(f"Base publicada: versão {man['versao']} · {b0[0]} partidas · {b0[1]} linhas de estatística")
     os.environ["TACTICAL_DB_PATH"] = str(db.resolve())
     os.environ.setdefault("ENABLE_FOTMOB", "true")
     os.environ.setdefault("ENABLE_ESPN_PUBLIC_FEED", "true")
@@ -56,11 +87,14 @@ def main(argv=None) -> int:
         print(f"Atualização: {r}")
     except Exception as exc:                       # noqa: BLE001 — uma fonte fora do ar não derruba o resto
         print(f"Atualização parcial: {type(exc).__name__}: {exc}")
-    after = _count(db)
-    print(f"Agora: {after[0]} partidas (+{after[0] - before[0]}) · {after[1]} com estatísticas (+{after[1] - before[1]})")
-    if after == before:
-        print("Nada novo — não reenviei.")
+    after = fingerprint(db)
+    a0 = _summary(after)
+    diff = changed_tables(before, after)
+    print(f"Agora: {a0[0]} partidas (+{a0[0] - b0[0]}) · {a0[1]} linhas de estatística (+{a0[1] - b0[1]})")
+    if not diff:
+        print("Nada novo (nenhuma tabela publicada mudou) — não reenviei.")
         return 0
+    print("Tabelas que mudaram: " + ", ".join(diff))
     with sqlite3.connect(db) as c:                 # arquivo menor e sem diário pendente antes de compactar
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         c.execute("PRAGMA journal_mode=DELETE")
