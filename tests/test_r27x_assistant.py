@@ -74,3 +74,36 @@ def test_no_tip_with_missing_numbers(box):
 def test_coach_routes_report_known_intent_names(lances):
     assert lances("a Argentina mereceu ganhar?")["intent"] == "veredito"
     assert lances("qual a formação da Argentina?")["intent"] == "formacao"
+
+
+def test_minutes_ahead_is_one_count_with_extra_time():
+    from src.intelligence.lab_ai import analyst_plus as AP
+    from src.intelligence.lab_ai import reasoning as R
+
+    meta, df = BM._wc_final()
+    g = B._game_memo(meta, df, {}, None, lambda t: t)
+    assert R.game_state(g)["lead"]["Argentina"] == AP._minutes_ahead(g)["Argentina"] == 68   # 108' e 118' contam
+    g2 = BM.atletico_boca()
+    assert R.game_state(g2)["lead"]["Boca Juniors"] == AP._minutes_ahead(g2)["Boca Juniors"] == 74
+
+
+def test_numbers_in_answers_trace_back_to_the_game():
+    """Sugestão da crítica cruzada: cada número da resposta deve existir nos dados do jogo (ou ser derivado deles).
+    O verificador genérico reconhece valor exato e conta entre dois valores; somas de vários lances e pesos declarados
+    de índices ficam de fora — por isso o piso é 95%, não 100%."""
+    import pandas as pd
+
+    from src.reports.report_builder import NumericHallucinationGuard as G
+
+    g = BM.atletico_boca()
+    ev = {"T": g.T, "pct": g.pct, "score": [g.hs, g.as_],
+          "timeline": [{k: v for k, v in e.items() if isinstance(v, (int, float))} for e in g.timeline],
+          "players": g.players.select_dtypes("number").to_dict("records"),
+          "formations": " ".join(pd.Series(g.lineups["formation"]).dropna().astype(str).unique())}
+    total = bad = 0
+    for _, tpl in BM.BROAD:
+        q = tpl.format(A=g.home, B=g.away)
+        items = G.classify_numbers(_md(B.respond(q, g.meta, None, {}, _game=g), q), ev)
+        total += len(items)
+        bad += sum(i["classe"] == "NÃO RASTREÁVEL" for i in items)
+    assert total > 300 and bad / total < .05, (bad, total)

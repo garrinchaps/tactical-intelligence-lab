@@ -59,16 +59,10 @@ def _score_at(g: Game, minute: float) -> Dict[str, int]:
 
 
 def _minutes_ahead(g: Game) -> Dict[str, float]:
-    out = {t: 0.0 for t in g.teams}
-    sc, last = {t: 0 for t in g.teams}, 0.0
-    for m, t in _lead_timeline(g) + [(95.0, "")]:
-        if len(g.teams) == 2 and sc[g.teams[0]] != sc[g.teams[1]]:
-            lead = max(g.teams, key=lambda x: sc[x])
-            out[lead] += max(0.0, m - last)
-        if t in sc:
-            sc[t] += 1
-        last = m
-    return out
+    """Minutos à frente de cada time — a MESMA conta do estado do jogo (reasoning.game_state)."""
+    from src.intelligence.lab_ai.reasoning import game_state
+
+    return dict(game_state(g)["lead"])
 
 
 def _subs(g: Game, team: Optional[str] = None) -> List[Dict]:

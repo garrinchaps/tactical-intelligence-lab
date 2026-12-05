@@ -234,12 +234,32 @@ def _ratio(a: Optional[float], b: Optional[float]) -> Optional[float]:
 
 
 # ------------------------------------------------------------------------------------------------- estado do jogo
+def match_end(g: Game) -> float:
+    """Duração do jogo para contar minutos à frente: 120 quando houve prorrogação (lance, gol ou troca depois dos 100'),
+    senão 90. Uma conta só para todas as leituras (antes uma usava 90 e outra 95: "~74" e "~79 min na frente")."""
+    mx = 0.0
+    for e in g.timeline:
+        mx = max(mx, _f(e.get("minute")) or 0.0)
+    ev = getattr(g, "events", None)
+    if ev is not None and hasattr(ev, "columns") and "minute" in ev.columns and len(ev):
+        try:
+            import pandas as _pd
+
+            per = _pd.to_numeric(ev.get("period"), errors="coerce") if "period" in ev.columns else None
+            if per is not None and (per >= 3).any():
+                return 120.0
+            mx = max(mx, float(_pd.to_numeric(ev["minute"], errors="coerce").max() or 0))
+        except Exception:                                 # noqa: BLE001
+            pass
+    return 120.0 if mx > 100 else 90.0
+
+
 def game_state(g: Game) -> Dict[str, Any]:
     """Minutos à frente/atrás/empatado de cada time e expulsões (o placar muda o comportamento dos times)."""
     goals = sorted([e for e in g.timeline if e.get("type") == "Goal" and _f(e.get("minute")) is not None],
                    key=lambda e: _f(e["minute"]))
     reds = [e for e in g.timeline if e.get("type") in ("Red Card", "Second Yellow", "RedCard")]
-    end = 90.0
+    end = match_end(g)                    # rodada 27x: 120 com prorrogação (antes os gols de 108'/118' viravam 90')
     lead = {t: 0.0 for t in g.teams}
     level = 0.0
     sh = sa = 0
