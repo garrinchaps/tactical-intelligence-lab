@@ -524,14 +524,17 @@ def _country_guard(rows: pd.DataFrame, club: str, country: str = "") -> pd.DataF
     """Identidade do clube nas linhas que o núcleo do nome juntou ("Barcelona" e "Barcelona SC" têm o mesmo núcleo).
 
     SCOUT-ID-004 (revisão do ChatGPT), regras em ordem:
-      1. Nomes DIFERENTES entre as linhas → ficam só as do clube pedido: nome exato ou equivalência explícita
-         (`_club_key`). O núcleo genérico não prova nada; linha com outro nome (com ou sem país) sai. Nenhuma bate →
-         recusa (vazio). Vale mesmo com um país só conhecido ou com país vazio.
+      1. Sempre (uma linha ou várias, um nome ou vários) → ficam só as do clube pedido: nome exato ou equivalência
+         explícita (`_club_key`). O núcleo genérico não prova nada; linha com outro nome (com ou sem país) sai.
+         Nenhuma bate → recusa (vazio). Vale mesmo com um país só conhecido ou com país vazio.
       2. Entre as que ficaram (mesmo clube pelo nome): país conhecido em MAIS DE UM lugar → precisa da dica de país
          (`country`); sem dica, recusa.
       3. Uma dica de país que não bate com o país conhecido → recusa. Com dica e país vazio nas linhas, nada prova o
          país → recusa.
-      4. Mesmo nome, no máximo um país conhecido e sem dica → segue (lacuna de metadado não é prova de homônimo).
+      2b. Mesma GRAFIA com país conhecido e também linhas SEM país, sem dica → recusa. O país só fica vazio para um nome
+         exato quando o cadastro tem homônimo com essa grafia (senão `attach_club_metadata` preencheria pelo nome) —
+         é exatamente o caso ambíguo (revisão do ChatGPT #7430986411).
+      4. Mesmo nome, nenhum país conhecido (clube fora do cadastro) e sem dica → segue.
     Recusar = lacuna (o chamador não liga nada), nunca escolher por minutos."""
     if rows is None or rows.empty or "clube" not in rows:
         return rows
@@ -543,7 +546,7 @@ def _country_guard(rows: pd.DataFrame, club: str, country: str = "") -> pd.DataF
     names = raw.map(_norm)
     pais = (rows["clube_pais"] if "clube_pais" in rows else pd.Series("", index=rows.index)
             ).fillna("").astype(str).str.strip()
-    if names[names.ne("")].nunique() > 1:                                       # regra 1
+    if names.ne("").any():                                                      # regra 1
         want, wkey = _norm(club), _club_key(club)
         same = names.eq(want) | raw.map(_club_key).eq(wkey)
         same &= names.ne("")
@@ -557,6 +560,11 @@ def _country_guard(rows: pd.DataFrame, club: str, country: str = "") -> pd.DataF
         return rows[pais.eq(country)]
     if len(known) > 1:                                                          # regra 2
         return rows.iloc[0:0]
+    names = names[rows.index]
+    for n in set(names):                                                        # regra 2b
+        g = pais[names.eq(n)]
+        if g.eq("").any() and g.ne("").any():
+            return rows.iloc[0:0]
     return rows                                                                 # regra 4
 
 
@@ -828,9 +836,11 @@ def attach_club_metadata(universe: pd.DataFrame, clubs: pd.DataFrame) -> pd.Data
         rows["_core"] = rows["nome"].fillna("").astype(str).map(team_core)
         exact_ok = rows.groupby("_exact")["_exact"].transform("size").eq(1)
         core_ok = rows.groupby("_core")["_exact"].transform("nunique").eq(1)
-        by_exact = rows[exact_ok].set_index("_exact")
-        by_core = rows[core_ok].drop_duplicates("_core").set_index("_core")
-        k_exact, k_core = clube.map(_norm), clube.map(team_core)
+        # chave vazia nunca casa: jogador sem clube × cadastro sem nome (revisão do ChatGPT #7430986411)
+        by_exact = rows[exact_ok & rows["_exact"].ne("")].set_index("_exact")
+        by_core = rows[core_ok & rows["_core"].ne("")].drop_duplicates("_core").set_index("_core")
+        k_exact = clube.map(_norm).replace("", np.nan)
+        k_core = clube.map(team_core).replace("", np.nan)
     for src, dst in fields:
         val = pd.Series(np.nan, index=u.index, dtype=object)
         if by_id is not None:

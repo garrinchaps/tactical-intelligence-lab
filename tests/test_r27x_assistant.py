@@ -292,13 +292,61 @@ def test_country_guard_edge_cases_from_review():
     # (c) nome pedido ausente, candidatos de núcleo parecido: recusa
     c = f([("A", "Barcelona SC", "Equador"), ("B", "Barcelona Sporting Club", "")])
     assert S._country_guard(c, "Barcelona").empty
-    # (d) mesma grafia, um país conhecido e outro vazio: sem dica, segue (lacuna de metadado não prova homônimo);
-    #     com dica que não bate, ou dica sem país nas linhas, recusa; com dica certa, só as linhas daquele país
+    # (d) mesma grafia, um país conhecido e outro vazio: sem dica, RECUSA (#7430986411 — o país só fica vazio para
+    #     um nome exato quando o cadastro tem homônimo); com dica que não bate, ou dica sem país nas linhas, recusa;
+    #     com dica certa, só as linhas daquele país
     d = f([("A", "Nacional", "Uruguai"), ("B", "Nacional", "")])
-    assert list(S._country_guard(d, "Nacional")["nome"]) == ["A", "B"]
+    assert S._country_guard(d, "Nacional").empty
+    assert list(S._country_guard(f([("A", "Nacional", ""), ("B", "Nacional", "")]), "Nacional")["nome"]) == ["A", "B"]
     assert S._country_guard(d, "Nacional", country="Paraguai").empty
     assert list(S._country_guard(d, "Nacional", country="Uruguai")["nome"]) == ["A"]
     assert S._country_guard(f([("A", "Nacional", "")]), "Nacional", country="Uruguai").empty
     # mesma grafia em dois países conhecidos (+ um vazio): sem dica, recusa
     e = f([("A", "Nacional", "Uruguai"), ("B", "Nacional", "Paraguai"), ("C", "Nacional", "")])
     assert S._country_guard(e, "Nacional").empty
+
+
+def test_identity_gaps_from_second_review(monkeypatch):
+    """Revisão do ChatGPT #7430986411: (1) candidato ÚNICO com nome parecido é recusado nas duas direções;
+    (2) a âncora aplica o país também com nomes iguais; (3) chave vazia não casa metadado de clube."""
+    import pandas as pd
+
+    from src.scout import overall as O
+    from src.scout import snapshot as S
+
+    def f(rows):
+        return pd.DataFrame(rows, columns=["nome", "clube", "clube_pais"])
+
+    # (1) uma linha só, nome parecido — vazio nas duas direções; nome igual passa
+    assert S._country_guard(f([("A", "Barcelona SC", "Equador")]), "Barcelona").empty
+    assert S._country_guard(f([("A", "Barcelona", "Espanha")]), "Barcelona SC").empty
+    assert S._country_guard(f([("A", "Barcelona SC", ""), ("B", "Barcelona SC", "")]), "Barcelona").empty
+    assert list(S._country_guard(f([("A", "Barcelona", "Espanha")]), "Barcelona")["nome"]) == ["A"]
+    assert list(S._country_guard(f([("A", "Arsenal FC", "Inglaterra")]), "Arsenal")["nome"]) == ["A"]
+
+    # (2) âncora Jogador|Nacional com o mesmo atleta em Uruguai e Paraguai: recusada (lacuna), nota dos números fica
+    base = {"_core": "fulano souza", "minutos_12m": 3000, "qualidade": 60.0, "potencial": 70.0,
+            "posicao": "Meia central", "idade": 25}
+    u = pd.DataFrame([dict(base, nome="Fulano Souza", clube="Nacional", clube_pais="Uruguai"),
+                      dict(base, nome="Fulano Souza", clube="Nacional", clube_pais="Paraguai")])
+    monkeypatch.setattr(O, "REFERENCE_TARGETS", {"Fulano Souza|Nacional": 85}, raising=False)
+    monkeypatch.setattr(O, "POTENTIAL_TARGETS", {}, raising=False)
+    monkeypatch.setattr(O, "REFERENCE_CEILINGS", {}, raising=False)
+    assert O._same_club_only(u, list(u.index), "Nacional") == []
+    out = O.anchor_to_references(u.copy())
+    assert list(out["qualidade"].astype(float)) == [60.0, 60.0]
+    # mesma âncora com país vazio numa das linhas (mesma grafia): também recusa na camada overall
+    u2 = u.copy(); u2.loc[1, "clube_pais"] = ""
+    assert O._same_club_only(u2, list(u2.index), "Nacional") == []
+    # um só país e clube certo: a âncora vale
+    one = u.iloc[[0]].reset_index(drop=True)
+    assert O._same_club_only(one, [0], "Nacional") == [0]
+
+    # (3) jogador sem clube/clube_id não herda metadado de cadastro sem nome
+    uni = pd.DataFrame([{"nome": "X", "clube": "", "clube_id": ""}, {"nome": "Y", "clube": "Cruzeiro", "clube_id": ""}])
+    clubs = pd.DataFrame([{"transfermarkt_id": "1", "nome": "", "valor_total_eur": 5e6, "liga": "L", "pais": "P"},
+                          {"transfermarkt_id": "2", "nome": "Cruzeiro", "valor_total_eur": 9e7, "liga": "Série A",
+                           "pais": "Brasil"}])
+    got = S.attach_club_metadata(uni, clubs)
+    assert pd.isna(got.loc[0, "clube_valor_total_eur"]) and pd.isna(got.loc[0, "clube_pais"])
+    assert got.loc[1, "clube_pais"] == "Brasil"

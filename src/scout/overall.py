@@ -265,25 +265,11 @@ def _same_club_only(d: pd.DataFrame, hit: list, club: str) -> list:
     ficam só as do nome exato pedido — e, sem nenhum exato, a âncora é recusada (ambígua), nunca escolhida por minutos."""
     if not hit or "clube" not in d:
         return hit
-    from src.data_lake.ids import norm as _norm
+    from src.scout.snapshot import _country_guard
 
-    rows = d.loc[hit]
-    names = rows["clube"].fillna("").astype(str).map(_norm)
-    if names[names.ne("")].nunique() <= 1:
-        # SCOUT-ID-004 (ChatGPT): um só clube achado não prova identidade — "Barcelona" pedido × só "Barcelona SC"
-        # achado (e o inverso) é recusado, com 1 linha ou várias. Passa só se os nomes forem iguais depois de tirar
-        # sufixos JURÍDICOS genéricos (FC, EC, Clube, ano…); "SC" de propósito NÃO está na lista.
-        # Recusar = lacuna (âncora não usada), nunca zero nem penalidade.
-        got = next((str(x) for x in rows["clube"].fillna("") if str(x).strip()), "")
-        if club and got and _club_key(got) != _club_key(club):
-            return []
-        return hit
-    if "clube_pais" in rows and rows["clube_pais"].fillna("").astype(str).str.strip().replace("", np.nan).nunique() > 1:
-        from src.scout.snapshot import _country_guard
-
-        return list(_country_guard(rows, club).index)
-    exact = names.eq(_norm(club))
-    return list(rows.index[exact]) if exact.any() else []
+    # SCOUT-ID-004 (ChatGPT #7430986411): a âncora usa EXATAMENTE a regra do Scout, também com nomes iguais —
+    # duas linhas "Nacional" (Uruguai e Paraguai) não passam juntas. Recusar = lacuna, nunca zero nem penalidade.
+    return list(_country_guard(d.loc[hit], club).index)
 
 
 def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFrame:
