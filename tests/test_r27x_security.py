@@ -92,6 +92,7 @@ def test_api_lab_ask_uses_the_app_brain(tmp_path, monkeypatch):
         return {"markdown": "**Resposta direta:** A venceu.\n\n_Fonte: x._", "intent": "resultado"}
 
     monkeypatch.setattr(brain, "respond", fake)
+    monkeypatch.setenv("TIL_API_FONTES", "todas")      # partida FotMob: só no modo privado do dono (GUARD-LICENSE-007)
     r = TestClient(create_app(db)).post("/api/v1/ai/lab/ask", json={"match_id": 1, "question": "quem venceu?"})
     assert r.status_code == 200 and seen["q"] == "quem venceu?"
     assert r.json()["engine"] == "lab_brain:resultado" and r.json()["markdown"].startswith("A venceu")
