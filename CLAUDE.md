@@ -1316,7 +1316,7 @@ Rodada 27w (02/12/2026, 699 testes verdes) — VERSÃO FINAL do Assistente (rela
 - Provas (base de dev): Croácia × Brasil 92,6% → 99,3% respondidas (5/5 fatos); seminário 32 específicas e 27/27 fatos;
   baterias 8 (48/48, 0,905) e 9 (25/25, 0,94) iguais; mediana 0,003 s por pergunta.
 
-Rodada 27x (05/12/2026, 713 testes verdes) — auditoria conjunta multi-IA (Claude), relatório docs/AUDITORIA_CLAUDE_2026-12-05.md:
+Rodada 27x (05/12/2026, 721 testes verdes) — auditoria conjunta multi-IA (Claude), relatório docs/AUDITORIA_CLAUDE_2026-12-05.md:
 - O documento da Mesa Multi-IA (Google Docs) não abriu daqui (401); auditoria feita no repositório e no GitHub.
 - PR #28 (ChatGPT, guard com evidência vazia): princípio certo, mas oculta a frase principal da AJUDA do Assistente
   (texto fixo com "entre 30 e 45"); correção proposta na revisão do PR (pular `LOCAL_SCOPE_GUARD`, status "sem_evidencia").
@@ -1333,6 +1333,11 @@ Rodada 27x (05/12/2026, 713 testes verdes) — auditoria conjunta multi-IA (Clau
   violento, pênalti, placar do intervalo, 1º × 2º tempo, nota 0–10 do time, perdas no próprio campo, pressão alta, lados,
   goleiro, linha de três (sim/não); métricas de fora/dentro da área, errou passes, cruzou, posse; dicas sem número
   ("só — chute(s)") e "parecidos" sem dado corrigidos; intenção com nome canônico. Prova fixa 158/158 (era 114).
+- ✅ Crítica cruzada do ChatGPT (PR #28) aceita: trava de senhas por ORIGEM (`gate.client_origin`), janela de 15 min, teto
+  de linhas e reserva em memória se o banco falhar; teste de saúde do script em 127.0.0.1; `.gitignore` com -wal/-shm/
+  -journal; JWT exige `exp`/`sub`. Minutos à frente com UMA conta (`reasoning.match_end`: 120 com prorrogação — antes os
+  gols de 108'/118' viravam 90' e duas leituras diziam ~74 e ~79). 97,6% dos números das respostas batem direto com os
+  dados do jogo (teste com piso de 95%).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

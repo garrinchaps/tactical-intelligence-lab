@@ -94,14 +94,26 @@ de `.db`, `.sqlite` e `.sqlite3` (o texto do relatório foi alinhado à regra re
 construção, não uma 2ª conferência independente do texto; a proposta de testes que liguem cada número final à métrica de
 origem é boa e fica como próximo passo (não feito nesta parte).
 
-## 6. O que NÃO verifiquei
+## 6. Origem dos números das respostas (sugestão do ChatGPT, primeira parte feita)
+
+* Rodei o verificador genérico (`NumericHallucinationGuard.classify_numbers`) sobre as 158 respostas da prova fixa,
+  com os dados do próprio jogo como evidência: **2.165 de 2.218 números (97,6%) batem direto**. Os 53 restantes são somas
+  de vários lances (xG de um trecho), pesos declarados de índices e razões — derivados legítimos que o verificador
+  genérico (que só deriva de dois valores) não reconhece.
+* Essa conferência achou um **erro real**: o estado do jogo cortava a partida nos 90 minutos (gols de 108' e 118' na
+  final da Copa viravam 90') e uma segunda conta usava 95 minutos — a mesma resposta dizia "~74" e outra "~79 min na
+  frente". Agora há uma conta só (`reasoning.match_end`: 120 com prorrogação), e o teste guarda 68 e 74 minutos.
+* Teste novo: piso de 95% de números rastreáveis nas respostas do jogo-fixture. O próximo passo (não feito) é cada
+  leitura devolver, junto com o texto, a chave de origem de cada número, para chegar a 100% sem depender do genérico.
+
+## 7. O que NÃO verifiquei
 
 * O documento da Mesa e a análise do ChatGPT (sem acesso).
 * As "11 alterações locais" do PC citadas no PR #28 e o banco SQLite do PC (não tenho acesso ao computador).
 * Comportamento real no Windows do `address = "127.0.0.1"` com Tailscale Funnel (pela documentação o Funnel encaminha
   para 127.0.0.1; precisa ser conferido no PC rodando `scripts/apresentar.ps1`).
 
-## 7. Testes
+## 8. Testes
 
-* `python -m pytest -q`: **719 passed**.
+* `python -m pytest -q`: **721 passed**.
 * Prova fixa do Assistente: **158/158**.
