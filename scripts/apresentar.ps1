@@ -87,6 +87,7 @@ New-Item -ItemType Directory -Force -Path "data" | Out-Null
 $log = "data\tunel.log"
 if (Test-Path $log) { Remove-Item $log -Force }
 
+$env:TIL_TUNEL = $Tunel        # rodada 27x: o app sabe qual tunel escreve o IP do visitante (limite de senhas)
 Write-Host "Ligando o app na porta $Porta..."
 $app = Start-Process -FilePath $py -PassThru -WindowStyle Minimized -ArgumentList @(
     "-m", "streamlit", "run", "app.py", "--server.port", "$Porta", "--server.headless", "true",

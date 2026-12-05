@@ -101,13 +101,61 @@ def test_api_lab_ask_uses_the_app_brain(tmp_path, monkeypatch):
 def test_lock_is_per_origin_so_one_visitor_cannot_lock_everyone(monkeypatch):
     from src.ui import gate
 
+    monkeypatch.setenv("TIL_TUNEL", "cloudflare")
     monkeypatch.setattr(gate, "_headers", lambda: {"cf-connecting-ip": "1.1.1.1"})
     k_attacker = gate._tkey("gate")
     monkeypatch.setattr(gate, "_headers", lambda: {"cf-connecting-ip": "2.2.2.2"})
-    k_guest = gate._tkey("gate")
-    assert k_attacker != k_guest
-    monkeypatch.setattr(gate, "_headers", lambda: {"x-forwarded-for": "3.3.3.3, 10.0.0.1"})
+    assert k_attacker != gate._tkey("gate")
+    monkeypatch.setenv("TIL_TUNEL", "ngrok")
+    monkeypatch.setattr(gate, "_headers", lambda: {"x-forwarded-for": "6.6.6.6, 3.3.3.3"})
     assert gate._tkey("email", "a@x.com") == "email:a@x.com|3.3.3.3"      # e-mail + origem: não tranca a vítima
+
+
+# ---------------------------------------------------------------- 2ª crítica cruzada: cabeçalhos por túnel
+def test_forged_first_xff_never_decides_the_key():
+    from src.ui import gate
+
+    # ngrok ACRESCENTA o IP real à direita: o primeiro valor é do visitante e pode ser forjado
+    for forged in ("9.9.9.9", "1.2.3.4", "victim-ip"):
+        assert gate.client_origin({"x-forwarded-for": f"{forged}, 200.1.1.1"}, tunnel="ngrok") == "200.1.1.1"
+    assert gate.client_origin({"x-forwarded-for": "200.1.1.1"}, tunnel="ngrok") == "200.1.1.1"
+    # identidade do Tailscale Serve e x-real-ip não valem (o Funnel não os envia; podem ser forjados)
+    assert gate.client_origin({"tailscale-user-login": "a@b.com", "x-real-ip": "5.5.5.5"}, tunnel="tailscale") == "sem-origem"
+    assert gate.client_origin({"x-forwarded-for": "7.7.7.7, 100.64.0.9"}, tunnel="tailscale") == "100.64.0.9"
+
+
+def test_cloudflare_uses_only_its_own_header():
+    from src.ui import gate
+
+    assert gate.client_origin({"cf-connecting-ip": "2001:db8::1", "x-forwarded-for": "6.6.6.6"},
+                              tunnel="cloudflare") == "2001:db8::1"                 # IPv6 aceito como está
+    assert gate.client_origin({"x-forwarded-for": "6.6.6.6"}, tunnel="cloudflare") == "sem-origem"
+
+
+def test_missing_origin_never_becomes_one_shared_key(monkeypatch):
+    from src.ui import gate
+
+    monkeypatch.setattr(gate, "_headers", lambda: {})
+    tags = iter(["sessao-a", "sessao-b"])
+    monkeypatch.setattr(gate, "_session_tag", lambda: next(tags))
+    assert gate._tkey("gate") != gate._tkey("gate")                          # duas sessões, duas chaves
+
+
+def test_global_slowdown_only_delays():
+    from src.ui import gate
+
+    gate._GLOBAL_FAILS.clear()
+    assert gate._global_slowdown(now=0) == 0
+    for i in range(500):
+        gate._note_global_fail(now=i * .1)
+    assert 0 < gate._global_slowdown(now=60) <= 8                          # atrasa, nunca trava
+    assert gate._global_slowdown(now=2000) == 0                             # 15 min depois, zera
+    gate._GLOBAL_FAILS.clear()
+
+
+def test_presentation_script_tells_the_app_which_tunnel():
+    txt = Path("scripts/apresentar.ps1").read_text(encoding="utf-8")
+    assert "$env:TIL_TUNEL = $Tunel" in txt
 
 
 def test_failures_expire_after_the_window_and_table_is_capped(tmp_path, monkeypatch):
@@ -171,3 +219,66 @@ def test_jwt_requires_expiration(monkeypatch):
 def test_presentation_script_checks_health_on_ipv4():
     txt = Path("scripts/apresentar.ps1").read_text(encoding="utf-8")
     assert "http://127.0.0.1:$Porta/_stcore/health" in txt and "localhost:$Porta/_stcore" not in txt
+
+
+# ---------------------------------------------------------------- API: topologia, simultaneidade e tamanhos
+def test_api_client_key_follows_declared_topology():
+    from types import SimpleNamespace
+
+    from apps.api.main import client_key
+
+    req = SimpleNamespace(client=SimpleNamespace(host="10.0.0.2"),
+                          headers={"x-forwarded-for": "6.6.6.6, 201.1.1.1", "cf-connecting-ip": "2001:db8::7"})
+    assert client_key(req, "nenhum") == "10.0.0.2"
+    assert client_key(req, "ultimo-xff") == "201.1.1.1"          # nunca o primeiro (forjável)
+    assert client_key(req, "cloudflare") == "2001:db8::7"
+
+
+def test_api_limiter_has_a_real_cap_without_evicting_active_buckets():
+    import pytest
+    from fastapi import HTTPException
+
+    from apps.api.main import _RateLimiter
+
+    lim = _RateLimiter(per_minute=5, max_keys=3)
+    for k in ("a", "b", "c"):
+        lim.check(k, now=0)
+    with pytest.raises(HTTPException) as e:
+        lim.check("d", now=1)                                     # teto cheio de baldes ativos: novo endereço espera
+    assert e.value.status_code == 429 and len(lim._hits) == 3
+    lim.check("a", now=1)                                         # quem já está no teto continua sendo contado
+    lim.check("d", now=200)                                       # baldes vencidos saem e liberam vaga
+
+
+def test_api_concurrency_limit_returns_503():
+    import pytest
+    from fastapi import HTTPException
+
+    from apps.api.main import _Concurrency
+
+    c = _Concurrency(n=1)
+    with c:
+        with pytest.raises(HTTPException) as e:
+            with c:
+                pass
+        assert e.value.status_code == 503
+    with c:                                                       # liberou ao sair
+        pass
+
+
+def test_api_rejects_oversized_fields_and_body(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from apps.api.main import create_app
+
+    c = TestClient(create_app(tmp_path / "missing.db"))
+    assert c.post("/api/v1/ai/lab/ask", json={"match_id": 1, "question": "oi?", "focus": "x" * 81}).status_code == 422
+    pl = [{"nome": f"J{i}", "papel": p, "nota": 60} for i, p in
+          enumerate(["GK", "CB", "CB", "LB", "RB", "DM", "CM", "CM", "LW", "RW", "ST"])]
+    bad = dict(players=pl, findings=[{"titulo": {"aninhado": 1}}])
+    assert c.post("/api/v1/ai/genetic/lineup", json=bad).status_code == 422
+    pl2 = [dict(p, altura_cm=300) if i == 0 else p for i, p in enumerate(pl)]
+    assert c.post("/api/v1/ai/genetic/lineup", json={"players": pl2}).status_code == 422
+    big = c.post("/api/v1/ai/lab/ask", content=b"{" + b" " * 70000 + b"}",
+                 headers={"content-type": "application/json"})
+    assert big.status_code == 413

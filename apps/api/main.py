@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from apps.api.auth import current_user
 from src.machine_learning.model_catalog import model_cards
 from src.intelligence.fuzzy import mamdani_player_rating, sugeno_pressure
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class FuzzyPlayerRequest(BaseModel):
@@ -35,30 +35,42 @@ class SugenoPressureRequest(BaseModel):
 
 
 class LabAskRequest(BaseModel):
-    match_id: int
+    match_id: int = Field(ge=0, le=10**13)
     question: str = Field(min_length=2, max_length=500)
-    focus: str | None = None
+    focus: str | None = Field(default=None, max_length=80)
 
 
 class GeneticPlayer(BaseModel):
-    nome: str
-    papel: str
+    nome: str = Field(min_length=1, max_length=80)
+    papel: str = Field(min_length=1, max_length=12)
     nota: float = Field(default=50, ge=0, le=100)
     drible: float | None = Field(default=None, ge=0, le=1)
     cruzamento: float | None = Field(default=None, ge=0, le=1)
     aereo: float | None = Field(default=None, ge=0, le=1)
     finalizacao: float | None = Field(default=None, ge=0, le=1)
     pressao: float | None = Field(default=None, ge=0, le=1)
-    altura_cm: float | None = None
-    lesao: str | None = None
+    altura_cm: float | None = Field(default=None, ge=140, le=215)
+    lesao: str | None = Field(default=None, max_length=120)
 
 
 class GeneticRequest(BaseModel):
     players: list[GeneticPlayer] = Field(min_length=11, max_length=60)
-    formation: str = "4-3-3"
+    formation: str = Field(default="4-3-3", max_length=12)
     findings: list[dict[str, Any]] = Field(default_factory=list, max_length=30)
-    seed: int = 42
+    seed: int = Field(default=42, ge=0, le=2**31 - 1)
     generations: int = Field(default=150, ge=10, le=500)
+
+    @field_validator("findings")
+    @classmethod
+    def _small_findings(cls, v):
+        """Cada achado é pequeno e raso: até 20 campos, texto até 300 caracteres, sem listas/dicionários aninhados."""
+        for f in v:
+            if len(f) > 20:
+                raise ValueError("achado com campos demais")
+            for k, x in f.items():
+                if len(str(k)) > 40 or isinstance(x, (dict, list)) or len(str(x)) > 300:
+                    raise ValueError("achado grande ou aninhado demais")
+        return v
 
 
 class _ReadOnlyDB:
@@ -100,11 +112,14 @@ DEFAULT_DB = Path("database/tactical_lab.db")
 
 
 class _RateLimiter:
-    """Rodada 27x (auditoria multi-IA): limite de chamadas por endereço nas rotas pesadas (IA, relatório, genético).
-    Janela deslizante de 60 s em memória; TIL_API_LIMITE chamadas por minuto (padrão 30; 0 desliga)."""
+    """Limite de chamadas por endereço nas rotas pesadas (IA, relatório, genético). Rodada 27x (crítica cruzada):
+    janela deslizante de 60 s em memória, TIL_API_LIMITE chamadas por minuto (padrão 30; 0 desliga) e TETO REAL de
+    endereços acompanhados: quando passa do teto e nenhum está vencido, endereço NOVO recebe 429 (um balde ativo nunca
+    é apagado — apagar zeraria a contagem de quem está abusando)."""
 
-    def __init__(self, per_minute: int | None = None):
+    def __init__(self, per_minute: int | None = None, max_keys: int = 5000):
         self.per_minute = int(os.getenv("TIL_API_LIMITE", "30")) if per_minute is None else int(per_minute)
+        self.max_keys = max_keys
         self._hits: dict[str, deque] = {}
         self._lock = threading.Lock()
 
@@ -113,15 +128,54 @@ class _RateLimiter:
             return
         now = time.monotonic() if now is None else now
         with self._lock:
+            if key not in self._hits and len(self._hits) >= self.max_keys:
+                for k in [k for k, v in self._hits.items() if not v or now - v[-1] > 60]:
+                    self._hits.pop(k, None)
+                if len(self._hits) >= self.max_keys:
+                    raise HTTPException(status_code=429, detail="Servidor ocupado — tente de novo em um minuto.")
             q = self._hits.setdefault(key, deque())
             while q and now - q[0] > 60:
                 q.popleft()
             if len(q) >= self.per_minute:
                 raise HTTPException(status_code=429, detail="Muitas chamadas seguidas — tente de novo em um minuto.")
             q.append(now)
-            if len(self._hits) > 5000:                    # não cresce sem limite
-                for k in [k for k, v in self._hits.items() if not v or now - v[-1] > 60]:
-                    self._hits.pop(k, None)
+
+
+def client_key(request: "Request", topology: str | None = None) -> str:
+    """Endereço do cliente para o limite, conforme a TOPOLOGIA DECLARADA em TIL_API_PROXY (rodada 27x):
+    * "nenhum" (padrão): a API é acessada direto — vale o par TCP (request.client.host);
+    * "ultimo-xff": há UM proxy confiável na frente que acrescenta o IP ao x-forwarded-for — vale o ÚLTIMO endereço;
+    * "cloudflare": vale cf-connecting-ip (o Cloudflare sobrescreve).
+    Nunca o primeiro endereço do x-forwarded-for (o cliente pode forjá-lo)."""
+    topo = (os.getenv("TIL_API_PROXY", "nenhum") if topology is None else topology).strip().lower()
+    peer = request.client.host if request.client else "desconhecido"
+    if topo == "cloudflare":
+        return str(request.headers.get("cf-connecting-ip") or peer)[:80]
+    if topo == "ultimo-xff":
+        parts = [x.strip() for x in str(request.headers.get("x-forwarded-for") or "").split(",") if x.strip()]
+        return (parts[-1] if parts else peer)[:80]
+    return peer
+
+
+class _Concurrency:
+    """Limite de tarefas pesadas AO MESMO TEMPO (rodada 27x): o limite por minuto controla volume, não simultaneidade.
+    TIL_API_CONCORRENCIA (padrão 4); acima disso a resposta é 503 imediata, sem enfileirar."""
+
+    def __init__(self, n: int | None = None):
+        self.n = max(1, int(os.getenv("TIL_API_CONCORRENCIA", "4")) if n is None else int(n))
+        self._sem = threading.BoundedSemaphore(self.n)
+
+    def __enter__(self):
+        if not self._sem.acquire(blocking=False):
+            raise HTTPException(status_code=503, detail="Muitas análises ao mesmo tempo — tente de novo em instantes.")
+        return self
+
+    def __exit__(self, *exc):
+        self._sem.release()
+        return False
+
+
+MAX_BODY_BYTES = int(os.getenv("TIL_API_MAX_CORPO", "65536"))
 
 
 def _db_path(explicit: Path | str | None = None) -> Path:
@@ -164,10 +218,26 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     )
     bearer = HTTPBearer(auto_error=False)
     limiter = _RateLimiter()
-    app.state.limiter = limiter
+    busy = _Concurrency()
+    app.state.limiter, app.state.busy = limiter, busy
 
-    def _limit(request: Request) -> None:
-        limiter.check(request.client.host if request.client else "desconhecido")
+    @app.middleware("http")
+    async def _body_limit(request: Request, call_next):
+        """Corpo grande demais é recusado (413) antes de qualquer leitura de banco."""
+        try:
+            size = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            size = MAX_BODY_BYTES + 1
+        if size > MAX_BODY_BYTES:
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse({"detail": "Corpo da requisição grande demais."}, status_code=413)
+        return await call_next(request)
+
+    def _limit(request: Request):
+        limiter.check(client_key(request))
+        with busy:
+            yield
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

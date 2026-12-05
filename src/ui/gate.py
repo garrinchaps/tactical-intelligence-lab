@@ -250,6 +250,7 @@ def _accounts_gate() -> None:
                     st.stop()
                 if fails >= 5:
                     time.sleep(min(10, fails))
+                time.sleep(_global_slowdown())
                 msg = A.verify(em, pw)
                 if not msg:
                     _throttle_clear(key)
@@ -258,6 +259,7 @@ def _accounts_gate() -> None:
                     st.session_state.pop("_gate_fails", None)
                     st.rerun()
                 _throttle_fail(key)
+                _note_global_fail()
                 st.session_state["_gate_fails"] = fails + 1
                 st.error(msg)
         with t_new:
@@ -281,21 +283,62 @@ def _accounts_gate() -> None:
     st.stop()
 
 
-def client_origin(headers: dict | None = None) -> str:
-    """Origem do visitante para o limite de tentativas. Rodada 27x (crítica cruzada): cabeçalhos que o PRÓPRIO túnel
-    escreve têm prioridade — Cloudflare (cf-connecting-ip) e Tailscale (tailscale-user-login) sobrescrevem o valor do
-    cliente; x-forwarded-for vem depois e só o PRIMEIRO endereço é usado (pode ser forjado se o proxy apenas acrescentar —
-    por isso a origem só separa quem é bloqueado, nunca libera nada)."""
+def client_origin(headers: dict | None = None, tunnel: str | None = None) -> str:
+    """Origem do visitante para o limite de tentativas — POR TÚNEL (rodada 27x, 2ª crítica cruzada do ChatGPT).
+
+    Só vale cabeçalho que o próprio túnel ESCREVE; nada que o visitante possa forjar decide a chave:
+    * cloudflare (TIL_TUNEL=cloudflare): `cf-connecting-ip`, que o cloudflared sobrescreve;
+    * ngrok: o ÚLTIMO endereço de `x-forwarded-for` — o ngrok acrescenta o IP real à DIREITA e mantém o que o cliente
+      mandou à esquerda (doc. ngrok "upstream headers"; MDN X-Forwarded-For);
+    * tailscale (Funnel): o Funnel não manda os cabeçalhos de identidade (eles são do Serve, dentro da tailnet). O proxy
+      do tailscaled acrescenta o par TCP ao `x-forwarded-for`, então vale o último endereço — A CONFERIR no smoke test
+      do PC; sem ele, "sem-origem".
+    * sem TIL_TUNEL: o último endereço de `x-forwarded-for` (o mais próximo do app), senão "sem-origem".
+    `tailscale-user-login`, `x-real-ip` e o PRIMEIRO endereço de `x-forwarded-for` não são mais usados."""
     hd = _headers() if headers is None else {str(k).lower(): v for k, v in headers.items()}
-    for k in ("cf-connecting-ip", "tailscale-user-login", "x-real-ip"):
-        if hd.get(k):
-            return str(hd[k]).strip()[:80]
-    xff = str(hd.get("x-forwarded-for") or "").split(",")[0].strip()
-    return xff[:80] or "sem-origem"
+    tun = (os.getenv("TIL_TUNEL", "") if tunnel is None else tunnel).strip().lower()
+    if tun == "cloudflare":
+        return str(hd.get("cf-connecting-ip") or "").strip()[:80] or "sem-origem"
+    parts = [x.strip() for x in str(hd.get("x-forwarded-for") or "").split(",") if x.strip()]
+    return parts[-1][:80] if parts else "sem-origem"
+
+
+def _session_tag() -> str:
+    """Sem origem confiável, a chave usa a sessão — nunca uma chave única para todos (lockout coletivo)."""
+    try:
+        import secrets as _s
+
+        import streamlit as st
+
+        if "_til_sid" not in st.session_state:
+            st.session_state["_til_sid"] = _s.token_hex(8)
+        return "sessao-" + st.session_state["_til_sid"]
+    except Exception:                                     # noqa: BLE001
+        return "sem-origem"
 
 
 def _tkey(kind: str, ident: str = "") -> str:
-    return f"{kind}:{ident}|{client_origin()}" if ident else f"{kind}|{client_origin()}"
+    o = client_origin()
+    if o == "sem-origem":
+        o = _session_tag()
+    return f"{kind}:{ident}|{o}" if ident else f"{kind}|{o}"
+
+
+_GLOBAL_FAILS: list = []
+
+
+def _global_slowdown(now: float | None = None) -> float:
+    """Freio GERAL que só atrasa (nunca bloqueia ninguém): quantos erros de senha houve no servidor nos últimos 15 min.
+    Cobre quem troca de sessão sem origem confiável; ninguém consegue trancar os outros com isso."""
+    now = time.time() if now is None else now
+    while _GLOBAL_FAILS and now - _GLOBAL_FAILS[0] > 900:
+        _GLOBAL_FAILS.pop(0)
+    return min(8.0, len(_GLOBAL_FAILS) / 25.0)
+
+
+def _note_global_fail(now: float | None = None) -> None:
+    _GLOBAL_FAILS.append(time.time() if now is None else now)
+    del _GLOBAL_FAILS[:-5000]
 
 
 def _throttle_wait(key: str) -> int:
@@ -367,6 +410,7 @@ def require() -> None:
                 st.stop()
             if fails >= 5:
                 time.sleep(min(10, fails))               # tentativa repetida fica lenta (sem bloquear o servidor todo)
+            time.sleep(_global_slowdown())
             if check(typed):
                 _throttle_clear(gkey)
                 st.session_state["_gate_ok"] = True
@@ -374,6 +418,7 @@ def require() -> None:
                 st.session_state.pop("_gate_fails", None)
                 st.rerun()
             _throttle_fail(gkey)
+            _note_global_fail()
             st.session_state["_gate_fails"] = fails + 1
             st.error("Senha incorreta.")
     st.stop()
