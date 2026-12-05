@@ -1401,6 +1401,15 @@ Rodada 27z (05/12/2026) — PC lento e com 28 GB livres; "passo a passo para nã
   na `main` (+ stash se houver mudança local), dependências, limpeza (`--respostas-velhas --apagar-copias`), `atualizar_tudo.ps1`
   (`-Rapido` opcional), compactação só se couber, religa a atualização automática, diagnóstico, pergunta pelo site;
   `-SemSite`, `-Testar`. Guia: `docs/CHEGAR_EM_CASA.md` (PC, dia a dia, site, problemas comuns, limites).
+- ✅ 27z-b (revisão do ChatGPT na Mesa: "stash sem -u não preserva os 12 não rastreados"): antes de qualquer git, cópia física
+  dos modificados + não rastreados em `backups\antes_main_<data>\` (+ `alteracoes.patch`), ramo `backup/antes-main-<data>`,
+  stash SEM -u (não rastreados ficam no disco; ignorados/bancos/.env nunca são tocados), checkout/merge só fast-forward e
+  PARA sem forçar; `-Simular` e confirmação "CONTINUAR"; roda de uma cópia em %TEMP% (baixada com `git archive`); parte D
+  do guia = como desfazer cada etapa. Testado num repositório falso (pwsh 7.4): arquivos preservados, stash e ramo criados.
+- Mesa (05/12): Supabase `tactical-intelligence-lab-cloud` com RLS desligado em public.matches/events/
+  tactical_diagnostics_log (0 linhas; o app não usa essas tabelas, só o login JWKS) — recomendado ao dono ligar RLS sem
+  políticas (bloqueia anon/authenticated). GUARD-ORIGIN-005 sem FINAL-APPROVE do ChatGPT; SITE-PUBLISH-002 visto por ele
+  como proposta (o código já está na main desde a 27y).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

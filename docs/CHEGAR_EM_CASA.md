@@ -13,7 +13,7 @@ o PC ligado e na tomada.
 ### A1. Reinicie o PC antes de começar
 Isso libera a memória. Depois de reiniciar, **não abra o app** nem jogos.
 
-### A2. Abra o PowerShell na pasta do programa
+### A2. Abra o PowerShell e baixe só o script (nada no seu projeto muda ainda)
 Menu Iniciar → digite **PowerShell** → abra. Cole uma linha de cada vez:
 
 ```bash
@@ -23,47 +23,46 @@ cd C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB
 git fetch origin main
 ```
 ```bash
-git checkout main
+git archive --output="$env:TEMP\til.zip" origin/main scripts/deixar_perfeito.ps1
 ```
 ```bash
-git pull origin main
+Expand-Archive -Force "$env:TEMP\til.zip" "$env:TEMP\til"
 ```
 
-Se o `git checkout main` reclamar de "mudanças locais", rode o comando abaixo e repita o `git checkout main`. Suas
-mudanças ficam guardadas, nada é perdido.
+### A3. Primeiro, simule (só mostra, não muda nada)
 ```bash
-git stash push -m "antes-de-casa"
+powershell -ExecutionPolicy Bypass -File "$env:TEMP\til\scripts\deixar_perfeito.ps1" -Projeto (Get-Location).Path -Simular
 ```
+A simulação lista os seus arquivos modificados e novos, explica cada etapa e mostra o que a limpeza apagaria.
 
-### A3. Rode o script que faz tudo
+### A4. Rode de verdade
 ```bash
-powershell -ExecutionPolicy Bypass -File .\scripts\deixar_perfeito.ps1
+powershell -ExecutionPolicy Bypass -File "$env:TEMP\til\scripts\deixar_perfeito.ps1" -Projeto (Get-Location).Path
 ```
-
-O que ele faz, em ordem:
+Ele pede para você digitar **CONTINUAR** e depois faz, em ordem:
 
 | # | Etapa | Você precisa fazer algo? |
 |---|---|---|
-| 0 | Confere se o app está fechado e se o ambiente do Python existe | não |
-| 1 | Encerra Pythons do laboratório que sobraram e pausa as tarefas automáticas | não |
-| 2 | Põe o código na `main`, a versão mais nova, e instala as dependências | não |
-| 3 | **Limpeza do disco:** respostas antigas já gravadas no banco, cópias repetidas do banco, caches, temporários do Windows, registros grandes | digite **SIM** para cada cópia do banco que ele oferecer apagar. O banco principal nunca é oferecido |
-| 4 | Atualização completa: resultados que faltam, elencos, estatísticas, base, Rankings, IA do Assistente e Scout | não (é a parte demorada) |
-| 5 | Compacta o banco, só se houver espaço. Se não houver, ele avisa e pula | não |
-| 6 | Liga a atualização automática: ao ligar o PC, a cada 3 h e às 6h, sem janela | não |
+| 0 | Confere se o app está fechado e mostra seus arquivos modificados/novos | não |
+| 1 | **Guarda tudo antes de mexer:** copia os arquivos modificados e novos para `backups\antes_main_<data>\`, salva as alterações em `alteracoes.patch` e cria o ramo `backup/antes-main-<data>` | não |
+| 2 | Encerra só os Python deste laboratório e pausa as tarefas automáticas do laboratório | não |
+| 3 | Troca para a `main`. As modificações vão para o "stash", os arquivos novos ficam no disco onde estão. Se algo esbarrar, o script **para sem forçar** | não |
+| 4 | Limpeza do disco: caches, temporários, registros grandes, respostas antigas já gravadas | digite **SIM** só para cópias do banco que você quer apagar. Na dúvida, aperte Enter |
+| 5 | Atualização completa: resultados, elencos, estatísticas, base, Rankings, IA e Scout | não (é a parte demorada) |
+| 6 | Compacta o banco, só se houver espaço; senão avisa e pula | não |
+| 7 | Religa a atualização automática | não |
 | 8 | Diagnóstico de velocidade (`data\diagnostico_lentidao.txt`) | não |
 | 9 | Pergunta se você quer publicar o site agora | responda **N** se ainda não fez a parte C |
 
-No fim, ele mostra o espaço livre antes e depois.
+O que **nunca** é apagado nem alterado pelo git: o banco principal, o `.env`, `data\lake`, os backups.
 
-**Pode fechar sem medo?** Pode. Se cair a luz ou você fechar a janela, rode o mesmo comando de novo. Cada etapa
-continua de onde parou.
+Se cair a luz ou você fechar a janela, rode o A4 de novo: cada etapa continua de onde parou.
 
-### A4. Limpeza do Windows (fora do programa, 5 min)
+### A5. Limpeza do Windows (fora do programa, 5 min)
 Menu Iniciar → **Limpeza de Disco** → escolha o disco do programa → **Limpar arquivos do sistema** → marque tudo,
 **menos "Downloads"** → OK. Costuma liberar vários GB de atualizações velhas do Windows.
 
-### A5. Reinicie o PC de novo e use
+### A6. Reinicie o PC de novo e use
 ```bash
 cd C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB
 ```
@@ -81,7 +80,7 @@ streamlit run app.py
 - **A base se atualiza sozinha**: ao ligar o PC, a cada 3 h e às 6h (acorda o PC da suspensão). Com o app aberto, o
   próprio app atualiza em segundo plano.
 - **A limpeza roda sozinha**: o `atualizar_tudo.ps1` limpa 1×/dia quando você o roda.
-- **Uma vez por mês (opcional)**: rode de novo o comando do A3 (com `-SemSite` se não quiser mexer no site). Ele
+- **Uma vez por mês (opcional)**: rode de novo `powershell -ExecutionPolicy Bypass -File .\scripts\deixar_perfeito.ps1` (com `-SemSite` se não quiser mexer no site). Ele
   traz as melhorias novas da `main` e refaz o que venceu.
 - **Para não deixar o PC lento**: não deixe o app aberto junto com jogos pesados. O app e o processo de fundo usam
   memória.
@@ -124,15 +123,27 @@ item 3 de novo.
 
 ---
 
+## D. Como desfazer cada etapa
+
+| Etapa | Como desfazer |
+|---|---|
+| Troca para a `main` | `git checkout backup/antes-main-<data>` volta exatamente à versão de antes |
+| Modificações guardadas no stash | `git stash list` mostra; `git stash pop` devolve |
+| Qualquer arquivo seu | está copiado em `backups\antes_main_<data>\` |
+| Tarefas automáticas | `powershell -ExecutionPolicy Bypass -File .\scripts\agendar_atualizacao.ps1 -Remover` (tira) ou sem `-Remover` (põe) |
+| Limpeza | caches e temporários se recriam sozinhos. Cópias do banco apagadas com SIM **não voltam**; por isso, na dúvida, não digite SIM |
+| Compactação do banco | não precisa desfazer: são os mesmos dados num arquivo menor |
+| Atualização da base | só acrescenta jogos e estatísticas; não apaga nada |
+
 ## Se algo der errado
 
 | O que aparece | O que fazer |
 |---|---|
-| "O app está aberto (porta 8501)" | Feche a janela do app e rode o A3 de novo |
-| "database is locked" | Reinicie o PC e rode o A3 de novo. O script já espera o banco ficar livre |
+| "O app está aberto (porta 8501)" | Feche a janela do app e rode o A4 de novo |
+| "database is locked" | Reinicie o PC e rode o A4 de novo. O script já espera o banco ficar livre |
+| "A troca para a main parou" | Nada foi forçado. Mande a tela para o Claude |
 | "sem espaço para compactar" | Normal com menos de ~40 GB livres. O banco continua funcionando igual, só não fica menor |
 | O PC continua lento depois de tudo | Mande o arquivo `data\diagnostico_lentidao.txt` |
-| Erro no `git pull` | Rode `git stash push -m "casa"` e depois `git pull origin main` |
 
 ## Limites honestos
 - O site não fica 24 h acordado garantido: o Streamlit hiberna depois de ~12 h sem visita e acorda quando alguém abre.
