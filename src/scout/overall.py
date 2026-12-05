@@ -253,24 +253,23 @@ ANCHOR_WEIGHT_CLUB = .9  # rodada 27o: "Nome|Clube" é correção nominal do usu
 LAST_ANCHOR_AUDIT: Dict[str, Any] = {}
 
 
+def _club_key(name: str) -> str:
+    from src.scout.snapshot import _club_key as _k        # uma regra só (SCOUT-ID-004), mora no snapshot
+
+    return _k(name)
+
+
 def _same_club_only(d: pd.DataFrame, hit: list, club: str) -> list:
     """Crítica cruzada do ChatGPT (PR #23): o núcleo do nome junta "Barcelona" e "Barcelona SC". Se as linhas achadas
     são de clubes com nomes EXATOS diferentes: com país, vale a regra do Scout (`snapshot._country_guard`); sem país,
     ficam só as do nome exato pedido — e, sem nenhum exato, a âncora é recusada (ambígua), nunca escolhida por minutos."""
-    if len(hit) < 2 or "clube" not in d:
+    if not hit or "clube" not in d:
         return hit
-    from src.data_lake.ids import norm as _norm
+    from src.scout.snapshot import _country_guard
 
-    rows = d.loc[hit]
-    names = rows["clube"].fillna("").astype(str).map(_norm)
-    if names[names.ne("")].nunique() <= 1:
-        return hit
-    if "clube_pais" in rows and rows["clube_pais"].fillna("").astype(str).str.strip().replace("", np.nan).nunique() > 1:
-        from src.scout.snapshot import _country_guard
-
-        return list(_country_guard(rows, club).index)
-    exact = names.eq(_norm(club))
-    return list(rows.index[exact]) if exact.any() else []
+    # SCOUT-ID-004 (ChatGPT #7430986411): a âncora usa EXATAMENTE a regra do Scout, também com nomes iguais —
+    # duas linhas "Nacional" (Uruguai e Paraguai) não passam juntas. Recusar = lacuna, nunca zero nem penalidade.
+    return list(_country_guard(d.loc[hit], club).index)
 
 
 def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFrame:

@@ -504,29 +504,68 @@ def _club_scoped_rows(frame: pd.DataFrame, club: str) -> pd.DataFrame:
     return _country_guard(_club_scoped_rows_core(frame, club), club)
 
 
-def _country_guard(rows: pd.DataFrame, club: str) -> pd.DataFrame:
-    """Rodada 27x (crítica cruzada do ChatGPT): o núcleo do nome junta "Barcelona" (Espanha) e "Barcelona SC" (Equador).
-    Se as linhas aceitas são de clubes com nomes EXATOS diferentes e de PAÍSES diferentes, ficam só as do clube pedido
-    (nome exato) e do mesmo país dele; se o nome pedido não bate exato com nenhum, a ligação é recusada (ambígua).
-    Vale igual para o caminho rápido (índice) e o lento."""
-    if rows is None or rows.empty or "clube" not in rows or "clube_pais" not in rows:
+_LEGAL_TOKENS = {"fc", "cf", "afc", "ec", "ac", "club", "clube", "futebol", "football", "calcio", "cd", "ca", "as", "sv",
+                 "vfl", "fk", "sk", "de", "do", "da", "esporte"}
+
+
+def _club_key(name: str) -> str:
+    """SCOUT-ID-004 — chave de EQUIVALÊNCIA EXPLÍCITA de clube: apelido da tabela `ids.ALIASES` só no nome inteiro
+    (Tottenham → Tottenham Hotspur, Inter → Internazionale, Atlético-MG → Atletico Mineiro) e sufixos jurídicos fora.
+    Diferente de `team_core`, NÃO tira "SC" — é ele que separa o Barcelona SC (Equador) do Barcelona (Espanha)."""
+    from src.data_lake.ids import ALIASES, norm as _norm
+
+    n = _norm(name)
+    n = ALIASES.get(n, n)
+    toks = [t for t in n.replace("-", " ").split() if t and not t.isdigit() and t not in _LEGAL_TOKENS]
+    return " ".join(toks)
+
+
+def _country_guard(rows: pd.DataFrame, club: str, country: str = "") -> pd.DataFrame:
+    """Identidade do clube nas linhas que o núcleo do nome juntou ("Barcelona" e "Barcelona SC" têm o mesmo núcleo).
+
+    SCOUT-ID-004 (revisão do ChatGPT), regras em ordem:
+      1. Sempre (uma linha ou várias, um nome ou vários) → ficam só as do clube pedido: nome exato ou equivalência
+         explícita (`_club_key`). O núcleo genérico não prova nada; linha com outro nome (com ou sem país) sai.
+         Nenhuma bate → recusa (vazio). Vale mesmo com um país só conhecido ou com país vazio.
+      2. Entre as que ficaram (mesmo clube pelo nome): país conhecido em MAIS DE UM lugar → precisa da dica de país
+         (`country`); sem dica, recusa.
+      3. Uma dica de país que não bate com o país conhecido → recusa. Com dica e país vazio nas linhas, nada prova o
+         país → recusa.
+      2b. Mesma GRAFIA com país conhecido e também linhas SEM país, sem dica → recusa. O país só fica vazio para um nome
+         exato quando o cadastro tem homônimo com essa grafia (senão `attach_club_metadata` preencheria pelo nome) —
+         é exatamente o caso ambíguo (revisão do ChatGPT #7430986411).
+      4. Mesmo nome, nenhum país conhecido (clube fora do cadastro) e sem dica → segue.
+    Recusar = lacuna (o chamador não liga nada), nunca escolher por minutos."""
+    if rows is None or rows.empty or "clube" not in rows:
         return rows
     from src.data_lake.ids import norm as _norm
 
-    names = rows["clube"].fillna("").astype(str).map(_norm)
-    pais = rows["clube_pais"].fillna("").astype(str).str.strip()
-    known = pais[pais.ne("")]
-    if names[names.ne("")].nunique() <= 1 or known.nunique() <= 1:
-        return rows
-    want = _norm(club)
-    exact = names.eq(want)
-    if not exact.any():
+    raw = rows["clube"].fillna("").astype(str)
+    if "clube_tm" in rows:                       # sem clube nos jogos, vale o clube do cadastro (é por ele que casou)
+        raw = raw.where(raw.str.strip().ne(""), rows["clube_tm"].fillna("").astype(str))
+    names = raw.map(_norm)
+    pais = (rows["clube_pais"] if "clube_pais" in rows else pd.Series("", index=rows.index)
+            ).fillna("").astype(str).str.strip()
+    if names.ne("").any():                                                      # regra 1
+        want, wkey = _norm(club), _club_key(club)
+        same = names.eq(want) | raw.map(_club_key).eq(wkey)
+        same &= names.ne("")
+        if not same.any():
+            return rows.iloc[0:0]
+        rows, pais = rows[same], pais[same]
+    known = set(pais[pais.ne("")])
+    if country:                                                                 # regra 3
+        if country not in known:
+            return rows.iloc[0:0]
+        return rows[pais.eq(country)]
+    if len(known) > 1:                                                          # regra 2
         return rows.iloc[0:0]
-    countries = set(pais[exact & pais.ne("")])
-    keep = exact | (names.eq("") & (pais.isin(countries) | pais.eq("")))
-    if countries:
-        keep |= pais.isin(countries) & names.ne("") & ~names.isin(set(names[~exact & pais.ne("") & ~pais.isin(countries)]))
-    return rows[keep]
+    names = names[rows.index]
+    for n in set(names):                                                        # regra 2b
+        g = pais[names.eq(n)]
+        if g.eq("").any() and g.ne("").any():
+            return rows.iloc[0:0]
+    return rows                                                                 # regra 4
 
 
 def _club_scoped_rows_core(frame: pd.DataFrame, club: str) -> pd.DataFrame:
@@ -797,9 +836,11 @@ def attach_club_metadata(universe: pd.DataFrame, clubs: pd.DataFrame) -> pd.Data
         rows["_core"] = rows["nome"].fillna("").astype(str).map(team_core)
         exact_ok = rows.groupby("_exact")["_exact"].transform("size").eq(1)
         core_ok = rows.groupby("_core")["_exact"].transform("nunique").eq(1)
-        by_exact = rows[exact_ok].set_index("_exact")
-        by_core = rows[core_ok].drop_duplicates("_core").set_index("_core")
-        k_exact, k_core = clube.map(_norm), clube.map(team_core)
+        # chave vazia nunca casa: jogador sem clube × cadastro sem nome (revisão do ChatGPT #7430986411)
+        by_exact = rows[exact_ok & rows["_exact"].ne("")].set_index("_exact")
+        by_core = rows[core_ok & rows["_core"].ne("")].drop_duplicates("_core").set_index("_core")
+        k_exact = clube.map(_norm).replace("", np.nan)
+        k_core = clube.map(team_core).replace("", np.nan)
     for src, dst in fields:
         val = pd.Series(np.nan, index=u.index, dtype=object)
         if by_id is not None:
