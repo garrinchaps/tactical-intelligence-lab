@@ -220,3 +220,13 @@ O legado Streamlit/SQLite continua sendo a referência funcional durante a migra
 - `docs/TESTES_E_PARIDADE.md`
 
 O banco local não deve ser versionado nem enviado integralmente ao Supabase. Use `PYTHONPATH=src python -m pytest -q tests` (ou o equivalente PowerShell documentado) para reproduzir a suíte principal.
+
+## ☁️ Deploy na Oracle Cloud
+
+A aplicação já possui arquivos de deploy com Docker para Oracle Cloud (Ubuntu ARM64/Ampere A1), persistência local do servidor, reinício automático e guia passo a passo. Consulte [`docs/ORACLE_DEPLOY.md`](docs/ORACLE_DEPLOY.md).
+
+## 🌐 Site grátis, sem o PC ligado
+
+O próprio app publicado no Streamlit Community Cloud, com a base num dataset privado do Hugging Face e atualização
+diária pelo GitHub Actions. Passo a passo: [`docs/PUBLICAR_SITE.md`](docs/PUBLICAR_SITE.md). O que cada fonte permite
+publicar: [`docs/LICENCAS.md`](docs/LICENCAS.md).

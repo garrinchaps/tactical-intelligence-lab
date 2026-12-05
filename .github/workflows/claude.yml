@@ -1,0 +1,57 @@
+name: Claude Code collaboration
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  claude:
+    if: >-
+      github.event.comment.user.login == 'garrinchaps' &&
+      contains(github.event.comment.body, '@claude')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check subscription OAuth token
+        id: auth
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "Claude subscription OAuth token is configured."
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## Claude agent not started"
+              echo
+              echo "The repository secret CLAUDE_CODE_OAUTH_TOKEN is missing."
+              echo "No Anthropic API key fallback is configured; no paid API usage will occur."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Run Claude Code
+        if: steps.auth.outputs.ready == 'true'
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            You are collaborating on Tactical Intelligence Lab and adjacent products.
+            Read CLAUDE.md and the relevant project documentation before acting.
+            Work only on the task explicitly requested in the comment.
+            Do not use paid APIs, paid models, credit purchases, paid trials, billing or overages.
+            Do not access, print, edit or commit .env, database files, data/raw, data/lake, backups,
+            tokens, credentials or private user data.
+            Do not scrape or redistribute data sources without documented permission.
+            Do not deploy, publish, merge, or modify the default branch.
+            For code changes, use a new branch and open a draft pull request.
+            Add tests and run the relevant test suite. If a required credential or human-only action
+            is missing, stop and explain the exact blocker without asking for secrets in chat.
+          claude_args: |
+            --max-turns 5
