@@ -243,7 +243,7 @@ def _accounts_gate() -> None:
                 pw = st.text_input("Senha", type="password")
                 ok = st.form_submit_button("Entrar", type="primary", width="stretch")
             if ok:
-                key = "email:" + str(em or "").strip().lower()
+                key = _tkey("email", str(em or "").strip().lower())
                 wait = _throttle_wait(key)
                 if wait:                                  # rodada 27x: trava no servidor (recarregar não zera)
                     st.error(f"Muitas tentativas erradas. Tente de novo em {wait} s.")
@@ -281,28 +281,46 @@ def _accounts_gate() -> None:
     st.stop()
 
 
-def _throttle_wait(key: str) -> int:
-    try:
-        from src.ui import accounts as A
+def client_origin(headers: dict | None = None) -> str:
+    """Origem do visitante para o limite de tentativas. Rodada 27x (crítica cruzada): cabeçalhos que o PRÓPRIO túnel
+    escreve têm prioridade — Cloudflare (cf-connecting-ip) e Tailscale (tailscale-user-login) sobrescrevem o valor do
+    cliente; x-forwarded-for vem depois e só o PRIMEIRO endereço é usado (pode ser forjado se o proxy apenas acrescentar —
+    por isso a origem só separa quem é bloqueado, nunca libera nada)."""
+    hd = _headers() if headers is None else {str(k).lower(): v for k, v in headers.items()}
+    for k in ("cf-connecting-ip", "tailscale-user-login", "x-real-ip"):
+        if hd.get(k):
+            return str(hd[k]).strip()[:80]
+    xff = str(hd.get("x-forwarded-for") or "").split(",")[0].strip()
+    return xff[:80] or "sem-origem"
 
-        return A.throttle_wait(key)
-    except Exception:                                    # banco de contas indisponível: não trava ninguém
-        return 0
+
+def _tkey(kind: str, ident: str = "") -> str:
+    return f"{kind}:{ident}|{client_origin()}" if ident else f"{kind}|{client_origin()}"
+
+
+def _throttle_wait(key: str) -> int:
+    from src.ui import accounts as A
+
+    try:
+        return max(A.throttle_wait(key), A.mem_wait(key))
+    except Exception:                                    # banco indisponível: limitador em memória (nunca sem limite)
+        return A.mem_wait(key)
 
 
 def _throttle_fail(key: str) -> None:
-    try:
-        from src.ui import accounts as A
+    from src.ui import accounts as A
 
+    try:
         A.throttle_fail(key)
     except Exception:
-        pass
+        A.mem_fail(key)
 
 
 def _throttle_clear(key: str) -> None:
-    try:
-        from src.ui import accounts as A
+    from src.ui import accounts as A
 
+    A.mem_clear(key)
+    try:
         A.throttle_clear(key)
     except Exception:
         pass
@@ -342,19 +360,20 @@ def require() -> None:
             typed = st.text_input("Senha de acesso", type="password")
             ok = st.form_submit_button("Entrar", type="primary", width="stretch")
         if ok:
-            wait = _throttle_wait("gate")
+            gkey = _tkey("gate")
+            wait = _throttle_wait(gkey)
             if wait:                                     # rodada 27x: trava no servidor (recarregar não zera)
                 st.error(f"Muitas tentativas erradas. Tente de novo em {wait} s.")
                 st.stop()
             if fails >= 5:
                 time.sleep(min(10, fails))               # tentativa repetida fica lenta (sem bloquear o servidor todo)
             if check(typed):
-                _throttle_clear("gate")
+                _throttle_clear(gkey)
                 st.session_state["_gate_ok"] = True
                 st.session_state["_gate_set_cookie"] = True
                 st.session_state.pop("_gate_fails", None)
                 st.rerun()
-            _throttle_fail("gate")
+            _throttle_fail(gkey)
             st.session_state["_gate_fails"] = fails + 1
             st.error("Senha incorreta.")
     st.stop()

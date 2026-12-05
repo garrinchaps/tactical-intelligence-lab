@@ -46,8 +46,8 @@ def test_spoofed_local_host_behind_a_tunnel_is_still_a_visitor():
 
 
 def test_local_databases_and_logs_are_ignored_by_git():
-    for f in ("data/qualquer.db", "backups/x.sqlite", "database/tactical_lab.db-wal",
-              "data/erros_tela.log", "data/contas.db"):
+    for f in ("data/qualquer.db", "backups/x.sqlite", "database/tactical_lab.db-wal", "x.db-journal", "y.sqlite3-wal",
+              "z.sqlite-journal", "data/erros_tela.log", "data/contas.db"):
         assert subprocess.run(["git", "check-ignore", "-q", f]).returncode == 0, f
 
 
@@ -95,3 +95,79 @@ def test_api_lab_ask_uses_the_app_brain(tmp_path, monkeypatch):
     r = TestClient(create_app(db)).post("/api/v1/ai/lab/ask", json={"match_id": 1, "question": "quem venceu?"})
     assert r.status_code == 200 and seen["q"] == "quem venceu?"
     assert r.json()["engine"] == "lab_brain:resultado" and r.json()["markdown"].startswith("A venceu")
+
+
+# ---------------------------------------------------------------- crítica cruzada do ChatGPT (PR #28): trava revisada
+def test_lock_is_per_origin_so_one_visitor_cannot_lock_everyone(monkeypatch):
+    from src.ui import gate
+
+    monkeypatch.setattr(gate, "_headers", lambda: {"cf-connecting-ip": "1.1.1.1"})
+    k_attacker = gate._tkey("gate")
+    monkeypatch.setattr(gate, "_headers", lambda: {"cf-connecting-ip": "2.2.2.2"})
+    k_guest = gate._tkey("gate")
+    assert k_attacker != k_guest
+    monkeypatch.setattr(gate, "_headers", lambda: {"x-forwarded-for": "3.3.3.3, 10.0.0.1"})
+    assert gate._tkey("email", "a@x.com") == "email:a@x.com|3.3.3.3"      # e-mail + origem: não tranca a vítima
+
+
+def test_failures_expire_after_the_window_and_table_is_capped(tmp_path, monkeypatch):
+    from src.ui import accounts as A
+
+    db = tmp_path / "contas.db"
+    for _ in range(4):
+        A.throttle_fail("k", path=db, now=0)
+    assert A.throttle_fail("k", path=db, now=2000) == 0                    # 15 min depois, recomeça a contar
+    monkeypatch.setattr(A, "THROTTLE_MAX_ROWS", 50)
+    for i in range(200):                                                   # e-mails aleatórios não incham a tabela
+        A.throttle_fail(f"email:rand{i}@x.com|9.9.9.9", path=db, now=10_000 + i)
+    import sqlite3
+
+    n = sqlite3.connect(db).execute("SELECT COUNT(*) FROM tentativas").fetchone()[0]
+    assert n <= 51
+    A.throttle_fail("velha", path=db, now=0)
+    A.throttle_fail("nova", path=db, now=200_000)                          # linhas vencidas há 1 dia somem
+    keys = {r[0] for r in sqlite3.connect(db).execute("SELECT chave FROM tentativas")}
+    assert "velha" not in keys and "nova" in keys
+
+
+def test_database_failure_falls_back_to_memory_limit(monkeypatch):
+    from src.ui import accounts as A
+    from src.ui import gate
+
+    def boom(*a, **k):
+        raise RuntimeError("banco ocupado")
+
+    monkeypatch.setattr(A, "throttle_wait", boom)
+    monkeypatch.setattr(A, "throttle_fail", boom)
+    A.mem_clear("gate|x")
+    for _ in range(5):
+        gate._throttle_fail("gate|x")
+    assert gate._throttle_wait("gate|x") > 0                                # nunca "sem limite" silencioso
+    gate._throttle_clear("gate|x")
+    assert gate._throttle_wait("gate|x") == 0
+
+
+def test_old_throttle_table_gets_the_new_column(tmp_path):
+    import sqlite3
+
+    from src.ui import accounts as A
+
+    db = tmp_path / "contas.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE tentativas (chave TEXT PRIMARY KEY, falhas INTEGER, travado_ate REAL)")
+    c.commit()
+    c.close()
+    assert A.throttle_fail("k", path=db, now=0) == 0
+
+
+def test_jwt_requires_expiration(monkeypatch):
+    import inspect
+
+    from apps.api import auth
+
+    assert '"exp"' in inspect.getsource(auth.current_user)
+
+
+def test_presentation_script_checks_health_on_ipv4():
+    txt = Path("scripts/apresentar.ps1").read_text(encoding="utf-8")
+    assert "http://127.0.0.1:$Porta/_stcore/health" in txt and "localhost:$Porta/_stcore" not in txt

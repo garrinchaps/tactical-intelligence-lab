@@ -32,6 +32,7 @@ def current_user(credentials: HTTPAuthorizationCredentials | None) -> dict[str, 
             algorithms=["RS256", "ES256"],
             audience=os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated"),
             issuer=os.getenv("SUPABASE_JWT_ISSUER", f"{supabase_url}/auth/v1"),
+            options={"require": ["exp", "sub"]},          # rodada 27x: token sem expiração não é aceito
         )
     except (jwt.PyJWTError, ValueError) as exc:
         raise HTTPException(status_code=401, detail="invalid_bearer_token") from exc

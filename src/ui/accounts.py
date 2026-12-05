@@ -163,18 +163,36 @@ def delete(email: str, path: Optional[Path] = None) -> None:
 
 
 # ------------------------------------------------------------------ tentativas erradas (lado do servidor)
-# Rodada 27x (auditoria multi-IA): o contador de erros ficava só na sessão do navegador — recarregar a página zerava.
-# Agora fica no banco de contas: 5 erros seguidos travam a chave por 1 min, dobrando a cada novo erro (até 15 min).
-# A chave é "email:<e-mail>" no login com conta e "gate" na senha única da apresentação.
-THROTTLE_DDL = "CREATE TABLE IF NOT EXISTS tentativas (chave TEXT PRIMARY KEY, falhas INTEGER, travado_ate REAL)"
+# Rodada 27x (auditoria multi-IA). O contador de erros ficava só na sessão do navegador — recarregar a página zerava.
+# Desenho revisto após a crítica cruzada do ChatGPT (PR #28):
+# * a chave é SEMPRE combinada com a ORIGEM do visitante (gate.client_origin): um estranho não tranca os outros
+#   convidados (antes a senha única tinha uma chave global) nem a conta de outra pessoa (antes "email:<e-mail>");
+# * os erros valem por uma janela de 15 min: 5 erros → 1 min de espera, dobrando a cada novo erro até 15 min;
+# * a tabela não cresce sem limite: linhas vencidas há mais de 1 dia são apagadas e há um teto de linhas;
+# * se o banco de tentativas falhar, vale um limitador em memória do processo (nunca "sem limite").
+THROTTLE_DDL = ("CREATE TABLE IF NOT EXISTS tentativas (chave TEXT PRIMARY KEY, falhas INTEGER, travado_ate REAL, "
+                "ultima REAL)")
 THROTTLE_FREE, THROTTLE_BASE_S, THROTTLE_MAX_S = 5, 60.0, 900.0
+THROTTLE_WINDOW_S, THROTTLE_KEEP_S, THROTTLE_MAX_ROWS = 900.0, 86400.0, 5000
+_MEM: Dict[str, List[float]] = {}                         # chave -> [falhas, travado_ate, ultima]
+
+
+def _tconn(c) -> None:
+    c.execute(THROTTLE_DDL)
+    cols = {r[1] for r in c.execute("PRAGMA table_info(tentativas)")}
+    if "ultima" not in cols:                              # tabela criada na 1ª versão desta rodada
+        c.execute("ALTER TABLE tentativas ADD COLUMN ultima REAL")
+
+
+def _wait_of(falhas: int) -> float:
+    return 0.0 if falhas < THROTTLE_FREE else min(THROTTLE_MAX_S, THROTTLE_BASE_S * 2 ** (falhas - THROTTLE_FREE))
 
 
 def throttle_wait(key: str, path: Optional[Path] = None, now: Optional[float] = None) -> int:
     """Segundos que faltam para a chave poder tentar de novo (0 = liberada)."""
     now = time.time() if now is None else now
     with _conn(path) as c:
-        c.execute(THROTTLE_DDL)
+        _tconn(c)
         r = c.execute("SELECT travado_ate FROM tentativas WHERE chave = ?", (str(key),)).fetchone()
     return max(0, int(round((r[0] or 0) - now))) if r else 0
 
@@ -183,19 +201,49 @@ def throttle_fail(key: str, path: Optional[Path] = None, now: Optional[float] = 
     """Registra um erro; devolve quantos segundos a chave fica travada (0 enquanto houver tentativas livres)."""
     now = time.time() if now is None else now
     with _conn(path) as c:
-        c.execute(THROTTLE_DDL)
-        r = c.execute("SELECT falhas FROM tentativas WHERE chave = ?", (str(key),)).fetchone()
-        n = (r[0] if r else 0) + 1
-        wait = 0.0 if n < THROTTLE_FREE else min(THROTTLE_MAX_S, THROTTLE_BASE_S * 2 ** (n - THROTTLE_FREE))
-        c.execute("INSERT INTO tentativas (chave, falhas, travado_ate) VALUES (?,?,?) ON CONFLICT(chave) DO UPDATE SET "
-                  "falhas = excluded.falhas, travado_ate = excluded.travado_ate", (str(key), n, now + wait))
+        _tconn(c)
+        r = c.execute("SELECT falhas, ultima FROM tentativas WHERE chave = ?", (str(key),)).fetchone()
+        n = 1 if not r or (r[1] is not None and now - r[1] > THROTTLE_WINDOW_S) else (r[0] or 0) + 1
+        wait = _wait_of(n)
+        c.execute("INSERT INTO tentativas (chave, falhas, travado_ate, ultima) VALUES (?,?,?,?) ON CONFLICT(chave) DO "
+                  "UPDATE SET falhas = excluded.falhas, travado_ate = excluded.travado_ate, ultima = excluded.ultima",
+                  (str(key), n, now + wait, now))
+        c.execute("DELETE FROM tentativas WHERE COALESCE(ultima, 0) < ? AND COALESCE(travado_ate, 0) < ?",
+                  (now - THROTTLE_KEEP_S, now))
+        extra = c.execute("SELECT COUNT(*) FROM tentativas").fetchone()[0] - THROTTLE_MAX_ROWS
+        if extra > 0:                                     # teto: some com as mais antigas que não estão travadas
+            c.execute("DELETE FROM tentativas WHERE chave IN (SELECT chave FROM tentativas WHERE travado_ate < ? "
+                      "ORDER BY ultima LIMIT ?)", (now, extra))
     return int(wait)
 
 
 def throttle_clear(key: str, path: Optional[Path] = None) -> None:
     with _conn(path) as c:
-        c.execute(THROTTLE_DDL)
+        _tconn(c)
         c.execute("DELETE FROM tentativas WHERE chave = ?", (str(key),))
+
+
+def mem_wait(key: str, now: Optional[float] = None) -> int:
+    """Limitador em memória (usado quando o banco de tentativas falha)."""
+    now = time.time() if now is None else now
+    v = _MEM.get(str(key))
+    return max(0, int(round(v[1] - now))) if v else 0
+
+
+def mem_fail(key: str, now: Optional[float] = None) -> int:
+    now = time.time() if now is None else now
+    v = _MEM.get(str(key))
+    n = 1 if not v or now - v[2] > THROTTLE_WINDOW_S else int(v[0]) + 1
+    wait = _wait_of(n)
+    _MEM[str(key)] = [n, now + wait, now]
+    if len(_MEM) > THROTTLE_MAX_ROWS:
+        for k in sorted(_MEM, key=lambda k: _MEM[k][2])[: len(_MEM) - THROTTLE_MAX_ROWS]:
+            _MEM.pop(k, None)
+    return int(wait)
+
+
+def mem_clear(key: str) -> None:
+    _MEM.pop(str(key), None)
 
 
 # ------------------------------------------------------------------ cookie assinado (lembrar neste aparelho)

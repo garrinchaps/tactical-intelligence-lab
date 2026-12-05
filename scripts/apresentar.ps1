@@ -14,7 +14,7 @@
 #
 # Contas: cada pessoa cria a sua (nome, e-mail, senha) usando o CÓDIGO DE CONVITE que você define aqui — ou entra com o
 # Google, se você configurou (python -m src.tools.configurar_login). O código fica SÓ na memória desta janela.
-# No próprio PC continue usando http://localhost:<porta> — sem login e com tudo liberado. Enter nesta janela desliga tudo.
+# No próprio PC use http://127.0.0.1:<porta> (ou localhost) — sem login e com tudo liberado. Enter nesta janela desliga tudo.
 
 param(
     [int]$Porta = 8501,
@@ -95,7 +95,7 @@ $app = Start-Process -FilePath $py -PassThru -WindowStyle Minimized -ArgumentLis
 $ok = $false
 for ($i = 0; $i -lt 90; $i++) {
     Start-Sleep -Seconds 1
-    try { Invoke-WebRequest -UseBasicParsing "http://localhost:$Porta/_stcore/health" -TimeoutSec 2 | Out-Null; $ok = $true; break } catch {}
+    try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Porta/_stcore/health" -TimeoutSec 2 | Out-Null; $ok = $true; break } catch {}
 }
 if (-not $ok) { Write-Host "O app não respondeu em 90 s. Veja a janela minimizada do Python." -ForegroundColor Red; Stop-Process -Id $app.Id -ErrorAction SilentlyContinue; exit 1 }
 
@@ -142,7 +142,7 @@ Write-Host "  (já copiado)"
 if ($fixo) { Write-Host "  Este link é SEMPRE o mesmo: mande uma vez só." } else { Write-Host "  Atenção: o link da Cloudflare muda a cada vez." }
 if (-not $SenhaUnica) { Write-Host "  Cada pessoa cria a própria conta (com o código de convite) ou entra com o Google." }
 Write-Host "  Quem criou conta: Bastidores › 👥 Contas (no PC, ou pelo link com o e-mail -Dono)."
-Write-Host "  No seu PC continue em http://localhost:$Porta (sem login)."
+Write-Host "  No seu PC continue em http://127.0.0.1:$Porta (sem login)."
 Write-Host "=============================================================" -ForegroundColor Cyan
 Write-Host ""
 Read-Host "Deixe esta janela aberta. Aperte Enter para DESLIGAR o link e o app"
