@@ -77,6 +77,14 @@ TIL_CONVITE = "<código de convite para criar conta com senha>"
 - Para trocar a senha, edite os Secrets no Streamlit (o app reinicia sozinho).
 
 ## Limites honestos
+- **Relação com `docs/PLANO_PUBLICACAO.md` §6.6/§7:** aquele plano diz que a base INTEIRA não cabe de graça — continua
+  verdade. Aqui vai só o núcleo (sem lances; estatísticas dos últimos N anos). O tamanho real do núcleo e a memória do
+  app com o Scout real ainda **não foram medidos no PC**; se passar de ~1 GB aberto ou o app cair por memória, reduza
+  `-Anos` até caber (a §7 recomenda < 1 GB).
+- **Contrato do download (único):** `.gz` com sha256 dos bytes recebidos e do banco aberto, descompactado por streaming
+  para um arquivo temporário, conferência rápida do SQLite (cabeçalho, partidas, versão de esquema, tamanho) e só então
+  troca atômica. Conferência integral (`PRAGMA quick_check`) só na publicação. Versão mais antiga nunca é instalada
+  sozinha. O caminho antigo (`TIL_NUCLEO_URL`) segue o mesmo contrato.
 - **Memória:** o plano grátis do Streamlit tem ~2,7 GB. Por isso a base do site leva estatísticas e escalações só dos
   últimos 3 anos (todas as partidas continuam no catálogo). Se o app cair por memória, publique com `-Anos 2`.
 - **Lances:** os jogos StatsBomb vêm do GitHub público na hora. Jogos OpenPlay dependem do release público estar no

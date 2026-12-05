@@ -108,10 +108,17 @@ def build(src_db: Optional[Path], years: int = 3, with_artifacts: bool = True, o
         db = out_dir / "nucleo.db"
         PN.build(Path(src_db), db, years, progress=progress)
     facts = _db_facts(db)
+    progress("Conferindo a base inteira (PRAGMA quick_check)…")   # validação INTEGRAL só na publicação
+    with sqlite3.connect(f"file:{db.resolve()}?mode=ro", uri=True) as c:
+        ok = c.execute("PRAGMA quick_check").fetchone()[0]
+        uv = int(c.execute("PRAGMA user_version").fetchone()[0])
+    if ok != "ok":
+        raise SystemExit(f"A base não passou na conferência ({ok}) — nada foi montado.")
     progress("Compactando a base…")
     gz = out_dir / DB_GZ
     _gzip(db, gz)
-    files[DB_GZ] = {"sha256": sha256_file(gz), "bytes": gz.stat().st_size, "bytes_descompactado": db.stat().st_size}
+    files[DB_GZ] = {"sha256": sha256_file(gz), "bytes": gz.stat().st_size, "bytes_descompactado": db.stat().st_size,
+                    "sha256_descompactado": sha256_file(db), "user_version": uv}
     if with_artifacts:
         arts = artifact_files()
         tgz = out_dir / ART_TGZ

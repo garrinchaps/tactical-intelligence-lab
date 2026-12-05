@@ -211,3 +211,129 @@ def test_workflows_never_expose_secrets_to_pull_requests():
         t = f.read_text(encoding="utf-8")
         assert "pull_request" not in t, f
         assert "echo $HF_TOKEN" not in t and "echo \"$HF_TOKEN\"" not in t, f
+
+
+# ---------------------------------------------------------------- contrato único do download (revisão do ChatGPT)
+def _sha(b: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(b).hexdigest()
+
+
+def _site_ready(tmp_path, monkeypatch, hf):
+    """Publica um pacote bom e instala no 'servidor' (estado inicial: base válida, versão V1)."""
+    from src.tools import baixar_nucleo as BN, site_pacote as SP
+
+    monkeypatch.chdir(tmp_path)
+    _db(tmp_path / "full.db")
+    SP.build(tmp_path / "full.db", 3, with_artifacts=False, out_dir=tmp_path / "out", progress=lambda *_: None)
+    SP.send(tmp_path / "out", repo="u/d", progress=lambda *_: None)
+    monkeypatch.setenv("TIL_SITE_REPO", "u/d")
+    monkeypatch.setenv("TACTICAL_DB_PATH", str(tmp_path / "db/site.db"))
+    monkeypatch.setattr(BN, "SITE_STATE", tmp_path / "data/site_versao.json")
+    monkeypatch.setattr(BN, "MIN_DB_BYTES", 0)
+    assert "atualizada" in BN.ensure_site(force_check=True)
+    man = json.loads(hf.files["site/manifest.json"])
+    assert man["arquivos"]["nucleo.db.gz"]["user_version"] >= 0 and man["arquivos"]["nucleo.db.gz"]["sha256_descompactado"]
+    return BN, man
+
+
+def _republish(hf, data: bytes, versao: str, partidas=4, sha=None):
+    hf.files["site/nucleo.db.gz"] = data
+    hf.files["site/manifest.json"] = json.dumps({"versao": versao, "partidas": partidas, "arquivos": {
+        "nucleo.db.gz": {"sha256": sha or _sha(data), "bytes": len(data)}}}).encode()
+
+
+def _matches(tmp_path):
+    return sqlite3.connect(tmp_path / "db/site.db").execute("SELECT COUNT(*) FROM matches").fetchone()[0]
+
+
+@pytest.mark.parametrize("payload,msg", [
+    (gzip.compress(b"SQLite format 3\x00" + b"\x00" * 4000)[:-30], "incompleto"),     # gzip truncado (sha "certo")
+    (gzip.compress(b"<!doctype html><html>login</html>"), "não é um banco SQLite"),    # HTML dentro do gzip
+    (gzip.compress(b"SQLite format 3\x00" + b"lixo" * 2000), "corrompido"),             # SQLite corrompido
+])
+def test_bad_package_never_replaces_the_good_base(tmp_path, monkeypatch, hf, payload, msg):
+    BN, man = _site_ready(tmp_path, monkeypatch, hf)
+    _republish(hf, payload, "99990101T000000Z")
+    with pytest.raises(RuntimeError, match=msg):
+        BN.ensure_site(force_check=True)
+    assert _matches(tmp_path) == 4                                   # a base boa continua
+    assert not list((tmp_path / "db").glob("*.novo"))                # nada pela metade
+
+
+def test_http_200_html_is_refused_by_hash(tmp_path, monkeypatch, hf):
+    BN, man = _site_ready(tmp_path, monkeypatch, hf)
+    good = man["arquivos"]["nucleo.db.gz"]["sha256"]
+    _republish(hf, b"<html>Sign in</html>", "99990101T000000Z", sha=_sha(b"outro"))
+    st = json.loads((tmp_path / "data/site_versao.json").read_text())
+    st["sha"] = {}
+    (tmp_path / "data/site_versao.json").write_text(json.dumps(st))
+    with pytest.raises(RuntimeError, match="sha256"):
+        BN.ensure_site(force_check=True)
+    assert _matches(tmp_path) == 4 and good
+
+
+def test_interrupted_transfer_keeps_base(tmp_path, monkeypatch, hf):
+    from src.tools import hf_http as H
+
+    BN, man = _site_ready(tmp_path, monkeypatch, hf)
+    _republish(hf, gzip.compress(b"x"), "99990101T000000Z")
+
+    def boom(self, path, dest, progress=None):
+        Path(dest).with_name(Path(dest).name + ".baixando").write_bytes(b"meio")
+        raise httpx.ReadError("conexão caiu")
+
+    monkeypatch.setattr(H.HFRepo, "download", boom)
+    with pytest.raises(httpx.ReadError):
+        BN.ensure_site(force_check=True)
+    assert _matches(tmp_path) == 4
+
+
+def test_older_version_is_never_installed_automatically(tmp_path, monkeypatch, hf):
+    BN, man = _site_ready(tmp_path, monkeypatch, hf)
+    full = tmp_path / "full2.db"
+    _db(full, n=1)
+    import io
+
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb") as g:
+        g.write(full.read_bytes())
+    _republish(hf, buf.getvalue(), "20000101T000000Z", partidas=2)
+    out = BN.ensure_site(force_check=True)
+    assert out and "mais antigo" in out and _matches(tmp_path) == 4
+
+
+class _Stream:
+    def __init__(self, data, code=200):
+        self.data, self.status_code, self.headers = data, code, {"content-length": str(len(data))}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def iter_bytes(self, n):
+        for i in range(0, len(self.data), n):
+            yield self.data[i:i + n]
+
+
+def test_legacy_url_path_has_the_same_contract(tmp_path, monkeypatch):
+    from src.tools import baixar_nucleo as BN
+
+    monkeypatch.chdir(tmp_path)
+    _db(tmp_path / "full.db")
+    raw = (tmp_path / "full.db").read_bytes()
+    monkeypatch.setenv("TIL_NUCLEO_URL", "https://exemplo.invalid/nucleo.db.gz")
+    monkeypatch.setenv("TACTICAL_DB_PATH", str(tmp_path / "db/n.db"))
+    monkeypatch.delenv("TIL_SITE_REPO", raising=False)
+    # HTML com HTTP 200 (página de login): recusado, nada gravado
+    monkeypatch.setattr(httpx, "stream", lambda *a, **k: _Stream(b"<!doctype html><p>login</p>"))
+    with pytest.raises(RuntimeError, match="HTML"):
+        BN.ensure_database()
+    assert not (tmp_path / "db/n.db").exists() and not list((tmp_path / "db").glob("n.db.*"))
+    # gzip do banco: descompactado por streaming e validado
+    monkeypatch.setattr(httpx, "stream", lambda *a, **k: _Stream(gzip.compress(raw)))
+    assert "baixada" in BN.ensure_database()
+    assert sqlite3.connect(tmp_path / "db/n.db").execute("SELECT COUNT(*) FROM matches").fetchone()[0] == 4

@@ -32,34 +32,95 @@ def target_path() -> Path:
     return Path(os.getenv("TACTICAL_DB_PATH") or os.getenv("DATABASE_PATH") or DEFAULT_DB)
 
 
+MIN_DB_BYTES = 1_000_000          # base menor que isso = download incompleto (baixa de novo)
+SQLITE_MAGIC = b"SQLite format 3\x00"
+GZIP_MAGIC = b"\x1f\x8b"
+
+
+def validate_sqlite(path: Path, expect: Optional[dict] = None) -> None:
+    """Checagem RÁPIDA antes de qualquer troca (a integral — PRAGMA quick_check — roda na PUBLICAÇÃO, em
+    site_pacote.build): cabeçalho do SQLite, abre só leitura, tabela `matches` com partidas e, se o manifest disser,
+    o mesmo nº de partidas, o mesmo tamanho aberto e a mesma versão de esquema. Falhou → RuntimeError (nada é trocado)."""
+    import sqlite3
+
+    path = Path(path)
+    with open(path, "rb") as fh:
+        head = fh.read(16)
+    if head != SQLITE_MAGIC:
+        kind = "HTML" if head.lstrip().startswith(b"<") else ("gzip" if head[:2] == GZIP_MAGIC else "desconhecido")
+        raise RuntimeError(f"o arquivo recebido não é um banco SQLite ({kind}) — mantive a base anterior")
+    expect = expect or {}
+    if expect.get("bytes_descompactado") and path.stat().st_size != int(expect["bytes_descompactado"]):
+        raise RuntimeError("o banco aberto não tem o tamanho do manifest — mantive a base anterior")
+    try:
+        with sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True) as c:
+            n = int(c.execute("SELECT COUNT(*) FROM matches").fetchone()[0])
+            uv = int(c.execute("PRAGMA user_version").fetchone()[0])
+    except sqlite3.Error as exc:
+        raise RuntimeError(f"o banco recebido está corrompido ({type(exc).__name__}) — mantive a base anterior")
+    if n <= 0:
+        raise RuntimeError("o banco recebido não tem partidas — mantive a base anterior")
+    if expect.get("partidas") is not None and n != int(expect["partidas"]):
+        raise RuntimeError("o banco recebido não tem as partidas do manifest — mantive a base anterior")
+    if expect.get("user_version") is not None and uv != int(expect["user_version"]):
+        raise RuntimeError("versão de esquema diferente do manifest — mantive a base anterior")
+
+
+def _gunzip_to(src: Path, dst: Path) -> None:
+    import gzip
+    import shutil
+
+    try:
+        with gzip.open(src, "rb") as a, open(dst, "wb") as b:
+            shutil.copyfileobj(a, b, 1 << 22)
+    except (OSError, EOFError) as exc:                  # gzip truncado ou inválido
+        Path(dst).unlink(missing_ok=True)
+        raise RuntimeError(f"arquivo compactado incompleto ou inválido ({type(exc).__name__}) — mantive a base anterior")
+
+
 def ensure_database(progress=None) -> Optional[str]:
-    """Baixa o núcleo se configurado e ausente. Devolve uma mensagem curta (ou None se não precisou)."""
+    """Caminho ANTIGO (`TIL_NUCLEO_URL`), agora com o MESMO contrato do pacote do site: baixa para `.baixando`, se vier
+    gzip descompacta por streaming para `.partial`, valida o SQLite e só então troca (os.replace). Só roda se não houver
+    base válida no disco — nunca substitui uma base existente."""
     url = _secret("TIL_NUCLEO_URL")
     if not url:
         return None
     dest = target_path()
-    if dest.exists() and dest.stat().st_size > 1_000_000:
+    if dest.exists() and dest.stat().st_size > MIN_DB_BYTES:
         return None
     import httpx
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix(".baixando")
+    tmp = dest.with_name(dest.name + ".baixando")
+    part = dest.with_name(dest.name + ".partial")
     headers = {"User-Agent": "tactical-lab"}
     tok = _secret("HF_TOKEN")
     if tok:
         headers["Authorization"] = "Bearer " + tok
     t0, done = time.time(), 0
-    with httpx.stream("GET", url, headers=headers, follow_redirects=True, timeout=60) as r:
-        if r.status_code != 200:
-            return f"não consegui baixar a base núcleo (HTTP {r.status_code})"
-        total = int(r.headers.get("content-length") or 0)
-        with open(tmp, "wb") as fh:
-            for chunk in r.iter_bytes(1 << 20):
-                fh.write(chunk)
-                done += len(chunk)
-                if progress and total:
-                    progress(done / total)
-    os.replace(tmp, dest)
+    try:
+        with httpx.stream("GET", url, headers=headers, follow_redirects=True, timeout=60) as r:
+            if r.status_code != 200:
+                return f"não consegui baixar a base núcleo (HTTP {r.status_code})"
+            total = int(r.headers.get("content-length") or 0)
+            with open(tmp, "wb") as fh:
+                for chunk in r.iter_bytes(1 << 20):
+                    fh.write(chunk)
+                    done += len(chunk)
+                    if progress and total:
+                        progress(done / total)
+        with open(tmp, "rb") as fh:
+            gz = fh.read(2) == GZIP_MAGIC
+        if gz:
+            _gunzip_to(tmp, part)
+            tmp.unlink(missing_ok=True)
+        else:
+            os.replace(tmp, part)
+        validate_sqlite(part)
+        os.replace(part, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+        part.unlink(missing_ok=True)
     return f"base núcleo baixada ({done / 1e9:.2f} GB em {time.time() - t0:.0f} s)"
 
 
@@ -116,9 +177,6 @@ def _state() -> dict:
         return {}
 
 
-MIN_DB_BYTES = 1_000_000          # base menor que isso = download incompleto (baixa de novo)
-
-
 def ensure_site(progress=None, force_check: bool = False) -> Optional[str]:
     """Garante a base e os artefatos do site. Devolve uma frase curta do que fez (ou None se já estava em dia)."""
     import gzip
@@ -139,6 +197,10 @@ def ensure_site(progress=None, force_check: bool = False) -> Optional[str]:
         return None
     r = HFRepo(repo)
     man = json.loads(r.read_text(f"{SP.PREFIX}/{SP.MANIFEST}"))
+    if have_db and st_.get("versao") and str(man.get("versao") or "") < str(st_["versao"]):
+        # nunca volta para uma versão MAIS ANTIGA sozinho (rollback é decisão do dono: recolocar o manifest antigo
+        # no dataset E apagar data/site_versao.json)
+        return f"o site publicado ({man.get('versao')}) é mais antigo que a base daqui ({st_['versao']}) — mantive a atual"
     done = []
     work = Path("data/publicacao/_baixando")
     work.mkdir(parents=True, exist_ok=True)
@@ -154,8 +216,16 @@ def ensure_site(progress=None, force_check: bool = False) -> Optional[str]:
         if name == SP.DB_GZ:
             dest.parent.mkdir(parents=True, exist_ok=True)
             tmp = dest.with_name(dest.name + ".novo")
-            with gzip.open(p, "rb") as a, open(tmp, "wb") as b:
-                shutil.copyfileobj(a, b, 1 << 22)
+            try:
+                _gunzip_to(p, tmp)
+                if info.get("sha256_descompactado") and sha256_file(tmp) != info["sha256_descompactado"]:
+                    raise RuntimeError("o banco aberto não confere (sha256) — mantive a base anterior")
+                validate_sqlite(tmp, {"partidas": man.get("partidas"), "user_version": info.get("user_version"),
+                                      "bytes_descompactado": info.get("bytes_descompactado")})
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                p.unlink(missing_ok=True)
+                raise
             os.replace(tmp, dest)                    # conexões abertas seguem na base antiga até fechar
             for side in (dest.with_name(dest.name + "-wal"), dest.with_name(dest.name + "-shm")):
                 side.unlink(missing_ok=True)
