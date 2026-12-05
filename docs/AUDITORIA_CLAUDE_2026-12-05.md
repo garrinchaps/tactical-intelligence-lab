@@ -153,3 +153,29 @@ Falhas reproduzidas no `a3475912` antes da correção (#7437865788): corpo de ~1
 * `scripts/apresentar.ps1` não mudou: o `ValidateSet("auto","tailscale","ngrok","cloudflare")` + a troca do `auto` já
   garantem que `TIL_TUNEL` é um dos três valores.
 * Testes: 7 novos + 2 ajustados em `tests/test_r27x_security.py` (falham no `a3475912`, passam aqui).
+
+## 10. Veredito final da fila técnica (§23) — Claude, por delegação do dono
+
+Base única: `a3475912c56345ad7c4e268488d81bfcc17b97a4`. Cada lote numa branch própria, sem merge entre elas antes do fim,
+com teste que FALHA no commit pai e passa depois, suíte completa e CI pelo `workflow_dispatch` no SHA final.
+
+| # | Lote | Branch / SHA | Falha no pai | Situação |
+|---|---|---|---|---|
+| 1 | GUARD-ORIGIN-005 | `claude/guard-origin-005` `6f6b0cb` | 9 testes | integrado |
+| 2 | Contrato dos 4 estados do verificador | já no canônico (`439f249`) | — | conferido, nada a mudar |
+| 3 | SCOUT-ID-004 | `claude/scout-identity-guard-2026-12-05` `5563d7a` | (FINAL-APPROVE dos dois) | integrado |
+| 4 | GUARD-METRIC-006 | `claude/guard-metric-006` `8933509` | 6 de 9 (3 são regressão) | integrado |
+| 5 | API-LICENSE-007 | `claude/api-license-007` `3187346` | 5 de 6 (1 é a tabela) | integrado |
+
+Por que cada arquivo mudou:
+* 006 — `src/guard/ground_truth.py` (rótulos de texto do mesmo objeto e palavras depois de número em texto, para saber
+  de QUE métrica é o fato), `src/reports/report_builder.py` (famílias de métrica dentro de `classify_numbers`),
+  `tests/test_guard_metric_006.py`.
+* 007 — `src/data_hub/license_policy.py` (matriz), `apps/api/main.py` (filtro no WHERE e 404), `tests/test_api_license_007.py`;
+  `tests/test_api_read_only.py` e `tests/test_r27x_security.py` passam a usar `TIL_API_FONTES=todas` porque as fontes de
+  exemplo deles ("fixture", "openplay", "fotmob") estão fora da matriz pública — o comportamento antigo continua coberto.
+
+Decisões minhas registradas: `intl` (CC0) entra como ALLOW, igual ao openfootball, embora não estivesse na matriz;
+fonte desconhecida/vazia é HOLD; o filtro vale só para a API, nunca para o app local.
+Lacunas que NÃO inventei: origem número → métrica para substantivos genéricos ("ações", "bolas") continua só por valor;
+a matriz de licenças não foi conferida por advogado; Tailscale Funnel continua sem origem até teste no PC.

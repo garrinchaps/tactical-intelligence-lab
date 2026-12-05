@@ -1354,6 +1354,22 @@ Rodada 27x (05/12/2026, 721 testes verdes) — auditoria conjunta multi-IA (Clau
   dono); /readyz com quick_check a cada 5 min; prova fixa no CI. ATENÇÃO: comentários das IAs saem pela conta do dono —
   nunca escrever "arroba-claude" (dispara o workflow com permissão de escrita; hoje não roda porque o token não existe).
   Divisão combinada: ChatGPT = política/licenças por rota, Mesa e revisão estática; Claude = implementação + testes + CI.
+- ✅ Fila técnica da Mesa (§23) — VEREDITO FINAL do Claude por delegação do dono (05/12/2026), todos integrados neste
+  branch a partir de `a347591` (cada lote em branch própria, teste que falha no pai e passa depois, CI no SHA):
+  1. GUARD-ORIGIN-005 (`claude/guard-origin-005`): `gate.client_origin` só confia em cabeçalho com `TIL_TUNEL` cloudflare/
+     ngrok e IP válido (tailscale/ausente/desconhecido = sessão + freio); API com `TIL_API_PROXY_IPS` (loopback; vazio/
+     inválido = ninguém); `BodyLimitMiddleware` conta os bytes LIDOS (chunked também; 64 KiB passam, +1 = 413).
+  2. Contrato dos 4 estados do verificador (`nao_aplicavel`/`sem_evidencia`/`falhou`/`conferido`): já estava (439f249).
+  3. SCOUT-ID-004 (`claude/scout-identity-guard-2026-12-05`, FINAL-APPROVE dos dois): Barcelona × Barcelona SC etc.
+  4. GUARD-METRIC-006 (`claude/guard-metric-006`): contagem com substantivo de métrica (passes, finalizações, gols,
+     desarmes, interceptações, cruzamentos, faltas, escanteios, dribles, duelos) só vale contra fato da MESMA família
+     (`NumericHallucinationGuard.METRIC_FAMILIES`; tokens do caminho ou rótulo do mesmo objeto; palavra inteira).
+  5. API-LICENSE-007 (`claude/api-license-007`): `src/data_hub/license_policy.py` (ALLOW openfootball/intl, ATTRIB wyscout,
+     HOLD statsbomb/api_football/football_data/cbf e qualquer fonte desconhecida, EXCLUDE fotmob/espn/transfermarkt/
+     understat/fdcouk/open_matchday) no WHERE de /matches e /sources (antes de ordenar/paginar) e 404 nas rotas de IA;
+     `TIL_API_FONTES=todas` = API privada do dono. O app no PC continua lendo tudo.
+  Fora desta fila (precisam de especificação): ideias da §24, dividir o TIL em vários apps (decisão: um núcleo de dados e
+  IA com telas modulares), SCOUT-CAL-006, UX-PERF-004a, SITE-PUBLISH-002. `main` continua na v35 (decisão do dono).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
