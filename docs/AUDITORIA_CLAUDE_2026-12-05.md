@@ -36,18 +36,19 @@ próprio (rodada 27p), então o PR não afeta a maior parte das respostas atuais
 | S1 | O Streamlit ouvia **todas** as interfaces (sem `server.address`). `gate.is_visitor` trata `Host: localhost` sem cabeçalho de proxy como o DONO. Alguém na mesma rede (Wi-Fi público, república) podia forjar o Host e ganhar poderes de dono (sincronizar, contas). | média | **corrigido** nesta rodada: `address = "127.0.0.1"`; túneis apontam para 127.0.0.1 |
 | S2 | Limite de senhas erradas só na sessão do navegador (`st.session_state["_gate_fails"]`): recarregar zera. Senha única da apresentação e contas de 8 caracteres ficavam abertas a força bruta pelo link público. | média | **corrigido**: trava no servidor (`accounts.throttle_*`, tabela `tentativas` em `data/contas.db`), 5 erros → 1 min, dobra até 15 min, por e-mail e para a senha única |
 | S3 | `data/perf.jsonl` era versionado e muda a cada execução dos testes (risco de commit acidental com dados de uso). `*.db` só era ignorado em pastas específicas. | baixa | **em parte**: regras gerais `*.db`, `*.sqlite*`, `data/erros_tela.log`. `data/perf.jsonl` continua versionado de propósito: tirar do Git APAGARIA o arquivo do PC no próximo `git pull` (histórico de velocidade). Proposta: o responsável faz `git rm --cached data/perf.jsonl` no próprio PC |
-| S4 | API (`apps/api`): só `/api/v1/me` exige login; `/ai/lab/ask` e `/ai/genetic/lineup` são públicos e pesados. Limites de tamanho existem (pergunta ≤ 500, ≤ 60 jogadores, ≤ 500 gerações), mas não há limite de taxa. `PyJWKClient` é criado a cada requisição (busca as chaves toda vez). | baixa hoje (API não publicada) | proposta: limite de taxa e cliente JWKS em cache antes de publicar |
+| S4 | **corrigido na 2ª parte** (limite de 30 chamadas/min por endereço nas rotas pesadas, `TIL_API_LIMITE`; cliente JWKS em cache). Antes: API (`apps/api`): só `/api/v1/me` exige login; `/ai/lab/ask` e `/ai/genetic/lineup` são públicos e pesados. Limites de tamanho existem (pergunta ≤ 500, ≤ 60 jogadores, ≤ 500 gerações), mas não há limite de taxa. `PyJWKClient` é criado a cada requisição (busca as chaves toda vez). | baixa hoje (API não publicada) | proposta: limite de taxa e cliente JWKS em cache antes de publicar |
 | S5 | Cookies: assinatura HMAC, segredo local fora do Git, conta bloqueada cai em 2 min, convite exigido também no Google (27p). Sem achado. | — | ok |
 | S6 | Varredura de segredos nos arquivos versionados (padrões Google/GitHub/AWS/OpenAI/HF/chaves privadas): nada encontrado. `.env`, `contas.db`, `contas_segredo.bin`, `secrets.toml` são ignorados. | — | ok |
 
 ## 3. Linhagens de branch (verificado)
 
-* PRs #23, #25 e #26 têm base em `recovery/til-cloud-full-2026-11-25`, que se separou do branch de trabalho na
-  rodada 27j (`77d7e88`). O branch de trabalho tem as rodadas 27k–27w (Assistente final, prova fixa 114/114) que
-  essa linhagem não tem, e ela tem mudanças em `scout/engine.py`, `snapshot.py`, `assistant.py`, `squad.py` que o
-  branch de trabalho não tem. **Juntar qualquer lado sem cuidado apaga trabalho do outro.** Proposta: escolher um
-  branch-base único (sugiro `claude/gifted-knuth-q93cbz`, que é o que roda no PC) e trazer o que falta da outra
-  linhagem commit a commit, com a prova fixa e o pytest a cada passo.
+* **Correção (conferida depois):** PRs #23, #25 e #26 NÃO têm código que falte no branch de trabalho. O código de
+  `recovery/til-cloud-full-2026-11-25` (até `17a6bf8`) é idêntico, em `src/` e `tests/`, ao commit `c2a4058`, que já está
+  no branch de trabalho (`git diff c2a4058 17a6bf8 -- src tests` vazio); todos os commits do PR #23 (`aed79ab`…`23195af`)
+  são ancestrais de `HEAD`. O que só existe lá: documentos de coordenação (`docs/PROTOCOLO_MULTI_IA.md`, `docs/ai-team/`,
+  arquitetura cloud, auditoria Supabase, matriz de licenças), o workflow `claude-pr-review.yml` e a proposta SQL.
+  Proposta: fechar o PR #23 como já incorporado e trazer só os documentos/workflow dos PRs #25/#26 para o branch de
+  trabalho (sem os arquivos de código, que lá estão numa versão ANTERIOR às rodadas 27k–27x e voltariam atrás).
 * PRs #1–#7 (Codex, 16–17/11) estão encadeados uns nos outros e muito atrás. Proposta: fechar como substituídos depois
   de conferir que nada único ficou para trás (decisão do responsável).
 * O workflow proposto `claude-pr-review.yml` (PR #26) está seguro no essencial: `pull_request` (não
@@ -58,14 +59,32 @@ próprio (rodada 27p), então o PR não afeta a maior parte das respostas atuais
   licenciam redistribuição) — então, publicado, o banco ficaria quase vazio. Não consegui verificar o estado real do
   Supabase daqui.
 
-## 4. O que NÃO verifiquei
+## 4. Segunda parte (mesmo dia): o Assistente com perguntas novas
+
+* **Achado:** a API do site (`POST /api/v1/ai/lab/ask`) ainda respondia pelo motor ANTIGO (`lab_ai.engine`), não pelo
+  cérebro final do Assistente. Agora usa `brain.respond` (o mesmo do app), com o motor antigo como reserva.
+* **Teste com 60 perguntas novas × 2 jogos** (estatísticas e lances), escritas de outro jeito das provas existentes:
+  ~30% caíam numa leitura vizinha. Exemplos reais: "qual jogador decepcionou?" → respondia o MELHOR; "teve expulsão?" →
+  troca que faltou; "o jogo foi violento?" → gestão do placar; "o França cruzou muito?" → plano do próximo jogo;
+  "quantos cartões?" → comparação por setor; "quem deu a assistência?" → ranking; dicas com número faltando
+  ("criar mais: só — chute(s)") e "números parecidos" dito sem ter os números.
+* **Correção:** `src/intelligence/lab_ai/coverage.py` (14 leituras: pior jogador, destaques, ranking por posição, "o
+  centroavante do X jogou bem?", cartões/expulsão/violência, pênalti, placar do intervalo, 1º × 2º tempo, nota do time,
+  perdas no próprio campo, pressão alta, lados, goleiro, linha de três) + padrões de métrica (de fora/de dentro da área,
+  errou passes, cruzou, posse) + versões "total" quando a fonte não traz a "certa" (cruzamentos, bolas longas) +
+  impedimentos pelos lances. Sem o dado, a resposta diz que falta (nunca troca de assunto). As leituras novas informam o
+  nome de intenção já existente (formação, estatística, veredito…), o que mantém o "Era outra coisa?" e o treino coerentes.
+* **Prova fixa** passou de 114 para **158 casos (158/158)**, com 22 perguntas novas × 2 jogos e critério por pergunta.
+  Seminário: 28 intenções (antes 27), 27/27 fatos; Croácia × Brasil 99,3% e 5/5 fatos; baterias 8 e 9 iguais.
+
+## 5. O que NÃO verifiquei
 
 * O documento da Mesa e a análise do ChatGPT (sem acesso).
 * As "11 alterações locais" do PC citadas no PR #28 e o banco SQLite do PC (não tenho acesso ao computador).
 * Comportamento real no Windows do `address = "127.0.0.1"` com Tailscale Funnel (pela documentação o Funnel encaminha
   para 127.0.0.1; precisa ser conferido no PC rodando `scripts/apresentar.ps1`).
 
-## 5. Testes
+## 6. Testes
 
-* `python -m pytest -q`: **704 passed** (699 + 5 novos de segurança).
-* Prova fixa do Assistente: **114/114**.
+* `python -m pytest -q`: **713 passed**.
+* Prova fixa do Assistente: **158/158**.
