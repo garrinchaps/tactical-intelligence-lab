@@ -215,3 +215,55 @@ def test_club_metadata_prefers_id_then_exact_name_never_ambiguous_core():
     assert out.loc[0, "clube_pais"] == "Espanha" and out.loc[0, "clube_valor_total_eur"] == 900e6
     assert out.loc[1, "clube_pais"] == "Equador"
     assert pd.isna(out.loc[2, "clube_pais"]) and pd.isna(out.loc[2, "clube_valor_total_eur"])
+
+
+def test_same_exact_club_name_in_two_countries_is_refused_without_hint():
+    import pandas as pd
+
+    from src.scout import snapshot as S
+
+    f = pd.DataFrame([{"nome": "A", "clube": "Nacional", "clube_pais": "Uruguai"},
+                      {"nome": "B", "clube": "Nacional", "clube_pais": "Paraguai"}])
+    assert S._country_guard(f, "Nacional").empty
+    assert list(S._country_guard(f, "Nacional", country="Paraguai")["nome"]) == ["B"]
+    one = f.iloc[:1]
+    assert len(S._country_guard(one, "Nacional")) == 1                      # um país só: segue normal
+
+
+def test_single_hit_is_not_proof_of_club_identity():
+    """SCOUT-ID-004 (ChatGPT): um só achado não prova identidade — nas duas ordens, com 1 linha ou várias do mesmo
+    clube errado; apelido explícito (Tottenham × Tottenham Hotspur) e sufixo jurídico (Arsenal FC) continuam valendo."""
+    import pandas as pd
+
+    from src.scout import overall as O
+
+    sc = pd.DataFrame([{"nome": "X", "clube": "Barcelona SC", "clube_pais": "Equador"}])
+    es = pd.DataFrame([{"nome": "X", "clube": "Barcelona", "clube_pais": "Espanha"}])
+    assert O._same_club_only(sc, [0], "Barcelona") == []            # pedido Barcelona, só existe Barcelona SC
+    assert O._same_club_only(es, [0], "Barcelona SC") == []         # o inverso
+    two_sc = pd.DataFrame([{"nome": "X", "clube": "Barcelona SC"}, {"nome": "X", "clube": "Barcelona SC"}])
+    assert O._same_club_only(two_sc, [0, 1], "Barcelona") == []     # várias linhas, mesmo clube errado
+    assert O._same_club_only(es, [0], "Barcelona") == [0]           # nome exato e país único: segue funcionando
+    assert O._same_club_only(sc, [0], "Barcelona SC") == [0]
+    spurs = pd.DataFrame([{"nome": "X", "clube": "Tottenham"}])
+    assert O._same_club_only(spurs, [0], "Tottenham Hotspur") == [0]   # apelido explícito da tabela
+    ars = pd.DataFrame([{"nome": "X", "clube": "Arsenal FC"}])
+    assert O._same_club_only(ars, [0], "Arsenal") == [0]               # sufixo jurídico
+    laguna = pd.DataFrame([{"nome": "X", "clube": "Santos Laguna"}])
+    assert O._same_club_only(laguna, [0], "Santos") == []
+
+
+def test_refused_anchor_is_a_gap_not_a_penalty(monkeypatch):
+    """Âncora recusada não mexe na nota (nem zera, nem penaliza): fica a nota dos números."""
+    import pandas as pd
+
+    from src.scout import overall as O
+
+    u = pd.DataFrame([{"nome": "Pedri", "_core": "pedri", "clube": "Barcelona SC", "clube_pais": "Equador",
+                       "minutos_12m": 3000, "qualidade": 61.0, "potencial": 70.0, "posicao": "Meia central",
+                       "idade": 22}])
+    monkeypatch.setattr(O, "REFERENCE_TARGETS", {"Pedri|Barcelona": 88}, raising=False)
+    monkeypatch.setattr(O, "POTENTIAL_TARGETS", {}, raising=False)
+    monkeypatch.setattr(O, "REFERENCE_CEILINGS", {}, raising=False)
+    out = O.anchor_to_references(u.copy())
+    assert float(out.loc[0, "qualidade"]) == 61.0

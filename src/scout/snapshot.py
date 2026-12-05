@@ -504,7 +504,7 @@ def _club_scoped_rows(frame: pd.DataFrame, club: str) -> pd.DataFrame:
     return _country_guard(_club_scoped_rows_core(frame, club), club)
 
 
-def _country_guard(rows: pd.DataFrame, club: str) -> pd.DataFrame:
+def _country_guard(rows: pd.DataFrame, club: str, country: str = "") -> pd.DataFrame:
     """Rodada 27x (crítica cruzada do ChatGPT): o núcleo do nome junta "Barcelona" (Espanha) e "Barcelona SC" (Equador).
     Se as linhas aceitas são de clubes com nomes EXATOS diferentes e de PAÍSES diferentes, ficam só as do clube pedido
     (nome exato) e do mesmo país dele; se o nome pedido não bate exato com nenhum, a ligação é recusada (ambígua).
@@ -516,8 +516,12 @@ def _country_guard(rows: pd.DataFrame, club: str) -> pd.DataFrame:
     names = rows["clube"].fillna("").astype(str).map(_norm)
     pais = rows["clube_pais"].fillna("").astype(str).str.strip()
     known = pais[pais.ne("")]
-    if names[names.ne("")].nunique() <= 1 or known.nunique() <= 1:
+    if known.nunique() <= 1:
         return rows
+    if names[names.ne("")].nunique() <= 1:
+        # rodada 27x (ChatGPT): MESMO nome exato em países diferentes ("Nacional" do Uruguai × do Paraguai) — sem uma
+        # dica de país não dá para escolher; recusa em vez de misturar
+        return rows[pais.eq(country)] if country else rows.iloc[0:0]
     want = _norm(club)
     exact = names.eq(want)
     if not exact.any():

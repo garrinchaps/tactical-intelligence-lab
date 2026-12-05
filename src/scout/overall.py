@@ -253,17 +253,40 @@ ANCHOR_WEIGHT_CLUB = .9  # rodada 27o: "Nome|Clube" é correção nominal do usu
 LAST_ANCHOR_AUDIT: Dict[str, Any] = {}
 
 
+_LEGAL_TOKENS = {"fc", "cf", "afc", "ec", "ac", "club", "clube", "futebol", "football", "calcio", "cd", "ca", "as", "sv",
+                 "vfl", "fk", "sk", "de", "do", "da", "esporte"}
+
+
+def _club_key(name: str) -> str:
+    """Chave para conferir "é o mesmo clube?" com UM só achado: apelido EXPLÍCITO da tabela (Tottenham → Tottenham
+    Hotspur, Inter → Internazionale, Atlético-MG → Atletico Mineiro) só no nome inteiro, depois tira sufixos jurídicos.
+    Diferente de `team_core`, NÃO tira "SC" — é ele que separa o Barcelona SC (Equador) do Barcelona (Espanha)."""
+    from src.data_lake.ids import ALIASES, norm as _norm
+
+    n = _norm(name)
+    n = ALIASES.get(n, n)
+    toks = [t for t in n.replace("-", " ").split() if t and not t.isdigit() and t not in _LEGAL_TOKENS]
+    return " ".join(toks)
+
+
 def _same_club_only(d: pd.DataFrame, hit: list, club: str) -> list:
     """Crítica cruzada do ChatGPT (PR #23): o núcleo do nome junta "Barcelona" e "Barcelona SC". Se as linhas achadas
     são de clubes com nomes EXATOS diferentes: com país, vale a regra do Scout (`snapshot._country_guard`); sem país,
     ficam só as do nome exato pedido — e, sem nenhum exato, a âncora é recusada (ambígua), nunca escolhida por minutos."""
-    if len(hit) < 2 or "clube" not in d:
+    if not hit or "clube" not in d:
         return hit
     from src.data_lake.ids import norm as _norm
 
     rows = d.loc[hit]
     names = rows["clube"].fillna("").astype(str).map(_norm)
     if names[names.ne("")].nunique() <= 1:
+        # SCOUT-ID-004 (ChatGPT): um só clube achado não prova identidade — "Barcelona" pedido × só "Barcelona SC"
+        # achado (e o inverso) é recusado, com 1 linha ou várias. Passa só se os nomes forem iguais depois de tirar
+        # sufixos JURÍDICOS genéricos (FC, EC, Clube, ano…); "SC" de propósito NÃO está na lista.
+        # Recusar = lacuna (âncora não usada), nunca zero nem penalidade.
+        got = next((str(x) for x in rows["clube"].fillna("") if str(x).strip()), "")
+        if club and got and _club_key(got) != _club_key(club):
+            return []
         return hit
     if "clube_pais" in rows and rows["clube_pais"].fillna("").astype(str).str.strip().replace("", np.nan).nunique() > 1:
         from src.scout.snapshot import _country_guard
