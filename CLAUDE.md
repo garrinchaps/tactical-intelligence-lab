@@ -1396,6 +1396,12 @@ Rodada 27y (05/12/2026, 816+ testes verdes) — app independente do PC, licença
 - Pendente do usuário (não dá daqui): criar os tokens do HF, o secret `HF_TOKEN`, rodar `publicar_site.ps1`, disparar
   `site-branch.yml` e fazer o deploy no share.streamlit.io (passos em docs/PUBLICAR_SITE.md).
 
+Rodada 27z (05/12/2026) — PC lento e com 28 GB livres; "passo a passo para não precisar pedir mais nada":
+- ✅ `scripts/deixar_perfeito.ps1` (um comando, app fechado): encerra Pythons do laboratório, pausa as tarefas, põe o código
+  na `main` (+ stash se houver mudança local), dependências, limpeza (`--respostas-velhas --apagar-copias`), `atualizar_tudo.ps1`
+  (`-Rapido` opcional), compactação só se couber, religa a atualização automática, diagnóstico, pergunta pelo site;
+  `-SemSite`, `-Testar`. Guia: `docs/CHEGAR_EM_CASA.md` (PC, dia a dia, site, problemas comuns, limites).
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

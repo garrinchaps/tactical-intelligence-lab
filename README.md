@@ -228,5 +228,5 @@ A aplicação já possui arquivos de deploy com Docker para Oracle Cloud (Ubuntu
 ## 🌐 Site grátis, sem o PC ligado
 
 O próprio app publicado no Streamlit Community Cloud, com a base num dataset privado do Hugging Face e atualização
-diária pelo GitHub Actions. Passo a passo: [`docs/PUBLICAR_SITE.md`](docs/PUBLICAR_SITE.md). O que cada fonte permite
+diária pelo GitHub Actions. Passo a passo: [`docs/PUBLICAR_SITE.md`](docs/PUBLICAR_SITE.md). Preparar o PC inteiro em um comando: [`docs/CHEGAR_EM_CASA.md`](docs/CHEGAR_EM_CASA.md). O que cada fonte permite
 publicar: [`docs/LICENCAS.md`](docs/LICENCAS.md).
