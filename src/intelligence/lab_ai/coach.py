@@ -40,12 +40,16 @@ METRICS: List[Tuple[str, str, str, str, bool]] = [
      "finalizações no alvo", "", True),
     (r"grandes? chances? perdid|chances? claras? perdid", "big_chances_missed", "grandes chances perdidas", "", False),
     (r"grandes? chances?|chances? claras?", "big_chances", "grandes chances", "", True),
+    (r"(chut\w*|finaliz\w*) .{0,15}de fora( da area)?|de fora da area", "shots_outside_box", "finalizações de fora da área", "", True),
+    (r"(chut\w*|finaliz\w*) .{0,15}de dentro( da area)?|de dentro da area", "shots_inside_box", "finalizações de dentro da área", "",
+     True),
     (r"finaliz\w*|chut\w*|arremat", "shots_total", "finalizações", "", True),
     (r"\bposs?e\b|\bpose de bola", "possession_pct", "posse de bola", "%", True),
     (r"\bxgot\b", "xgot", "xGOT", "", True),
     (r"\bxg\b|gols? esperad", "xg", "xG", "", True),
     (r"toques? na (grande )?area", "touches_opp_box", "toques na área rival", "", True),
-    (r"precis\w* (de|dos) passes?|acerto (de|dos) passes?", "pass_accuracy_pct", "precisão de passe", "%", True),
+    (r"precis\w* (de|dos) passes?|acerto (de|dos) passes?|err\w* (muitos )?passes?|passes? errad", "pass_accuracy_pct",
+     "precisão de passe", "%", True),
     (r"passes? (no|do) campo de ataque|passes? no campo advers", "passes_opp_half", "passes no campo de ataque", "", True),
     (r"bolas? longas?|lancamentos?", "long_balls_accurate", "bolas longas certas", "", True),
     (r"passes? certos?|passes?\b", "passes_accurate", "passes certos", "", True),
@@ -54,7 +58,7 @@ METRICS: List[Tuple[str, str, str, str, bool]] = [
     (r"desarmes?", "tackles_won", "desarmes", "", True),
     (r"intercepta", "interceptions", "interceptações", "", True),
     (r"duelos? aereos?|jogo aereo|bolas? aereas?", "aerials_won", "duelos aéreos ganhos", "", True),
-    (r"cruzamentos?", "crosses_accurate", "cruzamentos certos", "", True),
+    (r"cruzamentos?|cruz(ou|aram|ar)\b", "crosses_accurate", "cruzamentos certos", "", True),
     (r"dribles?", "dribbles_completed", "dribles certos", "", True),
     (r"impedimentos?", "offsides", "impedimentos", "", False),
     (r"cartoes? amarelos?|amarelos?", "yellow_cards", "cartões amarelos", "", False),
@@ -71,6 +75,8 @@ def requested_metrics(question: str) -> List[Tuple[str, str, str, bool]]:
             if any(a <= m.start() < b for a, b in used):
                 continue
             used.append((m.start(), m.end()))
+            if key == "fouls" and re.search(r"sofr\w* .{0,12}faltas?|faltas? sofrid", fq):
+                break                                        # faltas SOFRIDAS não são as cometidas pelo time
             if key not in [o[1] for o in out]:
                 out.append((m.start(), key, lab, unit, up))
             break
@@ -112,6 +118,8 @@ def _src_has_events(g: Game) -> bool:
 # ------------------------------------------------------------------------------------------------- 1. métricas
 METRIC_Q = re.compile(r"(qual|que) (equipe|time|lado) (teve|tev|tem|fez|deu|chutou|finalizou|acertou|cometeu)|"
                       r"(qual|que) (equipe|time|lado) \w+ (mais|menos)|quantos?|quantas?|"
+                      r"\b(o|a) [\w-]+( [\w-]+)? (chutou|cruzou|errou|finalizou|acertou|cometeu) (muit|pouc|bem|mal)|"
+                      r"qual (foi )?(a|o) (posse|numero|total|precisao)|"
                       r"apresente os numeros|mostre os numeros|compare (as|os) (numeros|estatistic)|"
                       r"quem (teve|fez) (mais|maior) (posse|xg|escanteios|grandes chances|toques na area)|"
                       r"quem teve mais posse|quem chutou mais|quem (venceu|ganhou) mais (duelos|bolas|disputas)|"
@@ -133,6 +141,13 @@ def h_metric_compare(g: Game, q: str, team: str, memory) -> Optional[str]:
     lines, verdicts, missing = [], [], []
     for key, lab, unit, up in req:
         p = _pair(g, key)
+        if p is None and key in _ALT:                        # rodada 27x: a fonte traz a versão "total"
+            for k2, lab2 in _ALT[key]:
+                if _pair(g, k2) is not None:
+                    key, lab, p = k2, lab2, _pair(g, k2)
+                    break
+        if p is None and key == "offsides" and g.has_events:
+            p = _offsides_from_events(g)
         if p is None and key == "aerials_won" and g.has_events:
             p = _aerials_from_events(g)
             if p is not None:
@@ -146,7 +161,8 @@ def h_metric_compare(g: Game, q: str, team: str, memory) -> Optional[str]:
             continue
         lines.append(_line(g, key, lab, unit))
         if p[0] == p[1]:
-            verdicts.append(f"empate em {lab} ({_n(p[0], unit)})")
+            verdicts.append(f"os dois tiveram {_n(p[0], unit)} {lab.split(' (')[0]}" if unit != "%" else
+                            f"empate em {lab} ({_n(p[0], unit)})")
         else:
             best = (a if p[0] > p[1] else b) if up else (a if p[0] < p[1] else b)
             hi, lo = (max(p), min(p)) if up else (min(p), max(p))
@@ -179,6 +195,22 @@ def h_metric_compare(g: Game, q: str, team: str, memory) -> Optional[str]:
     if missing:
         out += "\n\n_A fonte não traz: " + ", ".join(missing) + "._"
     return out
+
+
+_ALT = {"crosses_accurate": [("crosses_total", "cruzamentos (tentados)")],
+        "long_balls_accurate": [("long_balls_total", "bolas longas (tentadas)")],
+        "tackles_won": [("tackles", "desarmes")]}
+
+
+def _offsides_from_events(g: Game) -> Optional[Tuple[float, float]]:
+    ev = g.events
+    if not isinstance(ev, pd.DataFrame) or ev.empty or "type_name" not in ev.columns:
+        return None
+    off = ev["type_name"] == "Offside"
+    if "pass_outcome_name" in ev.columns:
+        off = off | (ev["pass_outcome_name"] == "Pass Offside")
+    a, b = g.teams
+    return float((off & (ev["team_name"] == a)).sum()), float((off & (ev["team_name"] == b)).sum())
 
 
 def _aerials_from_events(g: Game) -> Optional[Tuple[float, float]]:
@@ -747,7 +779,7 @@ def h_full_report(g: Game, q: str, team: str, memory) -> Optional[str]:
 # ------------------------------------------------------------------------------------------------- mérito e ponto forte
 MERIT = re.compile(r"\bmerec\w*|\bmereceu\b|resultado (foi )?justo|placar (foi )?justo|vitoria justa|justa a vitoria|"
                    r"contradi\w*.{0,40}(placar|resultado|numeros|estatistic)|(placar|resultado).{0,40}contradi|"
-                   r"resultado (foi )?coerente|placar (foi )?coerente")
+                   r"resultado (foi )?coerente|placar (foi )?coerente|azar\w*|sortud\w*|\bsorte\b|injust\w*")
 # (chave, rótulo, peso) — o que decide jogo pesa mais que território
 _CHANCE_DIMS = [("xg", "xG", 3.0), ("big_chances", "grandes chances", 3.0), ("shots_on_target", "finalizações no alvo", 2.0),
                 ("shots_total", "finalizações", 1.0), ("touches_opp_box", "toques na área rival", 1.0),
@@ -810,7 +842,8 @@ def h_merit(g: Game, q: str, team: str, memory) -> Optional[str]:
     return md
 
 
-STRENGTH = re.compile(r"ponto(s)? forte|o que (o |a )?\w+ fez de melhor|melhor coisa (do|da|que)|qualidade (do|da) ")
+STRENGTH = re.compile(r"ponto(s)? forte|o que (o |a )?\w+ fez de melhor|melhor coisa (do|da|que)|qualidade (do|da) |"
+                      r"(maior|principal) virtude|virtudes? (do|da)|ponto (alto|positivo)|fez de bom")
 _GOOD = [("big_chances", "grandes chances"), ("shots_on_target", "finalizações no alvo"), ("xg", "xG"),
          ("touches_opp_box", "toques na área rival"), ("shots_total", "finalizações"),
          ("possession_pct", "posse de bola"), ("passes_accurate", "passes certos"), ("aerials_won", "duelos aéreos ganhos"),
@@ -944,6 +977,7 @@ def h_efficiency(g: Game, q: str, team: str, memory) -> Optional[str]:
 
 
 TRAIN_Q = re.compile(r"(que|qual|quais|como seria o|monte um) (treino|treinamento|exercicio)|treinar (com|o|a) |"
+                     r"precisa (treinar|melhorar)|deve treinar|o que treinar|"
                      r"\b(treino|exercicio)s? (voce|vc) (faria|montaria|proporia)")
 
 
@@ -961,8 +995,9 @@ def h_training(g: Game, q: str, team: str, memory) -> Optional[str]:
     return md or None
 
 
-PLAYER_RANK = re.compile(r"^(quem|qual jogador|que jogador) (mais )?(criou|deu|fez|acertou|errou|cometeu|sofreu|ganhou|"
-                         r"venceu|recuperou|interceptou|desarmou|driblou|cruzou|tocou|perdeu)( mais)? ")
+PLAYER_RANK = re.compile(r"^(quem|qual jogador|que jogador) (mais (criou|deu|fez|acertou|errou|cometeu|sofreu|ganhou|venceu|"
+                         r"recuperou|interceptou|desarmou|driblou|cruzou|tocou|perdeu)|(criou|deu|fez|acertou|errou|cometeu|"
+                         r"sofreu|ganhou|venceu|recuperou|interceptou|desarmou|driblou|cruzou|tocou|perdeu) mais) ")
 
 
 def h_player_rank(g: Game, q: str, team: str, memory) -> Optional[str]:
@@ -973,13 +1008,21 @@ def h_player_rank(g: Game, q: str, team: str, memory) -> Optional[str]:
     if not PLAYER_RANK.search(fq) or CONCEPT.search(fq) or len(fq.split()) > 10:
         return None
     k = D.detect(q)
-    col = D.FACT_KEY.get(k, k) if k else None
+    if k == "fouls" and re.search(r"sofr\w* .{0,12}faltas?|faltas? sofrid", fq):
+        k = "fouled"                                       # "quem sofreu mais faltas" ≠ quem cometeu
+    col = (D.FOTMOB_KEYS.get(k) or k) if k else None      # coluna POR JOGADOR (FACT_KEY é a do time)
     p = g.players
-    if not col or not isinstance(p, pd.DataFrame) or col not in p.columns:
+    if not col:
         return None
     from src.intelligence.lab_ai import brain as B
 
-    return B.h_stat_rank(g, q, team, memory)
+    md = B.h_stat_rank(g, q, team, memory)            # o ranking sabe calcular colunas derivadas (passes errados…)
+    if md:
+        return md
+    if not isinstance(p, pd.DataFrame) or col not in p.columns:      # rodada 27x: diz que falta, não troca de assunto
+        lab = (D.METRICS.get(k) or (k,))[0] if hasattr(D, "METRICS") else k
+        return f"Esta fonte não traz {lab} por jogador neste jogo — não dá para dizer quem teve mais."
+    return None
 
 
 BENCH_Q = re.compile(r"(quem|qual jogador|que jogador|quais jogadores) do banco|reservas? (que )?(poderia|deveria|podia)|"
@@ -1002,9 +1045,15 @@ def h_bench(g: Game, q: str, team: str, memory) -> Optional[str]:
             f"do banco, apontar um nome seria invenção." + (f"\n\n**Quem entrou:** {used}." if used else ""))
 
 
+def _coverage_routes():
+    from src.intelligence.lab_ai import coverage as CV       # rodada 27x: perguntas frequentes que caíam no vizinho
+
+    return CV.ROUTES
+
+
 ROUTES = [h_full_report, h_game_plan, h_halftime_plan, h_offensive_participation, h_possession_value,
           h_neutralized_build, h_defensive_transition, h_space_and_creation, h_merit, h_strength, h_score, h_stop_best, h_efficiency, h_training,
-          h_player_rank, h_bench,
+          h_player_rank, h_bench, *_coverage_routes(),
           h_metric_compare]
 
 

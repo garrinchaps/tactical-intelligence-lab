@@ -238,7 +238,7 @@ def h_player(g: Game, q: str, team: str, memory) -> Optional[str]:
     tp = tp[tp["minutes"].fillna(0) >= 20].dropna(subset=["rating"]).sort_values("rating", ascending=False)
     if not tp.empty and name in set(tp["player"]):
         pos = list(tp["player"]).index(name) + 1
-        txt += f"\n\n_Na nota ({_rating_src(g)}), foi o {pos}º de {len(tp)} do {g.pt(str(row.get('team')))} com 20+ minutos._"
+        txt += f"\n\n_Na {_rating_src(g)}, foi o {pos}º de {len(tp)} do {g.pt(str(row.get('team')))} com 20+ minutos._"
     return txt
 
 
@@ -372,7 +372,7 @@ def h_errors(g: Game, q: str, team: str, memory) -> Optional[str]:
         reading.append("Gols sofridos: " + "; ".join(cg) + ".")
     lows = _low_players(g, team)
     if lows:
-        reading.append(f"Atuações mais baixas ({_rating_src(g)}, 45+ min): " + "; ".join(lows) + ".")
+        reading.append(f"Atuações mais baixas (pela {_rating_src(g)}, 45+ min): " + "; ".join(lows) + ".")
     main = d[0][1].split(":")[0] if d else "detalhes do jogo"
     direct = (f"{g.pt(team)} {res} ({g.score()}) e o que mais pesou contra foi **{main}**"
               + (f", seguido de {d[1][1].split(':')[0]}" if len(d) > 1 else "") + ".")
@@ -723,7 +723,8 @@ def h_halftime(g: Game, q: str, team: str, memory) -> Optional[str]:
                     f"{zs.get('right')}%")
     tips = []
     a, b = w1.get(team) or {}, w1.get(o) or {}
-    if b.get("chutes", 0) > a.get("chutes", 0) + 3:
+    has_sh = a.get("chutes") is not None and b.get("chutes") is not None    # rodada 27x: sem mapa, sem dica de chutes
+    if has_sh and b["chutes"] > a["chutes"] + 3:
         tips.append(f"Encurtar o espaço: {g.pt(o)} chutou {fmt(b.get('chutes'), 0)} vezes contra {fmt(a.get('chutes'), 0)} — "
                     f"bloco mais compacto e volante mais perto dos zagueiros.")
     if b.get("xg") is not None and a.get("xg") is not None and b["xg"] > a["xg"] + .4:
@@ -733,7 +734,7 @@ def h_halftime(g: Game, q: str, team: str, memory) -> Optional[str]:
                    key=lambda kv: kv[1])
         if lado[1] >= 40:
             tips.append(f"Fechar a {lado[0]} deles ({lado[1]}% dos ataques): dobrar a marcação com o ponta voltando.")
-    if a.get("chutes", 0) <= 3:
+    if has_sh and a["chutes"] <= 3:
         tips.append("Criar mais: só " + fmt(a.get("chutes"), 0) + " chute(s) no 1º tempo — mais gente na área e passe "
                     "vertical cedo.")
     if h1[team] < h1[o]:
@@ -743,7 +744,9 @@ def h_halftime(g: Game, q: str, team: str, memory) -> Optional[str]:
     if f2:
         reading.append("O que aconteceu depois (2º tempo): " + f2 + ".")
     direct = (f"no intervalo, o ponto de atenção para {g.pt(team)} era: " + (tips[0][0].lower() + tips[0][1:] if tips
-                                                                            else "manter o que funcionava — o 1º tempo foi equilibrado nos números."))
+                                                                            else ("manter o que funcionava — o 1º tempo foi equilibrado nos números."
+                                                                                  if has_sh else "a fonte não separa os chutes por tempo; "
+                                                                                  "o que há é o placar do 1º tempo acima.")))
     md = _block(direct, nums, reading)
     if len(tips) > 1:
         md += "\n\n**Outros ajustes do intervalo:**\n" + "\n".join(f"- {t}" for t in tips[1:4])
@@ -1313,11 +1316,12 @@ def h_adjust(g: Game, q: str, team: str, memory) -> Optional[str]:
         o = g.other(t)
         mine, theirs = w.get(t) or {}, w.get(o) or {}
         tips = []
-        if theirs.get("xg", 0) > mine.get("xg", 0) + .3 or theirs.get("chutes", 0) > mine.get("chutes", 0) + 2:
+        has_sh = mine.get("chutes") is not None and theirs.get("chutes") is not None   # rodada 27x: sem mapa, sem dica
+        if has_sh and ((theirs.get("xg") or 0) > (mine.get("xg") or 0) + .3 or theirs["chutes"] > mine["chutes"] + 2):
             tips.append(f"proteger a entrada da área e encurtar o espaço entre meio e defesa: {g.pt(o)} chutou "
                         f"{fmt(theirs.get('chutes'), 0)} vezes (xG {fmt(theirs.get('xg'))}) {label} (a altura exata do bloco "
                         f"não é medida)")
-        if mine.get("chutes", 0) <= 2:
+        if has_sh and mine["chutes"] <= 2:
             tips.append(f"criar mais: só {fmt(mine.get('chutes'), 0)} chute(s) {label} — um meia a mais na área e "
                         f"cruzamento rasteiro para trás")
         if tilt and tilt.get(t, 0) < .6 * max(1, tilt.get(o, 0)):
@@ -1334,8 +1338,11 @@ def h_adjust(g: Game, q: str, team: str, memory) -> Optional[str]:
             if mc >= tc + 3 or mx >= tx + .3:
                 tips.append(f"manter a proposta que funcionou {label} ({fmt(mc, 0)} chutes, xG {fmt(mx)} × {fmt(tc, 0)} e "
                             f"{fmt(tx)}) e só ajustar a execução — atenção ao contra-ataque se o rival subir")
-            else:
+            elif has_sh:
                 tips.append("manter o plano — os números do trecho foram parecidos para os dois")
+            else:                                        # rodada 27x: sem mapa de chutes não há como dizer "parecidos"
+                tips.append("sem o mapa de chutes deste trecho não dá para medir o ajuste; o que há são os gols e as "
+                            "trocas acima")
         plans.append(f"**{g.pt(t)}:** " + "; ".join(tips) + ".")
     direct = f"{label}, o ajuste mais claro: " + re.sub(r"\*\*[^*]+\*\*\s*", "", plans[0]).split(";")[0].rstrip(".") + "."
     md = _block(direct, nums, [])
@@ -1715,7 +1722,10 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
             md = CO.coverage_fix(g, question, hit[1])
             from src.intelligence.lab_ai import answer_judge as J
 
-            r = {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": "treinador:" + hit[0], "confianca": 1.0,
+            _alias = {"h_formation": "formacao", "h_player_rank": "estatistica", "h_merit": "veredito", "h_worst": "melhor",
+                      "h_goalkeeper": "goleiro", "h_high_press": "pressao"}      # rodada 27x: mesma intenção = mesmo nome
+            r = {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": _alias.get(hit[0], "treinador:" + hit[0]),
+                 "confianca": 1.0,
                  "team": pick_team(g, question, focus, memory, "loser"), "probs": {},
                  "fidelidade": round(J.score(question, md), 2)}
             r["foco_jogador"], r["estat"] = _focus_of(g, question, md)

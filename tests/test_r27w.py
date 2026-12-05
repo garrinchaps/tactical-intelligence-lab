@@ -61,7 +61,7 @@ def test_coach_routes_and_answers():
     it, md = ask("Qual foi o placar?")
     assert it == "treinador:h_score" and "0 x 2" in md
     it, md = ask("O Atlético-MG mereceu o resultado?")
-    assert it == "treinador:h_merit" and ".0 x" not in md
+    assert it == "veredito" and ".0 x" not in md
     it, md = ask("Qual foi o ponto forte do Boca Juniors e qual foi o ponto fraco do Atlético-MG?")
     assert "forte" in md and "fraco" in md.lower()
     it, md = ask("Quem do banco do Atlético-MG poderia ter entrado?")
