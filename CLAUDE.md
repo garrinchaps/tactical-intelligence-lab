@@ -17,6 +17,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
+- Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
 - Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (≈193 testes verdes na v35).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
@@ -1370,6 +1371,30 @@ Rodada 27x (05/12/2026, 721 testes verdes) — auditoria conjunta multi-IA (Clau
      `TIL_API_FONTES=todas` = API privada do dono. O app no PC continua lendo tudo.
   Fora desta fila (precisam de especificação): ideias da §24, dividir o TIL em vários apps (decisão: um núcleo de dados e
   IA com telas modulares), SCOUT-CAL-006, UX-PERF-004a, SITE-PUBLISH-002. `main` continua na v35 (decisão do dono).
+
+Rodada 27y (05/12/2026, 816+ testes verdes) — app independente do PC, licenças e melhorias de consenso; tudo na `main`:
+- ✅ Site grátis = o próprio app no Streamlit Community Cloud (branch `site`) + base núcleo num dataset PRIVADO do HF
+  (`src/tools/site_pacote.py`, `hf_http.py` por HTTP puro, `baixar_nucleo.ensure_site` com sha256, versão em arquivo
+  próprio e troca só no próximo início) + atualização diária FotMob/ESPN pelo GitHub Actions (`site-atualizar.yml`,
+  06:23 BRT, `src/tools/site_atualizar.py`). Branch `site` só por disparo manual (`site-branch.yml`, campo vazio =
+  ponta da `main`, commit novo sem forçar). Guia do usuário: `docs/PUBLICAR_SITE.md`. Medir antes:
+  `python -m src.tools.medir_site --montar`.
+- ✅ Licenças (`docs/LICENCAS.md`, `license_policy.site_profile/REGISTRY`): perfil B (padrão) = site privado, só o dono,
+  NÃO abre sem `TIL_SENHA`/`TIL_CONTAS` (`gate.site_requires_lock`); perfil A = público, base cortada jogo a jogo só com
+  fontes ALLOW/ATTRIB (`publicar_nucleo --perfil A`), sem artefatos, sem atualização FotMob/ESPN, e um site A recusa
+  pacote B. Bastidores › Sistema › "📜 Fontes e licenças".
+- ✅ Frescor dos dados (prioridade 4 da Mesa): `src/data_hub/freshness.py` (em dia ≤ 3 dias / atrasada ≤ 10 / parada;
+  bases históricas à parte) + Bastidores › Sistema › "🕒 Os dados estão em dia?" (no site, com as datas da base e do Scout).
+- ✅ SCOUT-CAL-006: `overall.layer_audit/target_errors` — overall_calibration.json ganha `camadas` (quantos jogadores
+  cada ajuste mexeu: Brasil, faixa da liga, base, âncora, fase), `erro_cv` (metades), `erro_antes_ancora` e
+  `erro_depois_ancora`. Nenhuma nota muda.
+- ✅ UX-PERF-004a: `python -m src.tools.medir_imports` (processo novo por tela, `docs/MEDICAO_UX_PERF.md`). Achado:
+  Assistente levava 12,7 s só importando sklearn/XGBoost (report_builder/diagnostic_engine) → 0,74 s com import
+  preguiçoso; centro da partida 4,5 → 2,0 s; todas as telas < 2 s no container.
+- Decisão `main`: o branch de trabalho foi juntado à `main` (merge real, sem forçar), porque tarefas agendadas do
+  GitHub (a atualização diária do site) só rodam no branch padrão. O PC passa a usar `git checkout main` + `git pull`.
+- Pendente do usuário (não dá daqui): criar os tokens do HF, o secret `HF_TOKEN`, rodar `publicar_site.ps1`, disparar
+  `site-branch.yml` e fazer o deploy no share.streamlit.io (passos em docs/PUBLICAR_SITE.md).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

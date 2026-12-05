@@ -10,9 +10,26 @@ from src.geometry.pitch_zones import PitchGeometry
 from src.metrics.tactical_metrics import TacticalMetricsEngine
 from src.networks.pass_network import PassingNetworkAnalyzer
 from src.metrics.xt_model import ExpectedThreatModel
-from src.machine_learning.clustering import SpatialTacticalClustering
-from src.machine_learning.supervised import PossessionDangerClassifier
+from typing import TYPE_CHECKING
 
+if TYPE_CHECKING:
+    from src.machine_learning.clustering import SpatialTacticalClustering
+    from src.machine_learning.supervised import PossessionDangerClassifier
+
+
+
+def __getattr__(name):                      # UX-PERF-004a: sklearn/xgboost só quando usados (12 s a frio no Windows)
+    if name == "SpatialTacticalClustering":
+        from src.machine_learning.clustering import SpatialTacticalClustering
+        return SpatialTacticalClustering
+    if name == "PossessionDangerClassifier":
+        from src.machine_learning.supervised import PossessionDangerClassifier
+        return PossessionDangerClassifier
+    raise AttributeError(name)
+
+
+def _lazy(name):
+    return __getattr__(name)
 
 class TacticalDiagnosticEngine:
     """
@@ -41,7 +58,7 @@ class TacticalDiagnosticEngine:
         df_events: pd.DataFrame,
         df_chains: pd.DataFrame,
         target_team: str,
-        classifier: Optional[PossessionDangerClassifier] = None,
+        classifier: Optional["PossessionDangerClassifier"] = None,
     ) -> List[Dict[str, Any]]:
         """
         Executa uma bateria completa de varredura tática sobre a partida e retorna
@@ -58,7 +75,7 @@ class TacticalDiagnosticEngine:
         )
         xt_enriched = ExpectedThreatModel.enrich_events_with_xt(df_events)
         xt_summary = ExpectedThreatModel.compute_team_xt_summary(xt_enriched, target_team)
-        cluster_res = SpatialTacticalClustering.analyze_turnover_clusters(df_events, target_team)
+        cluster_res = _lazy('SpatialTacticalClustering').analyze_turnover_clusters(df_events, target_team)
 
         d_org = tactical_summary["defensive_organization"]
         o_org = tactical_summary["offensive_organization"]

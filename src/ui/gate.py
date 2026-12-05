@@ -382,6 +382,19 @@ def _throttle_clear(key: str) -> None:
         pass
 
 
+def site_requires_lock() -> bool:
+    """Rodada 27y (licenças): no SITE com o perfil privado (B) a base tem FotMob/ESPN/Transfermarkt (uso pessoal) —
+    o app só abre com senha ou contas. No PC (sem `TIL_SITE_REPO`/`TIL_NUCLEO_URL`) e no perfil público (A), não."""
+    try:
+        from src.data_hub import license_policy as lic
+        from src.tools.baixar_nucleo import _secret, site_repo
+
+        on_site = bool(site_repo() or _secret("TIL_NUCLEO_URL"))
+        return on_site and lic.site_profile() == lic.PROFILE_PRIVATE
+    except Exception:
+        return False
+
+
 def require() -> None:
     """Chamado no topo do app. Visitante sem senha certa não passa daqui."""
     import streamlit as st
@@ -399,6 +412,10 @@ def require() -> None:
         st.session_state["_gate_ok"] = True
         return
     if not password_defined():
+        if site_requires_lock():                         # rodada 27y: site PRIVADO sem trava não abre (licenças)
+            st.error("Site privado sem trava: defina TIL_SENHA (ou TIL_CONTAS) nos Secrets do Streamlit. "
+                     "Os dados deste perfil são de uso pessoal e não podem ficar abertos.")
+            st.stop()
         if public_mode():                                # servidor sem senha configurada: aberto, mas avisa
             st.session_state["_gate_ok"] = True
         else:                                            # link do PC sem senha: não abre (protege o PC)

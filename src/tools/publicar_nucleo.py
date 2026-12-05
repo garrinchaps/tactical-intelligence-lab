@@ -50,7 +50,15 @@ def estimate(src: Path, years: int) -> dict:
     return {"partidas": n_all, "partidas_recentes": n_recent, "linhas": rows, "corte": cut}
 
 
-def build(src: Path, out: Path = OUT, years: int = 3, progress=print) -> dict:
+def build(src: Path, out: Path = OUT, years: int = 3, progress=print, profile: str = "B") -> dict:
+    """`profile="B"` (privado, só o dono): tudo, como no PC. `profile="A"` (público): só partidas de fontes de licença
+    aberta (`license_policy.public_sources()`) e as tabelas por partida DESSAS partidas; nada mais."""
+    public = str(profile).upper() == "A"
+    if public:
+        from src.data_hub import license_policy as lic
+
+        pub = lic.public_sources()
+        pub_sql, pub_params = f"LOWER(data_source) IN ({','.join('?' * len(pub))})", tuple(pub)
     cut = (date.today() - timedelta(days=365 * years)).isoformat()
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
@@ -68,17 +76,43 @@ def build(src: Path, out: Path = OUT, years: int = 3, progress=print) -> dict:
         if typ == "table" and name not in SKIP:
             d.execute(sql)
     d.execute("ATTACH DATABASE ? AS src", (f"file:{Path(src).resolve()}?mode=ro",))
-    d.execute("INSERT INTO matches SELECT * FROM src.matches")
+    if public:
+        d.execute(f"INSERT INTO matches SELECT * FROM src.matches WHERE {pub_sql}", pub_params)
+    else:
+        d.execute("INSERT INTO matches SELECT * FROM src.matches")
     progress(f"  partidas: {d.execute('SELECT COUNT(*) FROM matches').fetchone()[0]:,}".replace(",", "."))
     for t in BY_MATCH:
         if t in tables:
-            d.execute(f"INSERT INTO {t} SELECT * FROM src.{t} WHERE match_id IN "
-                      f"(SELECT match_id FROM src.matches WHERE match_date >= ?)", (cut,))
+            if public:                             # só filhos das partidas públicas já copiadas
+                d.execute(f"INSERT INTO {t} SELECT * FROM src.{t} WHERE match_id IN "
+                          f"(SELECT match_id FROM main.matches WHERE match_date >= ?)", (cut,))
+            else:
+                d.execute(f"INSERT INTO {t} SELECT * FROM src.{t} WHERE match_id IN "
+                          f"(SELECT match_id FROM src.matches WHERE match_date >= ?)", (cut,))
             progress(f"  {t}: {d.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0]:,}".replace(",", "."))
-    for t in WHOLE:
+    for t in (() if public else WHOLE):            # perfil público: cadastros/elencos (FotMob/ESPN/TM) ficam fora
         if t in tables:
             d.execute(f"INSERT INTO {t} SELECT * FROM src.{t}")
-    if "source_state" in tables:
+    # rodada 27x (site): as demais tabelas não ficam mais VAZIAS — com coluna match_id seguem o corte de data; sem ela
+    # (cadastros, elencos, apelidos, avaliações…) vão inteiras. Lances (events) e registros internos continuam fora.
+    done = {"matches", "source_state", *BY_MATCH, *WHOLE}
+    for t in (() if public else tables):
+        if t in done or t in SKIP or t.startswith("sqlite_"):
+            continue
+        cols = [r[1] for r in d.execute(f"PRAGMA src.table_info({t})")]
+        try:
+            if "match_id" in cols:
+                d.execute(f"INSERT INTO {t} SELECT * FROM src.{t} WHERE match_id IN "
+                          f"(SELECT match_id FROM src.matches WHERE match_date >= ?)", (cut,))
+            else:
+                d.execute(f"INSERT INTO {t} SELECT * FROM src.{t}")
+        except sqlite3.Error as exc:
+            progress(f"  {t}: pulada ({exc})")
+    d.execute("CREATE TABLE IF NOT EXISTS site_license (chave TEXT PRIMARY KEY, valor TEXT)")
+    d.execute("INSERT OR REPLACE INTO site_license VALUES ('perfil', ?)", ("A" if public else "B",))
+    if public:
+        d.execute("INSERT OR REPLACE INTO site_license VALUES ('fontes', ?)", (",".join(pub),))
+    if "source_state" in tables and not public:
         d.execute("INSERT INTO source_state SELECT * FROM src.source_state WHERE source IN ('cache')")
     d.commit()
     d.execute("DETACH DATABASE src")
@@ -94,7 +128,7 @@ def build(src: Path, out: Path = OUT, years: int = 3, progress=print) -> dict:
     os.replace(tmp, out)
     size = out.stat().st_size
     progress(f"Pronto: {out} · {size / 1e9:.2f} GB · {time.time() - t0:.0f} s (jogos com estatísticas desde {cut})")
-    return {"arquivo": str(out), "bytes": size, "corte": cut}
+    return {"arquivo": str(out), "bytes": size, "corte": cut, "perfil": "A" if public else "B"}
 
 
 def main(argv=None) -> int:
@@ -102,6 +136,7 @@ def main(argv=None) -> int:
     ap.add_argument("--anos", type=int, default=3)
     ap.add_argument("--tamanho", action="store_true", help="só estima, não grava")
     ap.add_argument("--origem", default=None, help="banco de origem (padrão: o do app)")
+    ap.add_argument("--perfil", default="B", choices=["A", "B"], help="A = público (só fontes abertas); B = privado")
     a = ap.parse_args(argv)
     from src.data_hub.db import DEFAULT_DB
 
@@ -115,7 +150,7 @@ def main(argv=None) -> int:
         for t, n in e["linhas"].items():
             print(f"  {t}: {n:,} linhas".replace(",", "."))
         return 0
-    build(src, OUT, a.anos)
+    build(src, OUT, a.anos, profile=a.perfil)
     return 0
 
 

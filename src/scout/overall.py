@@ -831,7 +831,9 @@ def calibrate(u: pd.DataFrame, comps: pd.DataFrame, anchors: Sequence[str] = REF
                              "correlacao_desempenho": round(corr, 3) if np.isfinite(corr) else None, "aceito": bool(ok)})
                 if obj > best_obj:
                     best, best_obj, best_corr = w, obj, corr_full
-    return {"pesos": best, "correcao": best_corr, "grade": grid, "encontrados": found, "tetos": capped, "alvos": tidx}
+    cv = next((g.get("erro_medio_alvos") for g in grid if best and all(g.get(k) == v for k, v in best.items())), None)
+    return {"pesos": best, "correcao": best_corr, "grade": grid, "encontrados": found, "tetos": capped, "alvos": tidx,
+            "erro_cv": cv}
 
 
 def _blend_goalkeeper_attribute_performance(comps: pd.DataFrame, engine: Optional[pd.DataFrame],
@@ -914,8 +916,11 @@ def finalize_overall(u: pd.DataFrame, calibrate_now: bool = True, reference: Opt
         ovr = ladder(s)
     cap = comps["_fam"].map(FAMILY_CAP).fillna(92)
     out["qualidade"] = ovr.clip(upper=cap).clip(upper=minutes_cap(out)).round(0)
+    layers = [("modelo", out["qualidade"].copy())]   # SCOUT-CAL-006: quanto cada camada mexe (auditoria, não muda nota)
     out["qualidade"] = brazil_bump(out.assign(_fam=comps["_fam"]), out["qualidade"])
+    layers.append(("ajuste_brasil", out["qualidade"].copy()))
     out = league_band(out, comps, s)          # rodada 27q: sem valor de mercado → colocação dentro da própria liga
+    layers.append(("faixa_da_liga", out["qualidade"].copy()))
     if "so_base" in out:                     # rodada 22: só jogos de base → fica a ESTIMADA pelo nível de base
         base_only = out["so_base"].fillna(False).astype(bool)
         out.loc[base_only, "qualidade"] = pd.to_numeric(out.loc[base_only, "qualidade_base"], errors="coerce")
@@ -935,14 +940,56 @@ def finalize_overall(u: pd.DataFrame, calibrate_now: bool = True, reference: Opt
         f"overall: reputação ajustada pela idade ({weights.get('wR', 0):.0%}) + desempenho na função "
         f"({weights.get('wP', 0):.0%}) + nota FotMob ajustada pela liga ({weights.get('wT', 0):.0%}) + nível "
         f"({weights.get('wL', 0):.0%}), padronizado por posição e pelos minutos do ano; teto pela minutagem", src)
+    layers.append(("so_base", out["qualidade"].copy()))
     out = youth_quality(out)
+    layers.append(("estimada_pela_base", out["qualidade"].copy()))
     if recompute_potential:
         out = _recompute_potential(out)
     out = anchor_to_references(out, potential=recompute_potential)
+    layers.append(("ancora_referencia", out["qualidade"].copy()))
     out = form_adjust(out)
+    layers.append(("fase_recente", out["qualidade"].copy()))
+    global LAST_LAYER_AUDIT
+    LAST_LAYER_AUDIT = layer_audit(layers)
     if report:
         save_report(out, report)
     return out
+
+
+LAST_LAYER_AUDIT: Dict[str, Any] = {}
+
+
+def layer_audit(layers: Sequence) -> Dict[str, Any]:
+    """SCOUT-CAL-006 — para cada camada depois do modelo: quantos jogadores ela mexeu, quanto subiu/desceu em média e
+    o maior salto. E o erro contra os alvos de referência ANTES e DEPOIS da âncora (a âncora puxa para o alvo; se o
+    erro antes for grande, o modelo precisa de ajuste — a âncora não deve esconder isso). Só mede; nenhuma nota muda."""
+    out: Dict[str, Any] = {"camadas": []}
+    for (_, prev), (name, cur) in zip(layers, layers[1:]):
+        a, b = pd.to_numeric(prev, errors="coerce"), pd.to_numeric(cur, errors="coerce")
+        both = a.notna() & b.notna()
+        diff = (b - a)[both]
+        moved = diff[diff.abs() >= 0.5]
+        out["camadas"].append({
+            "camada": name, "mexeu": int(len(moved)), "subiu": int((moved > 0).sum()), "desceu": int((moved < 0).sum()),
+            "ganhou_nota": int((a.isna() & b.notna()).sum()), "perdeu_nota": int((a.notna() & b.isna()).sum()),
+            "media_quando_mexe": round(float(moved.mean()), 2) if len(moved) else 0.0,
+            "maior_salto": round(float(moved.abs().max()), 1) if len(moved) else 0.0})
+    names = [n for n, _ in layers]
+    if "ancora_referencia" in names:
+        k = names.index("ancora_referencia")
+        out["_antes_ancora"], out["_depois_ancora"] = layers[k - 1][1], layers[k][1]
+    return out
+
+
+def target_errors(u: pd.DataFrame, before: Optional[pd.Series], after: Optional[pd.Series],
+                  idx: Dict[str, int]) -> Dict[str, Optional[float]]:
+    """Erro médio absoluto contra os alvos de referência, antes e depois da âncora, nos MESMOS jogadores."""
+    tg = all_targets()
+    pairs = [(n, i) for n, i in (idx or {}).items() if n in tg and before is not None and i in before.index]
+    eb = [abs(float(before.loc[i]) - tg[n]) for n, i in pairs if pd.notna(before.loc[i]) and pd.notna(after.loc[i])]
+    ea = [abs(float(after.loc[i]) - tg[n]) for n, i in pairs if pd.notna(before.loc[i]) and pd.notna(after.loc[i])]
+    return {"erro_antes_ancora": round(float(np.mean(eb)), 2) if eb else None,
+            "erro_depois_ancora": round(float(np.mean(ea)), 2) if ea else None, "n_alvos_medidos": len(eb)}
 
 
 def form_adjust(u: pd.DataFrame, max_down: float = 3.0, max_up: float = 2.0) -> pd.DataFrame:
@@ -1276,7 +1323,9 @@ def save_report(u: pd.DataFrame, report: Dict[str, Any]) -> None:
         r["diferenca"] = None if r["overall"] is None or r["alvo"] is None else int(r["overall"] - r["alvo"])
         tgt_rows.append(r)
     diffs = [abs(r["diferenca"]) for r in tgt_rows if r["diferenca"] is not None]
-    doc = {"ancoras": LAST_ANCHOR_AUDIT,
+    la = LAST_LAYER_AUDIT or {}
+    errs = target_errors(u, la.get("_antes_ancora"), la.get("_depois_ancora"), report.get("alvos") or {})
+    doc = {"ancoras": LAST_ANCHOR_AUDIT, "camadas": la.get("camadas", []), "erro_cv": report.get("erro_cv"), **errs,
            "pesos": report["pesos"], "correcao": report.get("correcao"), "grade": report["grade"], "craques": rows,
            "tetos": caps, "alvos": tgt_rows, "erro_medio_alvos": round(float(np.mean(diffs)), 2) if diffs else None,
            "distribuicao": dist, "nao_encontrados": missing,

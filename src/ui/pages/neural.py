@@ -492,6 +492,12 @@ def _train_hub(ctx=None) -> None:
 
 def _system_corner(owner: bool) -> None:
     st.caption("Informações de funcionamento do app — não fazem parte da matéria nem do treino.")
+    from src.ui import data_status_view as DSV
+
+    with st.expander("🕒 Os dados estão em dia?", expanded=False):
+        DSV.render_freshness()
+    with st.expander("📜 Fontes e licenças"):
+        DSV.render_licenses()
     with st.expander("⏱️ Velocidade do app", expanded=False):
         _speed_panel()
     with st.expander("❓ Perguntas que caíram no panorama (viram casos de teste)"):

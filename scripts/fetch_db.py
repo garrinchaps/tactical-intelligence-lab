@@ -98,6 +98,14 @@ def ensure_database(
     repo_id: str | None = None,
 ) -> str:
     """Garante a existência do banco sem substituir dados locais sem autorização explícita."""
+    try:                                               # rodada 27x: no SITE vale o pacote (núcleo), nunca os 18 GB
+        from src.tools.baixar_nucleo import ensure_site, site_repo
+
+        if site_repo():
+            ensure_site()
+            return str(configured_db_path())
+    except ImportError:
+        pass
     target = Path(db_path) if db_path is not None else configured_db_path()
     selected_token = token if token is not None else os.getenv("HF_TOKEN")
     selected_repo = repo_id or os.getenv("HF_DATASET_REPO", "garrinchaps/tactical-intelligence-db")

@@ -24,11 +24,28 @@ from src.ingestion.brazil_and_multi_source import (
 from src.metrics.tactical_metrics import TacticalMetricsEngine
 from src.networks.pass_network import PassingNetworkAnalyzer
 from src.metrics.xt_model import ExpectedThreatModel
-from src.machine_learning.clustering import SpatialTacticalClustering
-from src.machine_learning.supervised import PossessionDangerClassifier
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.machine_learning.clustering import SpatialTacticalClustering
+    from src.machine_learning.supervised import PossessionDangerClassifier
 from src.metrics.player_evaluator import PlayerTacticalEvaluator
 from src.tactical_engine.diagnostic_engine import TacticalDiagnosticEngine
 
+
+
+def __getattr__(name):                      # UX-PERF-004a: sklearn/xgboost só quando usados (12 s a frio no Windows)
+    if name == "SpatialTacticalClustering":
+        from src.machine_learning.clustering import SpatialTacticalClustering
+        return SpatialTacticalClustering
+    if name == "PossessionDangerClassifier":
+        from src.machine_learning.supervised import PossessionDangerClassifier
+        return PossessionDangerClassifier
+    raise AttributeError(name)
+
+
+def _lazy(name):
+    return __getattr__(name)
 
 class QueryIntentRouter:
     """
@@ -930,7 +947,7 @@ class TacticalReportBuilder:
         target_team: str,
         match_id: int = 0,
         user_query: str = "",
-        classifier: Optional[PossessionDangerClassifier] = None,
+        classifier: Optional["PossessionDangerClassifier"] = None,
         is_simulation: bool = False,
     ) -> Dict[str, Any]:
         opponents = [
@@ -973,10 +990,10 @@ class TacticalReportBuilder:
             xt_df, opponent_name, until_first_sub=True
         )
         xt_summary = ExpectedThreatModel.compute_team_xt_summary(xt_df, target_team)
-        cluster_turnovers = SpatialTacticalClustering.analyze_turnover_clusters(
+        cluster_turnovers = _lazy('SpatialTacticalClustering').analyze_turnover_clusters(
             xt_df, target_team
         )
-        cluster_recoveries = SpatialTacticalClustering.analyze_recovery_density_dbscan(
+        cluster_recoveries = _lazy('SpatialTacticalClustering').analyze_recovery_density_dbscan(
             xt_df, target_team
         )
         players_df = PlayerTacticalEvaluator.evaluate_team_players(xt_df, target_team)
@@ -1003,7 +1020,7 @@ class TacticalReportBuilder:
 
         ml_pred_summary: Dict[str, Any] = {"status": "NOT_AVAILABLE"}
         if classifier is None:
-            classifier = PossessionDangerClassifier()
+            classifier = _lazy('PossessionDangerClassifier')()
             classifier.load_models()
         if classifier.xgb_model is not None and not df_chains.empty:
             try:
@@ -1063,7 +1080,7 @@ class TacticalReportBuilder:
         target_team: str,
         user_query: str,
         match_id: int = 0,
-        classifier: Optional[PossessionDangerClassifier] = None,
+        classifier: Optional["PossessionDangerClassifier"] = None,
         is_simulation: bool = False,
         prefer_llm: bool = True,
     ) -> str:

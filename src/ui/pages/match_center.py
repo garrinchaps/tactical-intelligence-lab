@@ -11,7 +11,6 @@ import streamlit as st
 from src.ui.components import render_chart
 
 from src.data_hub.boxscore import STAT_LABELS
-from src.machine_learning.clustering import SpatialTacticalClustering
 from src.networks.pass_network import PassingNetworkAnalyzer
 from src.reports.report_builder import BenchmarkDiscrepancyEngine
 from src.tactical_engine.diagnostic_engine import TacticalDiagnosticEngine
@@ -142,7 +141,7 @@ def render_events(ctx: MatchContext) -> None:
         disc = BenchmarkDiscrepancyEngine.generate_plain_language_discrepancy_conclusions(
             df_events=df, phases_metrics=s,
             passing_network=PassingNetworkAnalyzer.build_pass_network(df, team, until_first_sub=True)["graph_metrics"],
-            clustering_data=SpatialTacticalClustering.analyze_turnover_clusters(df, team),
+            clustering_data=__import__('src.machine_learning.clustering', fromlist=['x']).SpatialTacticalClustering.analyze_turnover_clusters(df, team),
             target_team=team, opponent_team=opp)
         cols = st.columns(2)
         for i, text in enumerate(disc.get("plain_language_conclusions", [])):
