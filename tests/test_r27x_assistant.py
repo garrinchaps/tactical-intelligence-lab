@@ -107,3 +107,73 @@ def test_numbers_in_answers_trace_back_to_the_game():
         total += len(items)
         bad += sum(i["classe"] == "NÃO RASTREÁVEL" for i in items)
     assert total > 300 and bad / total < .05, (bad, total)
+
+
+# ---------------------------------------------------------------- crítica cruzada: Barcelona × Barcelona SC
+def _clubs_frame():
+    import pandas as pd
+
+    return pd.DataFrame([
+        {"nome": "Pedri", "clube": "Barcelona", "clube_pais": "Espanha", "idade": 23},
+        {"nome": "Pedri", "clube": "Barcelona SC", "clube_pais": "Equador", "idade": 23},
+        {"nome": "Gavi", "clube": "FC Barcelona", "clube_pais": "Espanha", "idade": 21},
+    ])
+
+
+def test_club_scope_never_crosses_countries():
+    from src.scout import snapshot as S
+
+    f = _clubs_frame()
+    es = S._club_scoped_rows(f, "Barcelona")
+    assert set(es["clube_pais"]) == {"Espanha"} and len(es) == 2         # Barcelona + FC Barcelona (mesmo país)
+    ec = S._club_scoped_rows(f, "Barcelona SC")
+    assert list(ec["clube_pais"]) == ["Equador"]
+    assert S._club_scoped_rows(f, "Barca").empty                           # sem nome exato e dois países: recusa
+
+
+def test_homonym_history_keeps_each_club_separate(tmp_path):
+    import sqlite3
+    from datetime import date
+
+    import pandas as pd
+
+    from src.scout.engine import fill_homonyms_from_club
+
+    db_path = tmp_path / "h.db"
+    c = sqlite3.connect(db_path)
+    c.execute("CREATE TABLE matches (match_id INTEGER, match_date TEXT, competition_name TEXT, home_team_name TEXT, "
+              "away_team_name TEXT)")
+    c.execute("CREATE TABLE match_player_stats (match_id INTEGER, player_name TEXT, team_name TEXT, minutes REAL, "
+              "rating REAL)")
+    today = date.today().isoformat()
+    c.executemany("INSERT INTO matches VALUES (?,?,?,?,?)", [(1, today, "LaLiga", "Barcelona", "X"),
+                                                             (2, today, "LigaPro", "Barcelona SC", "Y")])
+    c.executemany("INSERT INTO match_player_stats VALUES (?,?,?,?,?)", [(1, "Pedri", "Barcelona", 90, 7.5),
+                                                                        (2, "Pedri", "Barcelona SC", 30, 6.0)])
+    c.commit()
+    c.close()
+
+    class DB:
+        def connect(self):
+            return sqlite3.connect(db_path)
+
+    u = pd.DataFrame([{"_core": "pedri", "clube": "Barcelona", "minutos_12m": None, "minutos": None},
+                      {"_core": "pedri", "clube": "Barcelona SC", "minutos_12m": None, "minutos": None}])
+    out = fill_homonyms_from_club(DB(), u)
+    assert list(out["minutos_12m"]) == [90, 30]                           # antes: 120 nos dois (núcleo "barcelona")
+
+
+# ---------------------------------------------------------------- crítica cruzada: jogo só com placar
+def test_score_only_game_declares_the_gap_and_never_invents():
+    g = BM.score_only()
+
+    def ask(q):
+        return _md(B.respond(q, g.meta, None, {}, _game=g), q)
+
+    md = ask("quem teve mais posse?")
+    assert "só tem **o placar e os gols**" in md and "%" not in md
+    assert "2 x 1" in ask("qual foi o placar?")
+    md = ask("Quem teve mais posse, quem finalizou mais e quem venceu?")
+    assert ("não traz" in md or "só tem **o placar e os gols**" in md) and "2 x 1" in md and "%" not in md
+    r = BM.run_broad(verbose=False, games=["placar"])
+    assert r["aprovadas"] == r["total"], [(c["pergunta"], c["falhas"]) for c in r["casos"] if c["falhas"]]

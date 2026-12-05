@@ -1650,6 +1650,10 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
     if m_pref:
         question = m_pref.group(3)
     mem = memory or {}
+    so = _score_only_answer(g, question) if not force_intent else None
+    if so:                                                 # rodada 27x: jogo só com placar → diz o que existe e o que falta
+        return {"markdown": so, "intent": "dados_limites", "confianca": 1.0, "team": g.teams[0], "probs": {},
+                "fidelidade": 1.0, "foco_jogador": mem.get("foco_jogador"), "estat": mem.get("estat")}
     if not force_intent and len((question or "").split()) <= 25 and re.search(
             r"temperatura|\bclima\b|choveu|\bchuva\b|publico (no|do|presente)|público (no|do|presente)|quantos torcedores|"
             r"\brenda\b|bilheteria|horario do jogo|que horas", question or "", flags=re.I):
@@ -1759,6 +1763,34 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
             if fixed != body:
                 r["markdown"] = fixed + (r["markdown"][len(body):] if r["markdown"].startswith(body) else "")
     return r
+
+
+SCORE_OK = re.compile(r"placar|resultado|quem (venceu|ganhou)|\bgols?\b|marcou|marcaram|intervalo|primeiro tempo|"
+                      r"segundo tempo|virada|virou o (jogo|placar)|empat|ganho\b|ganhou|venceu|perdeu|quanto (foi|ficou)|"
+                      r"como terminou|"
+                      r"penalti|expuls|cart|quilomet|velocidade|sprint|temperatura|clima|publico")
+
+
+def _score_only_answer(g: Game, question: str) -> Optional[str]:
+    """Rodada 27x (crítica do ChatGPT: a prova não tinha jogo só com placar). Quando a base tem só placar e gols
+    (sem estatística de time, números por jogador, escalação nem lances), pergunta que precisa desses dados recebe a
+    resposta honesta — o que existe e o que falta — em vez de vazio ou do "não achei" genérico."""
+    p = g.players
+    rich = bool(g.T) or g.has_events or (isinstance(p, pd.DataFrame) and not p.empty) or \
+        (isinstance(g.lineups, pd.DataFrame) and not g.lineups.empty)
+    fq = _fold(question or "")
+    if rich or (SCORE_OK.search(fq) and not re.search(r"merec|justo|azar|sorte|domin|eficien|posse|finaliz|chut", fq)):
+        return None
+    src = (g.meta or {}).get("data_source") or "fonte"
+    goals = [e for e in g.timeline if e.get("type") == "Goal"]
+    md = (f"Este jogo só tem **o placar e os gols** na base ({src}): {g.score()}. Não há estatísticas dos times, "
+          f"números por jogador, escalação nem lances — responder isso seria inventar.")
+    if goals:
+        md += "\n\n**O que existe:**\n" + "\n".join(
+            f"- {int(_f(e.get('minute')) or 0)}' {e.get('player') or 'autor não informado'} ({g.pt(str(e.get('team')))})"
+            for e in goals)
+    return md + ("\n\nSe o jogo tiver estatísticas em outra fonte (FotMob/ESPN), elas aparecem quando a partida for "
+                 "baixada com detalhes.")
 
 
 def split_questions(question: str) -> List[str]:

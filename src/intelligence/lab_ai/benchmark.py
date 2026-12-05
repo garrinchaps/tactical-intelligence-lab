@@ -316,11 +316,26 @@ EXPECT: Dict[str, List[Tuple[str, Optional[str], Optional[str]]]] = {
     "por q o {B} ganho": [("não começa com separador", None, r"\A---")],
 }
 
+SO_LIMIT = re.compile(r"só tem \*\*o placar e os gols\*\*")      # jogo só com placar: o limite declarado basta
 _GENERIC = re.compile(r"não achei (os números específicos|nos dados um alvo exato)|não entendi a pergunta", re.I)
 _DIRTY = re.compile(r"\bNone\b|\bnan\b|\*\*\*\*|Traceback|\{[a-z_]+\}|<sub>|\bNaN\b")
 _PHYS_Q = re.compile(r"quil[oô]metr|\bkm\b|velocidade|sprint|temperatura", re.I)
 _LIMIT = re.compile(r"n[aã]o (é |foi |s[aã]o )?(medid|registrad|dispon|tem|traz|há|existe|temos|tenho|consta|inform)|"
                     r"sem (dado|medi|rastreamento|tracking)|fonte não|não mede|não medimos|não traz", re.I)
+
+
+def score_only():
+    """Rodada 27x (crítica do ChatGPT: a prova só tinha jogo com estatísticas e jogo com lances): jogo SÓ COM PLACAR e
+    autores dos gols — sem estatística de time, sem números por jogador, sem escalação. FIXTURE DE TESTE."""
+    from src.intelligence.lab_ai.reasoning import Game
+
+    A, B = "Time Casa", "Time Fora"
+    tl = [{"minute": 12, "team": A, "player": "Atacante Casa", "type": "Goal"},
+          {"minute": 77, "team": B, "player": "Atacante Fora", "type": "Goal"},
+          {"minute": 88, "team": A, "player": "Meia Casa", "type": "Goal"}]
+    return Game(home=A, away=B, hs=2, as_=1, meta={"data_source": "openfootball", "home_team_name": A,
+                                                   "away_team_name": B, "competition_name": "Liga (fixture só placar)"},
+                T={}, pct={}, players=pd.DataFrame(), timeline=tl, shots=pd.DataFrame(), lineups=pd.DataFrame())
 
 
 def _wc_final():
@@ -380,10 +395,10 @@ def run_broad(verbose: bool = True, games: Optional[List[str]] = None) -> Dict[s
     from src.intelligence.lab_ai.clean import clean
 
     out = []
-    games = games or ["box", "lances"]
+    games = games or ["box", "lances", "placar"]
     for kind in games:
-        if kind == "box":
-            g = atletico_boca()
+        if kind in ("box", "placar"):
+            g = atletico_boca() if kind == "box" else score_only()
             A, Bn = g.home, g.away
 
             def ask(q, _g=g):
@@ -397,7 +412,7 @@ def run_broad(verbose: bool = True, games: Optional[List[str]] = None) -> Dict[s
                 return B.respond(q, _m, _d, {}, pt=lambda t: pt.get(t, t))
         ask("quem venceu?")                                   # aquece
         for cat, tpl in BROAD:
-            q = tpl.format(A=A if kind == "box" else "França", B=Bn)
+            q = tpl.format(A="França" if kind == "lances" else A, B=Bn)
             t0 = _t.perf_counter()
             try:
                 r = ask(q)
@@ -406,8 +421,9 @@ def run_broad(verbose: bool = True, games: Optional[List[str]] = None) -> Dict[s
             except Exception as e:                           # noqa: BLE001
                 r, md, err = None, "", f"{type(e).__name__}: {e}"
             dt = _t.perf_counter() - t0
-            teams = [A if kind == "box" else "França", Bn]
-            fails = [err] if err else check_broad(cat, q, md, teams, dt) + check_expect(tpl, md, teams[0], teams[1])
+            teams = ["França" if kind == "lances" else A, Bn]
+            fails = [err] if err else check_broad(cat, q, md, teams, dt) + \
+                ([] if kind == "placar" and SO_LIMIT.search(md or "") else check_expect(tpl, md, teams[0], teams[1]))
             out.append({"jogo": kind, "categoria": cat, "pergunta": q, "intencao": (r or {}).get("intent"),
                         "falhas": fails, "segundos": round(dt, 3), "resposta": md})
             if verbose and fails:

@@ -182,7 +182,12 @@ def h_metric_compare(g: Game, q: str, team: str, memory) -> Optional[str]:
     if not lines:
         cited = teams_in_order(g, q)
         who = (" (nem do " + " nem do ".join(g.pt(t) for t in cited) + ")") if cited else ""
-        return ("Esta fonte não traz " + " nem ".join(missing) + f" para este jogo{who} — não há número para comparar.")
+        out = "Esta fonte não traz " + " nem ".join(missing) + f" para este jogo{who} — não há número para comparar."
+        if re.search(r"quem (venceu|ganhou)(?! mais)|\bplacar\b|\bresultado\b", fq):   # o resultado a fonte tem
+            hs, as_ = int(g.hs or 0), int(g.as_ or 0)
+            won = a if hs > as_ else b if as_ > hs else None
+            out += f"\n\nO resultado: {g.pt(a)} {hs} x {as_} {g.pt(b)}" + (f" — vitória do {g.pt(won)}." if won else " — empate.")
+        return out
     keys = [k for k, *_ in req]
     if "shots_total" in keys and "shots_on_target" not in keys and _pair(g, "shots_on_target"):
         lines.append(_line(g, "shots_on_target", "finalizações no alvo (contexto)"))
