@@ -90,3 +90,12 @@ data/processed/goal_base.pkl
 data/processed/sem_dados.csv
 data/processed/*.tmp
 docs/SEM_DADOS.md
+
+# rodada 27x (auditoria multi-IA): rede de segurança para bancos e registros locais em qualquer pasta
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+data/erros_tela.log
