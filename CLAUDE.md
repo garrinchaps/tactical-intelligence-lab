@@ -1316,6 +1316,17 @@ Rodada 27w (02/12/2026, 699 testes verdes) — VERSÃO FINAL do Assistente (rela
 - Provas (base de dev): Croácia × Brasil 92,6% → 99,3% respondidas (5/5 fatos); seminário 32 específicas e 27/27 fatos;
   baterias 8 (48/48, 0,905) e 9 (25/25, 0,94) iguais; mediana 0,003 s por pergunta.
 
+Rodada 27x (05/12/2026, 704 testes verdes) — auditoria conjunta multi-IA (Claude), relatório docs/AUDITORIA_CLAUDE_2026-12-05.md:
+- O documento da Mesa Multi-IA (Google Docs) não abriu daqui (401); auditoria feita no repositório e no GitHub.
+- PR #28 (ChatGPT, guard com evidência vazia): princípio certo, mas oculta a frase principal da AJUDA do Assistente
+  (texto fixo com "entre 30 e 45"); correção proposta na revisão do PR (pular `LOCAL_SCOPE_GUARD`, status "sem_evidencia").
+- ✅ Segurança: app só no próprio PC (`.streamlit/config.toml` `address = "127.0.0.1"`; antes alguém na mesma rede
+  forjava `Host: localhost` e virava dono); túneis do `apresentar.ps1` em 127.0.0.1; trava de senha NO SERVIDOR
+  (`accounts.throttle_*`, tabela `tentativas` em data/contas.db: 5 erros → 1 min, dobra até 15 min; antes recarregar
+  zerava); `.gitignore` com `*.db`/`*.sqlite*`/`data/erros_tela.log` em qualquer pasta.
+- Linhagens: PRs #23/#25/#26 partem de `recovery/til-cloud-full-2026-11-25` (separado na 27j) — juntar sem cuidado apaga
+  trabalho de um dos lados; PRs #1–#7 antigos e encadeados (decisão do responsável).
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial
