@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (861 testes verdes na rodada 28f).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (866 testes verdes na rodada 28g).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -107,7 +107,9 @@ viram média. Coordenadas no padrão StatsBomb 120×80, ataque para a direita.
   `bra.supercopa`, `kor.1`; Série C 2026 vazia. Comandos: `--only espn_temporada` (resultados + próximos jogos,
   ~1 pedido por liga/ano), `--only espn_resumos --limite N` (estatísticas + escalações + números por jogador, ~1 s
   cada, Brasil e Europa principal primeiro, continua de onde parou), `--only espn_elencos` (elenco atual + lesões).
-  A ESPN agora vem LIGADA por padrão (ENABLE_ESPN_PUBLIC_FEED=false desliga).
+  A ESPN agora vem LIGADA por padrão (ENABLE_ESPN_PUBLIC_FEED=false desliga). Rodada 28g: a NARRAÇÃO de cada jogo
+  (`commentary` do resumo) vira números por jogador e mapa de chutes aproximado (`--only espn_narracao --limite N`
+  completa jogos já baixados).
 - Understat: deu 0 partidas porque o SITE ESTÁ FORA DO AR ("We will come back soon", conferido em 16/11/2026) — não é
   defeito do PC nem do conector.
 - **FotMob (rodada 5; desde 12/2026 responde HTTP 401 a tudo — API fechada, não contornar)**: JSON público do site (`/api/data/leagues`, `/api/data/matchDetails`), sem chave. ~100
@@ -1467,6 +1469,19 @@ Rodada 28f (06/12/2026, 861 testes verdes) — site caía ~40 s depois de abrir 
   jogo sem a seção da rede neural; rótulos "da IA" trocados por nomes de futebol; nota de rodapé no menu ⚙️.
 - Rankings mantidos: a página só carrega quando aberta (tirar não diminui o peso da abertura).
 - Não verificável daqui: a memória real no Streamlit Cloud com a base de 1.000 MB e o Scout refeito no GitHub Actions.
+
+Rodada 28g (06/12/2026, 866 testes verdes) — "jogo de hoje (final da Copa do Brasil) só vai ter placar?":
+- Resposta honesta: não — a ESPN já trazia estatísticas do time (posse, chutes, passes, desarmes, interceptações, cortes,
+  faltas, escanteios, defesas…), escalação com posição e números por jogador (gols, assistências, chutes, faltas, cartões,
+  defesas). Faltam xG, nota e desarmes/passes POR JOGADOR (a ESPN não publica; FotMob fechada).
+- ✅ `src/data_hub/sources/espn_commentary.py`: lê a narração lance a lance (formato Opta, em inglês) → por jogador:
+  chances criadas, cruzamentos/enfiadas que viraram chute, chutes dentro/fora da área, de cabeça, bloqueados, na trave,
+  faltas sofridas, pênaltis sofridos/cometidos, impedimentos, escanteios cedidos; mapa de chutes com posição APROXIMADA
+  (centro da zona narrada) em `match_shots` com `source='espn_narracao'` e xg vazio. Nunca sobrescreve chave oficial da
+  ESPN; jogo com chutes de outra fonte não ganha os da narração. `parse_summary` já usa em todo resumo novo;
+  `EspnProvider.fetch_narrations` completa os antigos (`source_state_narr`, não repete). Robô diário roda
+  `--only espn_narracao`. Mapa da página do jogo: "posição aproximada, sem xG" (hover "xG não medido", nunca 0,00).
+- Fonte paga até R$ 30/mês com números por jogador: nenhuma (API-Football Pro ≈ US$ 19 ≈ R$ 105; Sportmonks mais caro).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

@@ -354,8 +354,11 @@ def shot_map(shots: pd.DataFrame, home: str, title: str) -> go.Figure:
         goal = s["resultado"].isin(["gol"])
         fig.add_trace(go.Scatter(
             x=x, y=y, mode="markers", name=str(s["equipe"].iloc[0]),
-            marker=dict(size=8 + 40 * s["xg"].clip(0, 1), color=color, line=dict(color=P["text"], width=goal.map({True: 2.5, False: 0.5})),
+            # rodada 28g: chute da narração (ESPN) não tem xG — tamanho fixo e "xG não medido" (nunca 0,00)
+            marker=dict(size=8 + 40 * pd.to_numeric(s["xg"], errors="coerce").fillna(0.12).clip(0, 1), color=color, line=dict(color=P["text"], width=goal.map({True: 2.5, False: 0.5})),
                         symbol=["star" if g else "circle" for g in goal], opacity=0.85),
-            hovertext=[f"{r.minuto}' {r.jogador} — {r.resultado}, xG {r.xg:.2f} ({r.situacao})" for r in s.itertuples()],
+            hovertext=[f"{r.minuto}' {r.jogador} — {r.resultado}, "
+                       + (f"xG {r.xg:.2f}" if pd.notna(r.xg) else "xG não medido") + f" ({r.situacao})"
+                       for r in s.itertuples()],
             hoverinfo="text"))
     return fig

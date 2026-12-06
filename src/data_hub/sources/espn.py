@@ -174,6 +174,13 @@ class EspnProvider:
                 "player_name": parts[0] if parts else "", "related_player": parts[1] if len(parts) > 1 else "",
                 "event_type": ((ke.get("type") or {}).get("text") or ""), "detail": ke.get("text") or "",
             })
+        # rodada 28g: narração lance a lance → chances criadas, chutes por zona, faltas sofridas… e mapa de chutes
+        if summary.get("commentary"):
+            from src.data_hub.sources import espn_commentary as NARR
+
+            narr = NARR.parse(summary.get("commentary") or [], (record["home_team_name"], record["away_team_name"]))
+            box["player_stats"] = NARR.merge_player_stats(box["player_stats"], narr["players"])
+            box["shots"] = narr["shots"]
         record["data_level"] = DataLevel.BOXSCORE if (box["team_stats"] or box["lineups"]) else DataLevel.RESULT
         return record, box
 
@@ -383,6 +390,78 @@ class EspnProvider:
             say(f"  {LEAGUE_NAMES.get(lg, lg)}: elencos atualizados")
         return tot
 
+    def _save_narration(self, match_id: int, box: Dict[str, Any]) -> int:
+        if not box.get("shots"):
+            return 0
+        from src.data_hub.sources import espn_commentary as NARR
+
+        with self.db.connect() as conn:
+            n = NARR.save_shots(conn, int(match_id), box["shots"])
+            conn.commit()
+        return n
+
+    def fetch_narrations(self, limit: int = 500, since: Optional[str] = None, progress=None) -> Dict[str, int]:
+        """Rodada 28g: jogos da ESPN já baixados ANTES da leitura da narração (têm estatísticas, não têm o mapa de
+        chutes da narração): pede o resumo de novo e completa SÓ os números da narração e o mapa de chutes. Ordem:
+        Brasil e Europa principal primeiro, do mais recente para o mais antigo; continua de onde parou."""
+        import json as _json
+
+        from src.data_hub.sources import espn_commentary as NARR
+
+        say = progress or (lambda m: None)
+        since = since or f"{date.today().year - 1}-01-01"
+        leagues = SUMMARY_PRIORITY
+        ph = ",".join("?" * len(leagues))
+        with self.db.connect() as conn:
+            conn.execute(NARR._SHOTS_DDL)
+            todo = conn.execute(
+                f"SELECT m.match_id, json_extract(m.extra_json, '$.espn_league') AS lg, m.match_date, "
+                f"m.home_team_name, m.away_team_name FROM matches m "
+                f"WHERE m.data_source = 'espn' AND m.home_score IS NOT NULL AND m.match_date >= ? "
+                f"AND json_extract(m.extra_json, '$.espn_league') IN ({ph}) "
+                f"AND m.match_id IN (SELECT DISTINCT match_id FROM match_team_stats) "
+                f"AND m.match_id NOT IN (SELECT DISTINCT match_id FROM match_shots) "
+                f"AND m.match_id NOT IN (SELECT match_id FROM source_state_narr) ORDER BY m.match_date DESC"
+                if self._narr_table(conn) else "SELECT 1 WHERE 0", [since, *leagues]).fetchall()
+        rank = {lg: i for i, lg in enumerate(leagues)}
+        todo.sort(key=lambda r: (rank.get(r[1], 99), -int(str(r[2] or "0").replace("-", "")[:8] or 0)))
+        tot = {"narracoes": 0, "sem_narracao": 0, "errors": 0, "pendentes": max(len(todo) - limit, 0)}
+        for i, (mid, lg, d, home, away) in enumerate(todo[:limit], 1):
+            try:
+                s = self._get(f"{BASE}/{lg}/summary", {"event": int(mid) - 500_000_000}, max_age_s=None)
+                narr = NARR.parse(s.get("commentary") or [], (home, away))
+                with self.db.connect() as conn:
+                    if narr["shots"] or narr["players"]:
+                        for (team, name), vals in narr["players"].items():
+                            row = conn.execute("SELECT stats_json FROM match_player_stats WHERE match_id = ? AND "
+                                               "team_name = ? AND player_name = ?", (mid, team, name)).fetchone()
+                            st = _json.loads(row[0] or "{}") if row else {}
+                            st.update({k: v for k, v in vals.items() if k not in st})
+                            if row:
+                                conn.execute("UPDATE match_player_stats SET stats_json = ? WHERE match_id = ? AND "
+                                             "team_name = ? AND player_name = ?", (_json.dumps(st), mid, team, name))
+                            else:
+                                conn.execute("INSERT OR IGNORE INTO match_player_stats VALUES (?,?,?,?,?,?,?)",
+                                             (mid, team, name, "", None, None, _json.dumps(st)))
+                        NARR.save_shots(conn, int(mid), narr["shots"])
+                        tot["narracoes"] += 1
+                    else:
+                        tot["sem_narracao"] += 1
+                    conn.execute("INSERT OR REPLACE INTO source_state_narr VALUES (?, ?)", (mid, date.today().isoformat()))
+                    conn.commit()
+            except Exception as exc:
+                tot["errors"] += 1
+                say(f"  espn narração {mid}: {exc}")
+            if i % 50 == 0:
+                say(f"  narrações: {i}/{min(limit, len(todo))}")
+        say(f"  narrações lidas: {tot['narracoes']} · sem narração: {tot['sem_narracao']} · ainda faltam {tot['pendentes']}")
+        return tot
+
+    @staticmethod
+    def _narr_table(conn) -> bool:
+        conn.execute("CREATE TABLE IF NOT EXISTS source_state_narr (match_id INTEGER PRIMARY KEY, tentado_em TEXT)")
+        return True
+
     def ingest_event(self, internal_match_id: int) -> Dict[str, Any]:
         from src.data_hub import sync_policy as P
 
@@ -399,6 +478,7 @@ class EspnProvider:
         record, box = self.parse_summary(summary, league, event_id)
         self.db.upsert_matches([record])
         self.db.save_boxscore(record["match_id"], box)
+        self._save_narration(record["match_id"], box)
         if record.get("status") == "FT" and (box["team_stats"] or box["lineups"]):
             P.freeze(self.db, [record["match_id"]])                 # consolidação final feita: congela
         return record

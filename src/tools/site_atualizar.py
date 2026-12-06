@@ -144,6 +144,8 @@ def main(argv=None) -> int:
     sync = ["-m", "src.data_hub.sync", "--only"]
     _run(sync + ["espn_temporada"], "ESPN: resultados e próximos jogos do ano", 30)
     _run(sync + ["espn_resumos", "--limite", str(a.resumos)], "ESPN: estatísticas, escalações e números por jogador", 90)
+    # rodada 28g: narração dos jogos baixados antes (chances criadas, chutes por zona, faltas sofridas, mapa de chutes)
+    _run(sync + ["espn_narracao", "--limite", str(a.resumos)], "ESPN: narração lance a lance dos jogos anteriores", 90)
     if a.semanal or time.gmtime().tm_wday == 0:
         _run(sync + ["espn_elencos"], "ESPN: elencos atuais e lesões (semanal)", 40)
         _run(sync + ["transfermarkt"], "Transfermarkt: valores, clubes e transferências (semanal)", 40)
