@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (874 testes verdes na rodada 28h).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (876 testes verdes na rodada 28h-b).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1503,6 +1503,15 @@ Rodada 28h (06/12/2026, 874 testes verdes) — "a ESPN tem tudo no player stats 
 - ✅ Bug da 28g: a narração gravava o nome longo do clube ("Atlético Mineiro") → o mesmo jogador em 2 linhas.
   `espn_commentary.team_resolver` (palavras em comum) + `EspnProvider.fix_narration_teams` junta o que já foi gravado.
 - Sem dado na ESPN: recuperações lance a lance (só o total), pressões, dados físicos.
+
+Rodada 28h-b (06/12/2026, 876 testes verdes; SÓ no branch de trabalho, `main` continua no 28h — regra da Mesa para a
+missão do ChatGPT: revisão cruzada antes de juntar) — ASSIST-ENTITY-IDENTITY-001 (P0 da Mesa):
+- Causa: `event_cleaner` encurtava o nome de registro do StatsBomb ("Damián Emiliano Martínez" → "Damián Martínez");
+  o nome conhecido (`player_nickname`) fica nas ESCALAÇÕES, que não eram lidas. Agora `statsbomb.nicknames(match_id)`
+  (arquivo pequeno `statsbomb_apelidos_demo.json` para os 3 jogos do pacote, cópia local ou escalação pública com
+  cache) vale antes do encurtador, inclusive para lances já gravados no banco. "Dibu Martínez" (apelido) virou
+  "Emiliano Martínez" (súmula da FIFA). Testes antigos esperavam o nome errado ("Damián Martínez", "Randal Muani"):
+  agora "Emiliano Martínez" e "Randal Kolo" (nome publicado pelo StatsBomb). Teste novo falha no pai e passa.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
