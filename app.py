@@ -197,7 +197,9 @@ def top_bar(focused: bool = False) -> None:
         col.page_link(page, label=t(page.title), icon=page.icon, width="stretch")
     with cols[-1].popover(t("⚙️ Bastidores"), width="stretch"):
         st.caption(t("Como tudo foi feito — separado do programa."))
-        for page in BACKSTAGE:
+        from src.ui import ai_visibility as _aiv          # rodada 28f: telas de IA/ML escondidas (nota no fim)
+
+        for page in _aiv.menu_pages(BACKSTAGE):
             st.page_link(page, label=t(page.title), icon=page.icon)
         from src.ui import gate as _gate                 # rodada 21: quem entrou pelo link vê a conta e pode sair
 
@@ -222,6 +224,11 @@ def top_bar(focused: bool = False) -> None:
             fm = autosync.fotmob_status()
             if fm:
                 st.caption(fm)
+        except Exception:
+            pass
+        try:
+            if not _aiv.show_ai():
+                st.caption(_aiv.FOOTNOTE)
         except Exception:
             pass
         _refresh_results_button()

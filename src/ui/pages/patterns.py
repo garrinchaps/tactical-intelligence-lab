@@ -57,10 +57,10 @@ def _ai_reading(ctx, team: str) -> None:
 
     meta = {**(ctx.bundle.meta or {}), "match_id": ctx.match_id, "data_source": ctx.bundle.source}
     try:
-        with st.spinner("A IA do laboratório está lendo o jogo…"):
+        with st.spinner("Lendo o jogo…"):
             r = _reading(int(ctx.match_id), team, get_service().db.team_version([team]), meta, ctx.bundle.boxscore)
     except Exception as exc:
-        st.caption(f"A leitura da IA não pôde ser montada ({exc}).")
+        st.caption(f"A leitura do jogo não pôde ser montada ({exc}).")
         return
     if not r.get("blocos") and not r.get("fases"):
         return

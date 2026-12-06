@@ -180,6 +180,13 @@ def _reuse_enabled(path: Path) -> bool:
 # clique, levando junto os 64 MB de páginas do banco já lidas (e reabrir custa 10–30 ms no Windows). Agora as
 # conexões livres ficam num pequeno estoque compartilhado; cada uma é usada por UMA thread de cada vez. Dentro da
 # mesma thread, `with db.connect()` aninhado continua usando a MESMA conexão (mesmo comportamento de antes).
+def light_memory() -> bool:
+    """Rodada 28f: no site (Streamlit Community Cloud, ~2,7 GB para tudo) as conexões gastam pouca memória."""
+    if os.getenv("GITHUB_ACTIONS"):                # o robô diário tem 16 GB: monta o Scout sem economia
+        return False
+    return bool(os.getenv("TIL_SITE_REPO") or os.getenv("TIL_SITE") or os.getenv("TIL_POUCA_MEMORIA"))
+
+
 _POOL_LOCK = __import__("threading").Lock()
 _POOL: dict = {}
 POOL_MAX = 6
@@ -223,7 +230,7 @@ def _release_conn(db: "DataHubDB") -> None:
             pass
     with _POOL_LOCK:
         free = _POOL.setdefault(key, [])
-        if len(free) < POOL_MAX:
+        if len(free) < (2 if light_memory() else POOL_MAX):
             free.append(conn)
             return
     try:
@@ -424,10 +431,13 @@ class DataHubDB:
         conn.execute("PRAGMA busy_timeout = 60000;")
         # leitura e escrita ao mesmo tempo (a atualização automática grava enquanto a interface lê). Rodada 25c: um
         # ajuste que falha por banco ocupado não derruba mais a conexão inteira.
+        light = light_memory()
         for pragma in ("PRAGMA foreign_keys = ON;", "PRAGMA synchronous = NORMAL;",
-                       "PRAGMA cache_size = -64000;",            # 64 MB de cache por conexão (o PC tem 16 GB)
-                       "PRAGMA temp_store = MEMORY;",
-                       "PRAGMA mmap_size = 268435456;",          # 256 MB mapeados: leituras grandes sem copiar
+                       # 64 MB de cache por conexão (o PC tem 16 GB); no site (2,7 GB para tudo) 8 MB — rodada 28f
+                       "PRAGMA cache_size = -8000;" if light else "PRAGMA cache_size = -64000;",
+                       "PRAGMA temp_store = FILE;" if light else "PRAGMA temp_store = MEMORY;",
+                       # 256 MB mapeados no PC (leituras grandes sem copiar); no site nada mapeado
+                       "PRAGMA mmap_size = 0;" if light else "PRAGMA mmap_size = 268435456;",
                        "PRAGMA journal_size_limit = 67108864;"):  # rodada 11: o arquivo de escrita volta a ≤ 64 MB
             try:
                 conn.execute(pragma)

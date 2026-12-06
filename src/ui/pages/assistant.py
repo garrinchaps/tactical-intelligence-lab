@@ -21,7 +21,7 @@ EXAMPLES = [
     "Na final da Copa de 2022 entre Argentina e França, quem fez os gols?",
     "Argentina x França 2022: qual tática a França deveria usar para evitar a derrota?",
     "Brasil x Inglaterra 1970: o que o Brasil fez para ganhar?",
-    "Quem mais criou perigo nesta partida, segundo a rede neural?",
+    "Quem mais criou perigo nesta partida?",
     "Como anular o principal criador do adversário?",
     "Como foi a transição defensiva depois do minuto 60?",
 ]
@@ -38,6 +38,14 @@ def _index(version: str, levels="EVENTS|BOXSCORE", only_real: bool = True):
 def _chat_text(value: Any) -> str:
     """Remove apenas marcação HTML de subscrito; o texto útil permanece legível."""
     return re.sub(r"</?sub\b[^>]*>", "", str(value or ""), flags=re.I)
+
+
+def _hidden_toggle(label, value=False, key=None, **_kw):
+    """Rodada 28f: opção de IA escondida — mantém o valor padrão sem mostrar o interruptor."""
+    if key is not None:
+        st.session_state.setdefault(key, value)
+        return st.session_state[key]
+    return value
 
 
 @st.fragment
@@ -347,7 +355,7 @@ def _mentioned(res) -> dict:
 WELCOME = [
     ("🎯", "Cite o jogo na pergunta", "“Flamengo x Palmeiras 2025: quem finalizou mais?” — o jogo é localizado sozinho."),
     ("📊", "Só números conferidos", "Cada número é checado contra os dados do jogo; frase com número sem origem é cortada."),
-    ("🧠", "IA do laboratório", "Nossa IA escolhe os números que importam e escreve a análise — e aprende com o seu 👍/👎."),
+    ("🧠", "Leitura tática", "Escolhe os números que importam para a pergunta e escreve a análise em linguagem de futebol."),
 ]
 
 
@@ -390,18 +398,25 @@ def render(current_context, match_bar) -> None:
 
         _nav.open_view("treino")
 
-    if st.button("🎓 Ajudar a treinar a IA (avaliar respostas, dizer o que faltou)", key="as_go_train"):
+    from src.ui.ai_visibility import show_ai          # rodada 28f: partes de IA só com TIL_MOSTRAR_IA=1
+
+    _ai = show_ai()
+    if _ai and st.button("🎓 Ajudar a treinar a IA (avaliar respostas, dizer o que faltou)", key="as_go_train"):
         _go_train()
     with st.expander("Opções do assistente"):
-        st.toggle("🧠 IA do laboratório (nossa, aprende com o seu 👍/👎)", value=True, key="lab_ai_on",
+        (st.toggle if _ai else _hidden_toggle)("🧠 IA do laboratório (nossa, aprende com o seu 👍/👎)", value=True, key="lab_ai_on",
                   help="Escolhe os números que importam para a pergunta com uma rede treinada pelas suas avaliações e "
                        "escreve a análise. Desligada, responde só o analista clássico.")
         st.toggle("🔒 Manter o jogo da conversa (só troca se eu citar outro jogo com “x”, placar ou ano)", value=True,
                   key="as_lock_match", help="Evita que uma pergunta como “no último minuto o Atlético…” leve para outro "
                                             "jogo do Atlético. Para trocar: cite os dois times com x/contra e o ano, "
                                             "diga “trocar de jogo”, ou use o botão abaixo.")
-        st.toggle("✍️ Mostrar o texto livre da IA generativa (não conferido)", value=False, key="as_show_generated")
-        use_llm = st.toggle("Redigir com Gemini (precisa de GEMINI_API_KEY no .env)", value=False)
+        if _ai:
+            st.toggle("✍️ Mostrar o texto livre da IA generativa (não conferido)", value=False, key="as_show_generated")
+            use_llm = st.toggle("Redigir com Gemini (precisa de GEMINI_API_KEY no .env)", value=False)
+        else:
+            st.session_state["as_show_generated"] = False
+            use_llm = False
         if st.button("Limpar conversa"):
             st.session_state["chat_history"] = []
         if st.button("🔄 Trocar de jogo (limpa a conversa e solta o jogo)"):
@@ -440,7 +455,7 @@ def render(current_context, match_bar) -> None:
             gs = h.get("guard")
             if gs in ("falhou", "sem_evidencia"):       # rodada 27v: o selo só aparece quando é preciso desconfiar
                 st.caption({"conferido": "🔒 Números conferidos pelo verificador contra os dados da partida.",
-                            "motor": "📐 Números calculados direto dos dados do jogo pela IA do laboratório.",
+                            "motor": "📐 Números calculados direto dos dados do jogo.",
                             "sem_evidencia": "ℹ️ Esta resposta não tem dados da partida por trás; números sem "
                                              "origem foram retirados do texto.",
                             "falhou": "⚠️ A conferência automática dos números falhou nesta resposta — confira os "
@@ -451,7 +466,7 @@ def render(current_context, match_bar) -> None:
                     st.caption("Escrito palavra por palavra pela nossa rede, sobre os temas desta resposta. Ela não gera "
                                "números nem nomes e NÃO é análise conferida: os fatos são os da resposta acima.")
             learning_id = h.get("learning_id")
-            if h.get("brain"):
+            if h.get("brain") and _ai:
                 _intent_box(hi, h["brain"], str(h.get("q") or h.get("question") or ""))
             if learning_id and learning_id not in reviewed:
                 _feedback_box(learning_id, str(h.get("engine") or h.get("intent") or "resposta")[:60],

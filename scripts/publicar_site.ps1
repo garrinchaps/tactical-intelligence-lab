@@ -7,6 +7,7 @@
 #   .\scripts\publicar_site.ps1 -SoEnviar    # não monta de novo: envia o pacote que já ficou pronto
 #   .\scripts\publicar_site.ps1 -Conferir    # só confere se o token pode gravar no dataset (segundos)
 #   .\scripts\publicar_site.ps1 -Anos 2      # base menor (estatísticas dos últimos 2 anos)
+#   .\scripts\publicar_site.ps1 -MaxMB 800   # teto da base no site (padrão 1000 MB: o plano grátis não aguenta 3 GB)
 #   .\scripts\publicar_site.ps1 -Perfil A -Repo <dataset>   # site PÚBLICO: só fontes de licença aberta
 param(
     [switch]$SoBase,
@@ -14,6 +15,7 @@ param(
     [switch]$Conferir,
     [ValidateSet("A", "B")][string]$Perfil = "B",
     [int]$Anos = 3,
+    [int]$MaxMB = 1000,
     [string]$Repo = "garrinchaps/tactical-intelligence-db"
 )
 $ErrorActionPreference = "Stop"
@@ -54,7 +56,7 @@ if ($Conferir) {
     Write-Host "1/2 Esperando o banco ficar livre (feche o app se estiver aberto)..."
     python -m src.tools.esperar_banco
     Write-Host "2/2 Montando e enviando o pacote do site (pode levar alguns minutos)..."
-    $args_ = @("-m", "src.tools.site_pacote", "--enviar", "--anos", "$Anos", "--repo", $Repo, "--perfil", $Perfil)
+    $args_ = @("-m", "src.tools.site_pacote", "--enviar", "--anos", "$Anos", "--max-mb", "$MaxMB", "--repo", $Repo, "--perfil", $Perfil)
     if ($SoBase) { $args_ += "--so-base" }
 }
 python @args_

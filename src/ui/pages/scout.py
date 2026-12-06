@@ -1078,7 +1078,7 @@ def _player_card(player, roster, team, idx, plan_key, rejected_key):
     _card_actions(player, plan_key, team, name, idx, rejected_key)
     _vote_box(team, name, idx, player.get("votos_scout"),
               _display_text(player.get("papel_alvo"), _display_text(player.get("papel"), "sugestao")))
-    with st.expander("Ver dossiê completo da IA"):
+    with st.expander("Ver dossiê completo"):
         _dossier(player, roster)
 
 
@@ -1377,7 +1377,7 @@ def render(_ctx=None):
                                 format_func=_role, key="scout_need_pick")
         needs = [{"papel": r, "urgencia": urg.get(r, 50), "motivo": "posição escolhida por você"} for r in picked]
     def _compute_ranked() -> pd.DataFrame:
-        # rodada 28: o ranking da IA só é calculado quando a aba "IA · Top 5" está aberta (antes rodava em todo clique,
+        # rodada 28: o ranking da IA só é calculado quando a aba "Top 5 sugeridos" está aberta (antes rodava em todo clique,
         # até no Diagnóstico e na Busca manual)
         with st.spinner("Classificando qualidade, realismo, encaixe e sinergia..."):
             r = _rank_candidates(version, team, country, competition, next_season,
@@ -1390,7 +1390,7 @@ def render(_ctx=None):
 
     # rodada 13: abas com estado (key) — "Adicionar ao plano" não joga mais o usuário de volta para a 1ª aba, e a
     # barra do plano mostra na hora quem já entrou, com atalho para o Planejamento
-    tab_names = ["IA · Top 5", "Diagnóstico", "Busca manual", "Joias U23", "Planejamento"]
+    tab_names = ["Top 5 sugeridos", "Diagnóstico", "Busca manual", "Joias U23", "Planejamento"]
     plan_now = st.session_state.get(plan_key) or []
     if plan_now:
         pa, pb = st.columns([5, 1.3])
@@ -1399,7 +1399,7 @@ def render(_ctx=None):
                     + html.escape(", ".join(str(p.get("nome")) for p in plan_now)) + '</div>', unsafe_allow_html=True)
         pb.button("Ver planejamento →", key="scout_go_plan", width="stretch",
                   on_click=lambda: st.session_state.__setitem__("scout_tabs", "Planejamento"))
-    tabs = st.tabs(tab_names, key="scout_tabs", default="IA · Top 5", on_change="rerun")
+    tabs = st.tabs(tab_names, key="scout_tabs", default="Top 5 sugeridos", on_change="rerun")
     with tabs[0]:
         if tabs[0].open is not False:          # rodada 21: só a aba aberta é montada
             ranked = _compute_ranked()
@@ -1825,7 +1825,7 @@ def render(_ctx=None):
                 if remove!="—" and st.button("Remover jogador",key="scout_remove_button"):
                     st.session_state[plan_key]=[p for p in plan if p.get("nome")!=remove]; st.rerun()
             else:
-                st.caption("Adicione um atleta pela IA, pelos filtros ou pelo radar de joias.")
+                st.caption("Adicione um atleta pelas sugestões, pelos filtros ou pelo radar de joias.")
             formations=list(E.FORMATIONS)
             default_form=formations.index("4-3-3") if "4-3-3" in formations else 0
             formation=st.selectbox("Formação",formations,index=default_form,key="scout_formation")

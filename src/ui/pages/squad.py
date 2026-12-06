@@ -1006,7 +1006,7 @@ def _brain_buttons(module: str, kind: str, key: str, ctx_info: Dict[str, Any]) -
     info = {k: ctx_info.get(k) for k in ("titulo", "atacante", "defensor", "nivel")}
     if a.button("👍", key=f"{key}_up", help="Análise útil — a IA passa a valorizar este tipo"):
         LB.feedback(module, kind, True, info)
-        st.toast("Obrigado! A IA do laboratório aprendeu com isso.")
+        st.toast("Obrigado! Avaliação registrada.")
     if b.button("👎", key=f"{key}_dn", help="Não ajudou — a IA passa a mostrar menos este tipo"):
         LB.feedback(module, kind, False, info)
         st.toast("Anotado. Este tipo de análise perde peso.")

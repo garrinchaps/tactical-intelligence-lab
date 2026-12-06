@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (≈193 testes verdes na v35).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (861 testes verdes na rodada 28f).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1446,6 +1446,27 @@ Rodada 28e (06/12/2026, 846 testes verdes): `-Conferir` deu 400 três vezes com 
 um caractere de controle, não o token (provável causa do 400 original também). O script agora lê o token da ÁREA DE
 TRANSFERÊNCIA quando a caixa vem vazia/curta (copie no site e só aperte Enter; ou cole com o botão direito), tira
 caracteres de controle, exige "hf_" + ~37 caracteres e limpa a área de transferência; `hf_http` explica o formato errado.
+
+Rodada 28f (06/12/2026, 861 testes verdes) — site caía ~40 s depois de abrir ("Error running app"), atualização diária:
+- Causa provável: a base do site tinha 3,42 GB aberta (+ 646 MB compactada no disco ao mesmo tempo) no plano grátis do
+  Streamlit (~2,7 GB para tudo); a instalação ainda levava XGBoost + 200 MB de pacote NVIDIA.
+- ✅ Teto da base do site (`publicar_nucleo.shrink_to`, padrão 1.000 MB, `-MaxMB` no `publicar_site.ps1`): os detalhes
+  por partida mais antigos saem até caber; placares de TODAS as partidas ficam; relatório por tabela (dbstat).
+  O pacote leva também a base CHEIA (`trabalho.db.gz`, 3 anos) que só o robô diário baixa (`SITE_FILES`).
+- ✅ Download da base descompacta no caminho (`HFRepo.download_gunzip`: sha256 do compactado e do aberto durante o
+  download, nada de .gz no disco, cache devolvido com fadvise); `[site] … memória … disco livre` no registro a cada passo.
+- ✅ Site gasta menos memória no SQLite (`db.light_memory`: cache 8 MB, sem mmap, temp em arquivo, 2 conexões livres).
+- ✅ Requisitos da nuvem sem xgboost/google-genai/pytest/fastapi/uvicorn (`site_config_nuvem.CLOUD_DROP`); import do
+  XGBoost protegido em `supervised.py`.
+- ✅ Robô diário (`site_atualizar`): base cheia + artefatos → ESPN (temporada + resumos; às segundas elencos e
+  Transfermarkt; FotMob desligada, API fechada) → Rankings + fotografia do Scout refeitos (quando a base mudou ou a
+  fotografia tem 20 h+) → reenvia base cheia, base do teto e artefatos. Pacote antigo sem teto é refeito na 1ª execução.
+  Workflow com 330 min e opção "semanal" no disparo manual.
+- ✅ Telas de IA/ML escondidas (`src/ui/ai_visibility.py`, `TIL_MOSTRAR_IA=1` mostra): menu ⚙️ sem "IA do laboratório",
+  "Machine Learning" e "Analista técnico"; Assistente sem botão de treino, "Entendi como…", interruptores de IA/Gemini;
+  jogo sem a seção da rede neural; rótulos "da IA" trocados por nomes de futebol; nota de rodapé no menu ⚙️.
+- Rankings mantidos: a página só carrega quando aberta (tirar não diminui o peso da abertura).
+- Não verificável daqui: a memória real no Streamlit Cloud com a base de 1.000 MB e o Scout refeito no GitHub Actions.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

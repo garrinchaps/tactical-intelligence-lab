@@ -25,7 +25,7 @@ def _ver() -> str:
 
 def render(ctx, focus: str | None = None) -> None:
     meta = {**(ctx.bundle.meta or {}), "match_id": ctx.match_id, "data_source": ctx.bundle.source}
-    with st.spinner("A IA do laboratório está montando o relatório…"):
+    with st.spinner("Montando o relatório…"):
         rep = _report(int(ctx.match_id), focus or ctx.target_team or "", _ver(), meta, ctx.df, ctx.bundle.boxscore)
     st.markdown(f"### 📑 Relatório da IA do laboratório — {rep['foco']} x {rep['rival']}")
     st.caption(f"Base: {rep['nivel']} · {rep['n_fatos']} fatos lidos · seletor v{rep['versao']:03d}. Cada número vem "

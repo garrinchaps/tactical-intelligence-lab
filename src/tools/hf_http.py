@@ -164,6 +164,70 @@ class HFRepo:
         os.replace(tmp, dest)
         return dest
 
+    def download_gunzip(self, path: str, dest: Path, progress: Optional[Callable[[int, int], None]] = None) -> dict:
+        """Rodada 28f: baixa um .gz e DESCOMPACTA no caminho, direto para `dest` — o arquivo compactado nunca fica no
+        disco (no plano grátis do Streamlit a base compactada + a aberta passavam do limite). Devolve o sha256 do que
+        veio pela rede (compactado) e do arquivo aberto, calculados durante o download. Erro = `dest` apagado."""
+        import hashlib
+        import zlib
+
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        h_gz, h_raw = hashlib.sha256(), hashlib.sha256()
+        dec = zlib.decompressobj(16 + zlib.MAX_WBITS)          # cabeçalho gzip
+        n_raw = 0
+        try:
+            with self.http.stream("GET", self.resolve_url(path), headers=self._auth()) as r:
+                if r.status_code >= 400:
+                    r.read()
+                    self._check(r, f"baixar {path}")
+                total, done = int(r.headers.get("content-length") or 0), 0
+                with open(dest, "wb") as fh:
+                    bad = False
+                    for chunk in r.iter_bytes(1 << 20):
+                        h_gz.update(chunk)
+                        done += len(chunk)
+                        if bad:                                 # não é gzip: só termina o sha256 (para o aviso)
+                            continue
+                        try:
+                            data = dec.decompress(chunk)
+                        except zlib.error:
+                            bad = True
+                            continue
+                        while dec.unused_data and dec.eof:      # gzip com vários membros
+                            rest = dec.unused_data
+                            dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                            data += dec.decompress(rest)   # (erro aqui cai no zlib.error lá embaixo)
+                        if data:
+                            h_raw.update(data)
+                            fh.write(data)
+                            n_raw += len(data)
+                        if progress:
+                            progress(done, total)
+                    if bad:
+                        raise HFError("o arquivo baixado não é a base compactada (sha256 não confere) — "
+                                      "mantive a base anterior")
+                    tail = dec.flush()
+                    if tail:
+                        h_raw.update(tail)
+                        fh.write(tail)
+                        n_raw += len(tail)
+                    if not dec.eof:
+                        raise HFError("arquivo compactado incompleto (a conexão caiu no meio?)")
+                    fh.flush()
+                    try:
+                        os.fsync(fh.fileno())
+                        os.posix_fadvise(fh.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)   # devolve o cache à memória
+                    except (AttributeError, OSError):
+                        pass
+        except zlib.error as exc:
+            Path(dest).unlink(missing_ok=True)
+            raise HFError(f"arquivo compactado inválido ({exc})")
+        except BaseException:
+            Path(dest).unlink(missing_ok=True)
+            raise
+        return {"sha256": h_gz.hexdigest(), "sha256_descompactado": h_raw.hexdigest(), "bytes_descompactado": n_raw}
+
     # ------------------------------------------------------------------ envio
     def _preupload(self, rpath: str, size: int, sample: bytes) -> None:
         """Como o cliente oficial: avisa o servidor do arquivo antes do LFS (falha aqui não impede o envio)."""

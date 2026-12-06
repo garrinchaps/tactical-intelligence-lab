@@ -313,7 +313,12 @@ def test_interrupted_transfer_keeps_base(tmp_path, monkeypatch, hf):
         Path(dest).with_name(Path(dest).name + ".baixando").write_bytes(b"meio")
         raise httpx.ReadError("conexão caiu")
 
+    def boom_gz(self, path, dest, progress=None):           # rodada 28f: a base vem descompactada no caminho
+        Path(dest).write_bytes(b"meio")
+        raise httpx.ReadError("conexão caiu")
+
     monkeypatch.setattr(H.HFRepo, "download", boom)
+    monkeypatch.setattr(H.HFRepo, "download_gunzip", boom_gz)
     with pytest.raises(httpx.ReadError):
         BN.ensure_site(force_check=True)
     assert _matches(tmp_path) == 4

@@ -23,7 +23,10 @@ from sklearn.metrics import (
 from sklearn.model_selection import GroupShuffleSplit, StratifiedShuffleSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
-from xgboost import XGBClassifier
+try:                                    # rodada 28f: o site (nuvem) não instala o XGBoost
+    from xgboost import XGBClassifier
+except ImportError:                     # pragma: no cover - só no site
+    XGBClassifier = None
 
 from src.geometry.pitch_zones import PitchGeometry
 
@@ -186,6 +189,8 @@ class PossessionDangerClassifier:
         scale_pos = round(n_neg / n_pos, 2)
 
         # 1. Treinamento do Modelo Principal: XGBoost Classifier (Regularizado contra Overfitting)
+        if XGBClassifier is None:
+            raise RuntimeError("XGBoost não está instalado neste servidor (só no PC)")
         self.xgb_model = XGBClassifier(
             n_estimators=120,
             max_depth=4,
