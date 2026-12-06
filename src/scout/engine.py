@@ -114,8 +114,12 @@ def derived_rates(out):
         dw, dl = out.get("duel_won"), out.get("duel_lost")
         out["_duel_tot"] = (dw or 0) + (dl or 0) if dw is not None or dl is not None else None
     else:
-        out["_duel_tot"] = pd.to_numeric(out.get("duel_won"), errors="coerce").fillna(0) + \
-            pd.to_numeric(out.get("duel_lost"), errors="coerce").fillna(0)
+        if "duel_won" in out or "duel_lost" in out:
+            _z = pd.Series(0.0, index=out.index)
+            out["_duel_tot"] = (pd.to_numeric(out["duel_won"], errors="coerce") if "duel_won" in out else _z).fillna(0) + \
+                (pd.to_numeric(out["duel_lost"], errors="coerce") if "duel_lost" in out else _z).fillna(0)
+        else:
+            out["_duel_tot"] = np.nan        # rodada 28: sem duelos medidos = lacuna (antes caía com AttributeError)
     rates = {"pass_rate_pct": rate("passes_acc", "passes_tot", 40), "duel_rate_pct": rate("duel_won", "_duel_tot", 15),
              "aerial_pct": rate("aerials_won", "aerials_tot", 8), "dribble_pct": rate("dribbles", "dribbles_tot", 6),
              "cross_pct": rate("crosses_acc", "crosses_tot", 8), "long_ball_pct": rate("long_balls", "long_balls_tot", 10),
@@ -130,8 +134,10 @@ def derived_rates(out):
             out["duels_won_pct"] = rates["duel_rate_pct"]
     else:
         out.drop(columns=["_duel_tot"], inplace=True)
-        out["pass_accuracy_pct"] = pd.to_numeric(out.get("pass_accuracy_pct"), errors="coerce").combine_first(rates["pass_rate_pct"])
-        out["duels_won_pct"] = pd.to_numeric(out.get("duels_won_pct"), errors="coerce").combine_first(rates["duel_rate_pct"])
+        out["pass_accuracy_pct"] = (pd.to_numeric(out["pass_accuracy_pct"], errors="coerce") if "pass_accuracy_pct" in out
+                                    else pd.Series(np.nan, index=out.index)).combine_first(rates["pass_rate_pct"])
+        out["duels_won_pct"] = (pd.to_numeric(out["duels_won_pct"], errors="coerce") if "duels_won_pct" in out
+                                else pd.Series(np.nan, index=out.index)).combine_first(rates["duel_rate_pct"])
     return out
 
 

@@ -22,6 +22,14 @@ from src.ui.components import styled_dataframe, comparison_table, empty_state, p
 from src.ui.nav import back_button, open_view, param
 
 
+
+def _num_col(df: pd.DataFrame, col: str) -> pd.Series:
+    """Coluna numérica SEMPRE como Series alinhada (coluna ausente = vazio, nunca zero). Antes `df.get(col)` sem a
+    coluna devolvia um escalar e `.combine_first` derrubava a aba (AttributeError: numpy.float64)."""
+    if col not in df.columns:
+        return pd.Series(np.nan, index=df.index, dtype="float64")
+    return pd.to_numeric(df[col], errors="coerce")
+
 def _market_data(version: str):
     """Rodada 7: lê a fotografia pronta do universo (instantâneo); só monta na hora se ainda não existir nenhuma.
     Rodada 23: cópia ÚNICA em memória por processo (`snapshot.cached_data`) — o cache do Streamlit copiava o universo
@@ -1368,14 +1376,17 @@ def render(_ctx=None):
         picked = st.multiselect("Posições", list(E.ROLE_LABELS), default=[n.get("papel") for n in needs][:2],
                                 format_func=_role, key="scout_need_pick")
         needs = [{"papel": r, "urgencia": urg.get(r, 50), "motivo": "posição escolhida por você"} for r in picked]
-    with st.spinner("Classificando qualidade, realismo, encaixe e sinergia..."):
-        ranked = _rank_candidates(version, team, country, competition, next_season,
-                                  tuple(rejected_for_run), feedback_reason,
-                                  pool, needs, financial, roster,
-                                  needs_key=tuple((n.get("papel"), round(float(n.get("urgencia") or 0))) for n in needs)) \
-        if not pool.empty else pd.DataFrame()
-    votes = E.player_votes(service.db, team)      # rodada 27p: só os votos dados para ESTE clube
-    ranked = E.apply_votes(_not_ours(ranked, team, version, roster), votes)
+    def _compute_ranked() -> pd.DataFrame:
+        # rodada 28: o ranking da IA só é calculado quando a aba "IA · Top 5" está aberta (antes rodava em todo clique,
+        # até no Diagnóstico e na Busca manual)
+        with st.spinner("Classificando qualidade, realismo, encaixe e sinergia..."):
+            r = _rank_candidates(version, team, country, competition, next_season,
+                                 tuple(rejected_for_run), feedback_reason,
+                                 pool, needs, financial, roster,
+                                 needs_key=tuple((n.get("papel"), round(float(n.get("urgencia") or 0))) for n in needs)) \
+                if not pool.empty else pd.DataFrame()
+        votes = E.player_votes(service.db, team)      # rodada 27p: só os votos dados para ESTE clube
+        return E.apply_votes(_not_ours(r, team, version, roster), votes)
 
     # rodada 13: abas com estado (key) — "Adicionar ao plano" não joga mais o usuário de volta para a 1ª aba, e a
     # barra do plano mostra na hora quem já entrou, com atalho para o Planejamento
@@ -1391,6 +1402,7 @@ def render(_ctx=None):
     tabs = st.tabs(tab_names, key="scout_tabs", default="IA · Top 5", on_change="rerun")
     with tabs[0]:
         if tabs[0].open is not False:          # rodada 21: só a aba aberta é montada
+            ranked = _compute_ranked()
             st.markdown("#### Sugestões por perfil")
             if feedback.get("amostra"):
                 st.caption(f"A recomendação considerou {feedback['amostra']} rejeição(ões) anteriores deste clube.")
@@ -1549,11 +1561,11 @@ def render(_ctx=None):
                 show = roster.copy()
                 show["Posição"] = show["papel"].map(E.ROLE_LABELS).fillna("—")
                 # rodada 25: potencial em TODOS (o do universo; sem ele, o teto antigo) + estilo de jogo medido
-                show["potencial_show"] = pd.to_numeric(show.get("potencial"), errors="coerce").combine_first(
-                    pd.to_numeric(show.get("potencial_teto"), errors="coerce")).round(0)
+                show["potencial_show"] = _num_col(show, "potencial").combine_first(
+                    _num_col(show, "potencial_teto")).round(0)
                 if "confianca_nota" in show:
-                    show["confianca_pct"] = pd.to_numeric(show["confianca_nota"], errors="coerce").combine_first(
-                        pd.to_numeric(show.get("confianca_pct"), errors="coerce"))
+                    show["confianca_pct"] = _num_col(show, "confianca_nota").combine_first(
+                        _num_col(show, "confianca_pct"))
                 cols = [x for x in ("nome","Posição","idade","qualidade","potencial_show","confianca_pct","estilo",
                                     "caracteristicas_top","valor_mercado_eur","jogos_12m","minutos_12m","rating_12m") if x in show]
                 display = show[cols].rename(columns={"nome":"Jogador","idade":"Idade","qualidade":"Qualidade",
@@ -1761,8 +1773,8 @@ def render(_ctx=None):
             gems=_not_ours(pool.copy(), team, version, roster)
             if not gems.empty and ("potencial" in gems or "potencial_teto" in gems):
                 # rodada 27i: o MESMO potencial do resto do app (antes o teto antigo ordenava e filtrava as joias)
-                gems["potencial_teto"] = pd.to_numeric(gems.get("potencial"), errors="coerce").combine_first(
-                    pd.to_numeric(gems.get("potencial_teto"), errors="coerce"))
+                gems["potencial_teto"] = _num_col(gems, "potencial").combine_first(
+                    _num_col(gems, "potencial_teto"))
                 ages=np.floor(pd.to_numeric(gems["idade"],errors="coerce"))
                 mv=pd.to_numeric(gems["valor_mercado_eur"],errors="coerce")
                 nm=financial.get("nat_market") or {}

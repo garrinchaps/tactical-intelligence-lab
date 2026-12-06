@@ -45,8 +45,14 @@ def peak_rss_mb() -> float:
 
         pmc = PMC()
         pmc.cb = ctypes.sizeof(PMC)
-        h = ctypes.windll.kernel32.GetCurrentProcess()
-        if ctypes.windll.psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb):
+        k32 = ctypes.windll.kernel32
+        # rodada 28: sem restype/argtypes o identificador do processo (64 bits) era cortado em 32 e a chamada falhava
+        # calada (pico 0 no Windows). K32GetProcessMemoryInfo existe no kernel32 desde o Windows 7.
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        fn = getattr(k32, "K32GetProcessMemoryInfo", None) or ctypes.windll.psapi.GetProcessMemoryInfo
+        fn.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+        fn.restype = wintypes.BOOL
+        if fn(k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
             return round(pmc.PeakWorkingSetSize / 1e6, 1)
     except Exception:
         pass

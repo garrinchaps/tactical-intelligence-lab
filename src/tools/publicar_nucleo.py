@@ -20,6 +20,8 @@ from __future__ import annotations
 import argparse
 import os
 import sqlite3
+
+from src.tools.sqlite_util import closing_connect
 import sys
 import time
 from datetime import date, timedelta
@@ -39,7 +41,7 @@ def _tables(c: sqlite3.Connection) -> list:
 
 def estimate(src: Path, years: int) -> dict:
     cut = (date.today() - timedelta(days=365 * years)).isoformat()
-    with sqlite3.connect(f"file:{src}?mode=ro", uri=True) as c:
+    with closing_connect(f"file:{src}?mode=ro", uri=True) as c:
         n_all = c.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
         n_recent = c.execute("SELECT COUNT(*) FROM matches WHERE match_date >= ?", (cut,)).fetchone()[0]
         rows = {}
@@ -65,7 +67,7 @@ def build(src: Path, out: Path = OUT, years: int = 3, progress=print, profile: s
     if tmp.exists():
         tmp.unlink()
     t0 = time.time()
-    with sqlite3.connect(f"file:{src}?mode=ro", uri=True) as s:
+    with closing_connect(f"file:{src}?mode=ro", uri=True) as s:
         schema = [r for r in s.execute("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL "
                                        "AND name NOT LIKE 'sqlite_%'")]
         tables = _tables(s)

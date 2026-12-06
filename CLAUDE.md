@@ -110,7 +110,7 @@ viram média. Coordenadas no padrão StatsBomb 120×80, ataque para a direita.
   A ESPN agora vem LIGADA por padrão (ENABLE_ESPN_PUBLIC_FEED=false desliga).
 - Understat: deu 0 partidas porque o SITE ESTÁ FORA DO AR ("We will come back soon", conferido em 16/11/2026) — não é
   defeito do PC nem do conector.
-- **FotMob (rodada 5, NOVA)**: JSON público do site (`/api/data/leagues`, `/api/data/matchDetails`), sem chave. ~100
+- **FotMob (rodada 5; desde 12/2026 responde HTTP 401 a tudo — API fechada, não contornar)**: JSON público do site (`/api/data/leagues`, `/api/data/matchDetails`), sem chave. ~100
   competições (`LEAGUES` em `src/data_hub/sources/fotmob.py`: Série A–D, Copa do Brasil, estaduais, Copa do Nordeste,
   sul-americanas, 1ª/2ª divisões europeias e copas, feminino, MLS, Liga MX), até 5 temporadas. Por jogo: estatísticas
   com xG/xGOT/xG de bola parada (distância/sprints só onde a liga mede, ex. Premier League), escalação com posição
@@ -1410,6 +1410,22 @@ Rodada 27z (05/12/2026) — PC lento e com 28 GB livres; "passo a passo para nã
   tactical_diagnostics_log (0 linhas; o app não usa essas tabelas, só o login JWKS) — recomendado ao dono ligar RLS sem
   políticas (bloqueia anon/authenticated). GUARD-ORIGIN-005 sem FINAL-APPROVE do ChatGPT; SITE-PUBLISH-002 visto por ele
   como proposta (o código já está na main desde a 27y).
+
+Rodada 28 (06/12/2026) — primeira rodada no PC depois do `deixar_perfeito.ps1` (16 testes falharam no Windows, Scout caiu):
+- ✅ Scout › Diagnóstico › Elenco e notas: `AttributeError: 'numpy.float64' object has no attribute 'combine_first'`
+  (`df.get(col)` sem a coluna devolve escalar). `scout._num_col` sempre devolve Series (ausente = vazio, nunca zero);
+  aplicado também nas Joias U23 e em `engine.derived_rates` (que caía igual sem colunas de duelo).
+- ✅ Scout mais leve: o ranking da IA (`_rank_candidates`) só roda com a aba "IA · Top 5" aberta (antes rodava em todo
+  clique, até no Diagnóstico/Busca manual).
+- ✅ Windows WinError 32 (15 testes de `test_r27x_site.py`): `with sqlite3.connect()` não FECHA a conexão — o arquivo
+  ficava preso no os.replace. `baixar_nucleo.validate_sqlite` fecha explicitamente; `src/tools/sqlite_util.closing_connect`
+  nas ferramentas de site/núcleo/apresentação. `medir_site.peak_rss_mb` dava 0 no Windows (handle cortado em 32 bits).
+- ✅ FotMob HTTP 401 em TODOS os pedidos (conferido também daqui: /api/data/leagues e matchDetails = 401). A FotMob
+  fechou a API pública com um cabeçalho assinado; NÃO contornar (mesma regra dos sites que bloqueiam robôs).
+  `http.AccessDenied`: depois de 5 recusas seguidas a fila de detalhes PARA e nada é marcado "sem dado" (antes batia em
+  1.343 jogos e marcava todos). ESPN segue como fonte de resultados/estatísticas/elencos.
+- ✅ Fotografia do Scout "versão antiga reaproveitada": o passo 12 do `atualizar_tudo.ps1` usava `--so-notas` (recalcula
+  notas sobre a fotografia velha e marca parcial). Agora refaz a fotografia COMPLETA (`scout_r28_completa`).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

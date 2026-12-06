@@ -75,7 +75,9 @@ def checks(port: int = 8501) -> List[Tuple[str, str, str]]:
         try:
             import sqlite3
 
-            with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5) as c:
+            from src.tools.sqlite_util import closing_connect
+
+            with closing_connect(f"file:{db_path}?mode=ro", uri=True, timeout=5) as c:
                 n = c.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
             out.append((OK, "Partidas na base", f"{n:,}".replace(",", ".")))
         except Exception as exc:

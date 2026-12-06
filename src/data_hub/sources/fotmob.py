@@ -31,8 +31,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.data_hub.boxscore import stat_row
 from src.data_hub.db import DataHubDB
-from src.data_hub.http import PoliteHttpClient, SourceUnavailable
+from src.data_hub.http import AccessDenied, PoliteHttpClient, SourceUnavailable
 from src.data_hub.registry import DataLevel, to_internal_id
+
+DENIED_STOP = 5          # rodada 28: recusas de acesso (401/403) seguidas antes de parar a fila de detalhes
 
 BASE = "https://www.fotmob.com/api/data"
 
@@ -564,13 +566,25 @@ class FotmobProvider:
         tot = {"detalhes": 0, "errors": 0, "pendentes": max(len(todo) - limit, 0)}
         t_start = time.time()
         n_run = min(limit, len(todo))
+        denied = 0
         for i, (mid, _lg, _d) in enumerate(todo[:limit], 1):
             if stop is not None and stop():
                 break
             try:
                 self.ingest(int(mid))
                 tot["detalhes"] += 1
+                denied = 0
                 self._mark_tried(int(mid), True)
+            except AccessDenied as exc:
+                # rodada 28: recusa de ACESSO (401/403) não é "jogo sem dado" — não marca o jogo (tenta de novo quando a
+                # fonte voltar) e, depois de algumas seguidas, para em vez de bater em centenas de jogos
+                tot["errors"] += 1
+                denied += 1
+                if denied >= DENIED_STOP:
+                    tot["acesso_negado"] = exc.status_code
+                    say(f"  a FotMob recusou o acesso (HTTP {exc.status_code}) em {denied} pedidos seguidos — parei. "
+                        "Nada foi marcado como 'sem dado'; os jogos ficam na fila para quando o acesso voltar.")
+                    break
             except Exception as exc:
                 tot["errors"] += 1
                 self._mark_tried(int(mid), False)

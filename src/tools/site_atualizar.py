@@ -18,6 +18,8 @@ from __future__ import annotations
 import argparse
 import os
 import sqlite3
+
+from src.tools.sqlite_util import closing_connect
 import sys
 import time
 from pathlib import Path
@@ -35,7 +37,7 @@ def fingerprint(db: Path) -> dict:
     e sha256 das linhas em ordem de rowid. Pega inserção, remoção E correção no lugar (placar, escalação, estatística)
     — a contagem antiga perdia a correção sem linha nova."""
     out = {}
-    with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as c:
+    with closing_connect(f"file:{db}?mode=ro", uri=True) as c:
         names = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
         for t in names:
             if _BOOKKEEPING.search(t):
@@ -100,7 +102,7 @@ def main(argv=None) -> int:
         print("Nada novo (nenhuma tabela publicada mudou) — não reenviei.")
         return 0
     print("Tabelas que mudaram: " + ", ".join(diff))
-    with sqlite3.connect(db) as c:                 # arquivo menor e sem diário pendente antes de compactar
+    with closing_connect(db) as c:                 # arquivo menor e sem diário pendente antes de compactar
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         c.execute("PRAGMA journal_mode=DELETE")
         c.execute("VACUUM")

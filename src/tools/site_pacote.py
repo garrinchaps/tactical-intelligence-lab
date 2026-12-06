@@ -26,6 +26,8 @@ import json
 import os
 import shutil
 import sqlite3
+
+from src.tools.sqlite_util import closing_connect
 import sys
 import tarfile
 import time
@@ -135,7 +137,7 @@ def _gzip(src: Path, dst: Path) -> None:
 
 
 def _db_facts(db: Path) -> dict:
-    with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as c:
+    with closing_connect(f"file:{db}?mode=ro", uri=True) as c:
         n = c.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
         last = c.execute("SELECT MAX(match_date) FROM matches WHERE COALESCE(home_score, -1) >= 0").fetchone()[0]
     return {"partidas": int(n), "ultimo_jogo_com_placar": last}
@@ -157,7 +159,7 @@ def build(src_db: Optional[Path], years: int = 3, with_artifacts: bool = True, o
         PN.build(Path(src_db), db, years, progress=progress, profile=profile)
     facts = _db_facts(db)
     progress("Conferindo a base inteira (PRAGMA quick_check)…")   # validação INTEGRAL só na publicação
-    with sqlite3.connect(f"file:{db.resolve()}?mode=ro", uri=True) as c:
+    with closing_connect(f"file:{db.resolve()}?mode=ro", uri=True) as c:
         ok = c.execute("PRAGMA quick_check").fetchone()[0]
         uv = int(c.execute("PRAGMA user_version").fetchone()[0])
     if ok != "ok":

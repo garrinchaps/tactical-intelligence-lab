@@ -28,6 +28,14 @@ class SourceUnavailable(RuntimeError):
     """A fonte não respondeu, não tem o recurso ou recusou a chave."""
 
 
+class AccessDenied(SourceUnavailable):
+    """A fonte recusou o ACESSO (HTTP 401/403): não é "jogo sem dado" e insistir só gasta tempo (rodada 28)."""
+
+    def __init__(self, status_code: int, msg: str):
+        super().__init__(msg)
+        self.status_code = status_code
+
+
 class ClientRefused(SourceUnavailable):
     """A fonte recusou o pedido em si (HTTP 4xx, ex.: 400): repetir não adianta."""
 
@@ -137,7 +145,7 @@ class PoliteHttpClient:
                 if resp.status_code == 404:
                     raise SourceUnavailable(f"Recurso não encontrado em {self.source}: {url}")
                 if resp.status_code in (401, 403):
-                    raise SourceUnavailable(
+                    raise AccessDenied(resp.status_code,
                         f"Acesso negado por {self.source} (HTTP {resp.status_code}). Verifique a chave/plano."
                     )
                 if resp.status_code == 429 or resp.status_code >= 500:

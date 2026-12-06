@@ -53,9 +53,14 @@ def validate_sqlite(path: Path, expect: Optional[dict] = None) -> None:
     if expect.get("bytes_descompactado") and path.stat().st_size != int(expect["bytes_descompactado"]):
         raise RuntimeError("o banco aberto não tem o tamanho do manifest — mantive a base anterior")
     try:
-        with sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True) as c:
+        # rodada 28: `with sqlite3.connect()` NÃO fecha a conexão (só faz commit) — no Windows o arquivo ficava preso e o
+        # os.replace/unlink seguinte dava WinError 32. Fecha explicitamente.
+        c = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True)
+        try:
             n = int(c.execute("SELECT COUNT(*) FROM matches").fetchone()[0])
             uv = int(c.execute("PRAGMA user_version").fetchone()[0])
+        finally:
+            c.close()
     except sqlite3.Error as exc:
         raise RuntimeError(f"o banco recebido está corrompido ({type(exc).__name__}) — mantive a base anterior")
     if n <= 0:
