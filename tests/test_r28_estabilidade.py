@@ -115,3 +115,13 @@ def test_fotmob_stops_on_access_denied_and_marks_nothing(tmp_path, monkeypatch):
     tot = p.fetch_details(leagues=[268], limit=40, progress=msgs.append)
     assert len(calls) == F.DENIED_STOP and not marked and tot["acesso_negado"] == 401
     assert any("recusou o acesso" in m for m in msgs)
+
+
+def test_proc_run_tolerates_console_codepage(tmp_path):
+    """Rodada 28c: saída em cp850 (schtasks no Windows) não derruba a leitura em modo texto."""
+    import sys
+    from src.tools import proc
+    script = tmp_path / "eco.py"
+    script.write_bytes(b"import sys; sys.stdout.buffer.write(b'Tarefa \\xa2 \\xc6 ok')")
+    out = proc.run([sys.executable, str(script)], capture_output=True, text=True, encoding="utf-8")
+    assert "ok" in out.stdout

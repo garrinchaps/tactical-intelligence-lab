@@ -35,4 +35,8 @@ def run(cmd: List[str], **kw: Any) -> subprocess.CompletedProcess:
     extra = hidden()
     if "creationflags" in kw and "creationflags" in extra:
         kw["creationflags"] |= extra.pop("creationflags")
+    if (kw.get("text") or kw.get("universal_newlines")) and "errors" not in kw:
+        # rodada 28c: schtasks/tasklist respondem na página de código do console (cp850 no Windows em português);
+        # em modo UTF-8 a leitura caía com UnicodeDecodeError. Caractere ilegível vira "?" em vez de derrubar.
+        kw["errors"] = "replace"
     return subprocess.run(cmd, **{**extra, **kw})

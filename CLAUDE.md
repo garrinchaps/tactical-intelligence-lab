@@ -1431,6 +1431,10 @@ Rodada 28b (06/12/2026, 833 testes verdes): `python -m src.scout.snapshot` caía
 — o bloco `if __name__ == "__main__"` vinha ANTES dessa função no arquivo (o caminho `--so-notas` escondia o erro).
 Bloco movido para o fim; teste confere todos os módulos de src/ e scripts/ (`tests/test_r28b_main_por_ultimo.py`).
 
+Rodada 28c (06/12/2026): `proc.run` em modo texto lê com `errors="replace"` (schtasks em cp850 derrubava a leitura no
+Windows — aviso UnicodeDecodeError nos testes). Site: nada publicado ainda (sem branch `site`, sem pasta compartilhada do
+PC nesta sessão); os passos de login (HF, segredo do GitHub, share.streamlit.io) continuam com o usuário.
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial
