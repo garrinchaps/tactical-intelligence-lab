@@ -117,13 +117,43 @@ def parse_shot(text: str) -> Optional[Dict[str, Any]]:
             "assist": a.group("a").strip() if a else None, "assist_how": (a.group("how") if a else None)}
 
 
+def _tokens(name: str) -> set:
+    import unicodedata
+
+    t = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode().lower()
+    return {w for w in re.split(r"[^a-z0-9]+", t) if len(w) >= 3 and w not in ("club", "clube", "futebol", "esporte")}
+
+
+def team_resolver(teams: Tuple[str, str]):
+    """A narração às vezes escreve o nome longo do clube ("Atlético Mineiro") e a partida guarda o curto
+    ("Atlético-MG"): devolve sempre o nome da PARTIDA (palavras em comum); sem nenhuma em comum, o nome lido."""
+    known = [t for t in teams if t]
+    toks = {t: _tokens(t) for t in known}
+    memo: Dict[str, str] = {}
+
+    def res(name: str) -> str:
+        name = str(name or "").strip()
+        if not name or name in toks:
+            return name
+        if name not in memo:
+            mine = _tokens(name)
+            score = sorted(((len(mine & tk), t) for t, tk in toks.items()), reverse=True)
+            ok = score and score[0][0] > 0 and (len(score) < 2 or score[0][0] > score[1][0])
+            memo[name] = score[0][1] if ok else name
+        return memo[name]
+
+    return res
+
+
 def parse(commentary: List[Dict[str, Any]], teams: Tuple[str, str] = ("", "")) -> Dict[str, Any]:
     """Devolve {"players": {(time, nome): {chave: n}}, "shots": [linhas de match_shots sem match_id]}."""
     players: Dict[Tuple[str, str], Dict[str, float]] = {}
     shots: List[Dict[str, Any]] = []
+    res = team_resolver(teams)
     other = {teams[0]: teams[1], teams[1]: teams[0]} if all(teams) else {}
 
     def add(team: str, name: str, key: str, n: float = 1.0) -> None:
+        team = res(team)
         if not name or not team:
             return
         d = players.setdefault((team.strip(), name.strip()), {})
@@ -137,7 +167,7 @@ def parse(commentary: List[Dict[str, Any]], teams: Tuple[str, str] = ("", "")) -
         period = str(((c.get("play") or {}).get("period") or {}).get("number") or "")
         s = parse_shot(t)
         if s:
-            team, name = s["team"], s["player"]
+            team, name = res(s["team"]), s["player"]
             if s["inside"] is True:
                 add(team, name, "shots_inside_box")
             elif s["inside"] is False:
@@ -164,7 +194,7 @@ def parse(commentary: List[Dict[str, Any]], teams: Tuple[str, str] = ("", "")) -
             continue
         m = _OWN_GOAL.match(t)
         if m:
-            shots.append({"team_name": other.get(m.group("team").strip(), ""), "player_name": m.group("name").strip(),
+            shots.append({"team_name": other.get(res(m.group("team")), ""), "player_name": m.group("name").strip(),
                           "minute": minute, "x": None, "y": None, "xg": None, "xgot": None, "outcome": "Goal",
                           "situation": "OwnGoal", "shot_type": "Other", "period": period, "on_target": 1,
                           "own_goal": 1, "source": SOURCE, "assist": None, "zone": None})
@@ -189,7 +219,7 @@ def parse(commentary: List[Dict[str, Any]], teams: Tuple[str, str] = ("", "")) -
             continue
         m = _CORNER.match(t)
         if m and other:
-            add(other.get(m.group("team").strip(), ""), m.group("name"), "corners_conceded")
+            add(other.get(res(m.group("team")), ""), m.group("name"), "corners_conceded")
             continue
         m = _HAND.match(t)
         if m:

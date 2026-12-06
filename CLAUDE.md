@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (866 testes verdes na rodada 28g).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (874 testes verdes na rodada 28h).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -109,7 +109,13 @@ viram média. Coordenadas no padrão StatsBomb 120×80, ataque para a direita.
   cada, Brasil e Europa principal primeiro, continua de onde parou), `--only espn_elencos` (elenco atual + lesões).
   A ESPN agora vem LIGADA por padrão (ENABLE_ESPN_PUBLIC_FEED=false desliga). Rodada 28g: a NARRAÇÃO de cada jogo
   (`commentary` do resumo) vira números por jogador e mapa de chutes aproximado (`--only espn_narracao --limite N`
-  completa jogos já baixados).
+  completa jogos já baixados). Rodada 28h: API CORE da ESPN (`sports.core.api.espn.com`, `src/data_hub/sources/espn_core.py`)
+  — estatísticas Opta completas do time (xG, xGOT, xA, PPDA, entradas no terço final/área, recuperações por terço,
+  duelos…), ficha Opta de CADA jogador (~60 números: desarmes, interceptações, passes, terço final, toques na área,
+  conduções progressivas, xG/xA…), chutes com xG e posição EXATA, momentum e — em ligas com cobertura completa
+  (bra.1/bra.2/Libertadores/eng.1/arg.1… na temporada atual, ~1.300–1.900 lances por jogo) — os LANCES com coordenadas
+  (nível EVENTS: rede de passes, xT, perigo). Acerto do passe deduzido pela ação seguinte (a ESPN não publica).
+  `--only espn_detalhes --limite N` (~35 pedidos/~13 s por jogo, retomável, `source_state_core`).
 - Understat: deu 0 partidas porque o SITE ESTÁ FORA DO AR ("We will come back soon", conferido em 16/11/2026) — não é
   defeito do PC nem do conector.
 - **FotMob (rodada 5; desde 12/2026 responde HTTP 401 a tudo — API fechada, não contornar)**: JSON público do site (`/api/data/leagues`, `/api/data/matchDetails`), sem chave. ~100
@@ -1482,6 +1488,21 @@ Rodada 28g (06/12/2026, 866 testes verdes) — "jogo de hoje (final da Copa do B
   `EspnProvider.fetch_narrations` completa os antigos (`source_state_narr`, não repete). Robô diário roda
   `--only espn_narracao`. Mapa da página do jogo: "posição aproximada, sem xG" (hover "xG não medido", nunca 0,00).
 - Fonte paga até R$ 30/mês com números por jogador: nenhuma (API-Football Pro ≈ US$ 19 ≈ R$ 105; Sportmonks mais caro).
+
+Rodada 28h (06/12/2026, 874 testes verdes) — "a ESPN tem tudo no player stats da partida":
+- O usuário estava certo: além do resumo, a ESPN publica na API core (pública, sem chave) a ficha Opta completa de cada
+  jogador, as estatísticas completas do time, xG por chute com coordenadas, momentum e os lances com coordenadas.
+- ✅ `espn_core.py` (conversão própria) + `EspnProvider.ingest_core/fetch_details` (cliente próprio `espn_core`, 0,35 s,
+  sem cópia em disco; só ACRESCENTA o que falta — número já gravado não muda; nomes da ESPN viram os da partida;
+  para depois de 5 recusas sem marcar nada). Jogo com ≥ 700 lances vira EVENTS (`service.load`: rota `espn`, nota
+  sobre o acerto do passe deduzido). Escanteio = 1º passe da bandeira depois de "Corner Awarded". Momentum no formato
+  da FotMob em `match_extra` (Assistente e página leem igual). Mapa de chutes "Finalizações e xG (ESPN, dados Opta)".
+- ✅ Automático: `sync_recent` completa os jogos dos últimos 10 dias (até `ESPN_CORE_AUTO`=40 por vez); robô do site
+  `espn_detalhes --limite 300` (`TIL_SITE_CORE`). Conferido ao vivo (Atlético-MG 0 x 2 Vasco): 1.457 lances, 96
+  estatísticas novas, 28 fichas, 24 chutes com xG, 13,5 s; xG/passes batem com o oficial (acerto deduzido 82% × 88%).
+- ✅ Bug da 28g: a narração gravava o nome longo do clube ("Atlético Mineiro") → o mesmo jogador em 2 linhas.
+  `espn_commentary.team_resolver` (palavras em comum) + `EspnProvider.fix_narration_teams` junta o que já foi gravado.
+- Sem dado na ESPN: recuperações lance a lance (só o total), pressões, dados físicos.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

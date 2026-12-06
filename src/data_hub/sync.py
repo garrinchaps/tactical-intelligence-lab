@@ -36,7 +36,7 @@ ALL_SOURCES = ["statsbomb", "wyscout", "fdcouk", "openfootball", "brasileirao", 
                "open_sources", "lake"]
 # cargas pesadas, só quando pedidas com --only (não entram na sincronização padrão nem na automática)
 HEAVY_SOURCES = ["espn_historico", "openplay", "cbf", "estatisticas_brasil", "espn_temporada", "espn_resumos",
-                 "espn_elencos", "espn_narracao", "fotmob_temporada", "fotmob_jogos", "fotmob_recentes", "fotmob_tudo", "fotmob_elencos"]
+                 "espn_elencos", "espn_narracao", "espn_detalhes", "fotmob_temporada", "fotmob_jogos", "fotmob_recentes", "fotmob_tudo", "fotmob_elencos"]
 # --tudo: a base completa, em ordem (catálogos → estatísticas → eventos → histórico ESPN → APIs com chave →
 # bases do lake → ligação entre fontes). Fontes sem chave/flag no .env são puladas e avisadas.
 EVERYTHING = ["statsbomb", "wyscout", "fdcouk", "openfootball", "open_sources", "brasileirao", "open_matchday",
@@ -96,6 +96,8 @@ def run_sync(
         "espn_elencos": lambda: svc.espn.sync_rosters(espn_leagues, progress=say),
         # rodada 28g: narração dos jogos já baixados → chances criadas, chutes por zona, faltas sofridas, mapa de chutes
         "espn_narracao": lambda: svc.espn.fetch_narrations(limit=summaries_limit, progress=say),
+        # rodada 28h: API core da ESPN — números Opta por jogador, chutes com xG exato, momentum e lances (EVENTS)
+        "espn_detalhes": lambda: svc.espn.fetch_details(limit=summaries_limit, progress=say),
         # rodada 5: FotMob — resultados + calendário de ~100 competições (Série A–D, estaduais, 2ª divisões, feminino…)
         # e, por jogo, estatísticas com xG, escalação com posição exata, números por jogador e mapa de chutes
         "fotmob_temporada": lambda: svc.fotmob.sync_seasons(_fotmob_ids(espn_leagues), seasons_back=fotmob_seasons,
@@ -137,6 +139,7 @@ def run_sync(
     enabled = {"api_football": svc.api_football.enabled, "football_data": svc.football_data.enabled,
                "espn": svc.espn.enabled, "espn_historico": svc.espn.enabled, "espn_temporada": svc.espn.enabled,
                "espn_resumos": svc.espn.enabled, "espn_elencos": svc.espn.enabled, "espn_narracao": svc.espn.enabled,
+               "espn_detalhes": svc.espn.enabled,
                "fotmob_temporada": svc.fotmob.enabled, "fotmob_jogos": svc.fotmob.enabled,
                "fotmob_recentes": svc.fotmob.enabled, "fotmob_tudo": svc.fotmob.enabled,
                "fotmob_elencos": svc.fotmob.enabled,

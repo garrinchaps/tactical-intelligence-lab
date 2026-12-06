@@ -99,6 +99,8 @@ def main(argv=None) -> int:
     ap.add_argument("--detalhes", type=int, default=int(os.getenv("TIL_SITE_DETALHES", "600")))
     ap.add_argument("--resumos", type=int, default=int(os.getenv("TIL_SITE_RESUMOS", "1500")),
                     help="jogos da ESPN com estatísticas/escalações/números por jogador por execução")
+    ap.add_argument("--core", type=int, default=int(os.getenv("TIL_SITE_CORE", "300")),
+                    help="jogos completados pela API core da ESPN por execução (~12 s cada)")
     ap.add_argument("--scout", choices=["auto", "sempre", "nunca"], default=os.getenv("TIL_SITE_SCOUT", "auto"),
                     help="refazer Scout, notas e Rankings (auto: quando a base mudou ou a fotografia tem 20 h+)")
     ap.add_argument("--semanal", action="store_true",
@@ -146,6 +148,8 @@ def main(argv=None) -> int:
     _run(sync + ["espn_resumos", "--limite", str(a.resumos)], "ESPN: estatísticas, escalações e números por jogador", 90)
     # rodada 28g: narração dos jogos baixados antes (chances criadas, chutes por zona, faltas sofridas, mapa de chutes)
     _run(sync + ["espn_narracao", "--limite", str(a.resumos)], "ESPN: narração lance a lance dos jogos anteriores", 90)
+    # rodada 28h: API core — números Opta por jogador, chutes com xG e posição exata, momentum e lances com coordenadas
+    _run(sync + ["espn_detalhes", "--limite", str(a.core)], "ESPN: números completos (Opta), xG e lances", 100)
     if a.semanal or time.gmtime().tm_wday == 0:
         _run(sync + ["espn_elencos"], "ESPN: elencos atuais e lesões (semanal)", 40)
         _run(sync + ["transfermarkt"], "Transfermarkt: valores, clubes e transferências (semanal)", 40)

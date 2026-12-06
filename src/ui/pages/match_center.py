@@ -263,15 +263,16 @@ def _fotmob_shots(ctx: MatchContext, home: str) -> None:
         render_chart(charts.shot_map(shots, hn, "Finalizações (★ = gol, posição aproximada) — fonte: narração ESPN"),
                      width="stretch")
         return
-    st.markdown("##### 📍 Finalizações e xG (FotMob)")
+    fonte = "ESPN (dados Opta)" if (sh.get("source", pd.Series(dtype=str)).astype(str) == "espn_opta").any() else "FotMob"
+    st.markdown(f"##### 📍 Finalizações e xG ({fonte})")
     by = shots.groupby("equipe").agg(chutes=("xg", "size"), xg=("xg", "sum"), gols=("resultado", lambda r: int((r == "gol").sum())))
     for col, (team, r) in zip(st.columns(len(by)), by.iterrows()):
         with col:
             metric_card(f"xG — {team}", f"{r['xg']:.2f}",
                         ctx.prov(f"fm_xg_{team}", f"xG {team}", round(float(r["xg"]), 2),
-                                 "soma do xG das finalizações (modelo da FotMob/Opta)", tier="DERIVED"),
+                                 f"soma do xG das finalizações (modelo publicado pela {fonte})", tier="DERIVED"),
                         f"{int(r['chutes'])} chutes · {int(r['gols'])} gols")
-    render_chart(charts.shot_map(shots, hn, "Finalizações (tamanho = xG, ★ = gol) — fonte: FotMob"), width="stretch")
+    render_chart(charts.shot_map(shots, hn, f"Finalizações (tamanho = xG, ★ = gol) — fonte: {fonte}"), width="stretch")
 
 
 def _box_ratings(ctx: MatchContext) -> None:
