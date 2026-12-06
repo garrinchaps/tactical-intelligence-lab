@@ -1427,6 +1427,10 @@ Rodada 28 (06/12/2026) — primeira rodada no PC depois do `deixar_perfeito.ps1`
 - ✅ Fotografia do Scout "versão antiga reaproveitada": o passo 12 do `atualizar_tudo.ps1` usava `--so-notas` (recalcula
   notas sobre a fotografia velha e marca parcial). Agora refaz a fotografia COMPLETA (`scout_r28_completa`).
 
+Rodada 28b (06/12/2026, 833 testes verdes): `python -m src.scout.snapshot` caía com `NameError: attach_club_metadata`
+— o bloco `if __name__ == "__main__"` vinha ANTES dessa função no arquivo (o caminho `--so-notas` escondia o erro).
+Bloco movido para o fim; teste confere todos os módulos de src/ e scripts/ (`tests/test_r28b_main_por_ultimo.py`).
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

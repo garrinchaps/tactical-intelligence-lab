@@ -790,27 +790,6 @@ def main() -> None:
         print(u["origem"].value_counts().to_string())
 
 
-if __name__ == "__main__":
-    import warnings
-
-    warnings.simplefilter("ignore", pd.errors.PerformanceWarning)    # rodada 27o: avisos internos enchiam o terminal
-    warnings.filterwarnings("ignore", message="This pattern is interpreted as a regular expression")
-    import sys
-
-    if "--so-notas" in sys.argv:            # rodada 27v: só recalcula as notas sobre a fotografia anterior (minutos)
-        import time
-
-        t0 = time.time()
-        r = _upgrade_old()
-        if r is None:
-            main()
-        else:
-            print(f"Notas recalculadas em {time.time() - t0:.0f} s ({len(r['universe']):,} jogadores)."
-                  .replace(",", "."))
-    else:
-        main()
-
-
 def attach_club_metadata(universe: pd.DataFrame, clubs: pd.DataFrame) -> pd.DataFrame:
     """Valor do elenco, liga e país do clube de cada jogador. Rodada 27x (crítica do ChatGPT, PR #26): o casamento
     era pelo NÚCLEO do nome com `drop_duplicates` ("Barcelona" e "Barcelona SC" viravam o mesmo clube) e o nome passava
@@ -852,3 +831,24 @@ def attach_club_metadata(universe: pd.DataFrame, clubs: pd.DataFrame) -> pd.Data
             val = pd.to_numeric(val, errors="coerce")
         u[dst] = val
     return u
+
+
+if __name__ == "__main__":
+    import warnings
+
+    warnings.simplefilter("ignore", pd.errors.PerformanceWarning)    # rodada 27o: avisos internos enchiam o terminal
+    warnings.filterwarnings("ignore", message="This pattern is interpreted as a regular expression")
+    import sys
+
+    if "--so-notas" in sys.argv:            # rodada 27v: só recalcula as notas sobre a fotografia anterior (minutos)
+        import time
+
+        t0 = time.time()
+        r = _upgrade_old()
+        if r is None:
+            main()
+        else:
+            print(f"Notas recalculadas em {time.time() - t0:.0f} s ({len(r['universe']):,} jogadores)."
+                  .replace(",", "."))
+    else:
+        main()
