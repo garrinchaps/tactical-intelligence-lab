@@ -1,0 +1,47 @@
+# Rodada 27x — ATUALIZAÇÃO DIÁRIA DA BASE DO SITE, sem o PC (grátis: repositório público = minutos ilimitados).
+# Baixa a base núcleo do dataset PRIVADO do Hugging Face, roda a recuperação dos dias novos (FotMob/ESPN) e reenvia.
+# Precisa do secret HF_TOKEN (escrita). Sem ele, o job só avisa e termina verde. Nunca roda em pull request.
+name: Site - atualizar base (diario)
+
+on:
+  schedule:
+    - cron: "23 9 * * *"        # 06:23 em Brasília, todo dia
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-base
+  cancel-in-progress: false
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      TIL_SITE_REPO: ${{ vars.TIL_SITE_REPO || 'garrinchaps/tactical-intelligence-db' }}
+      ENABLE_FOTMOB: "true"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Conferir o token (sem mostrar)
+        id: tok
+        run: |
+          if [ -n "$HF_TOKEN" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; else
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+            echo "## HF_TOKEN não configurado — nada foi atualizado (veja docs/PUBLICAR_SITE.md)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.tok.outputs.ok == '1'
+      - uses: actions/setup-python@v5
+        if: steps.tok.outputs.ok == '1'
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Dependências
+        if: steps.tok.outputs.ok == '1'
+        run: pip install -r requirements.txt
+      - name: Atualizar e publicar
+        if: steps.tok.outputs.ok == '1'
+        run: python -m src.tools.site_atualizar

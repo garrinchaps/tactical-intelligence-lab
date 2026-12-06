@@ -1,0 +1,108 @@
+__pycache__/
+*.pyc
+.env
+.venv/
+venv/
+data/raw/
+.pytest_cache/
+
+# Saídas geradas automaticamente
+data/processed/relatorio_*
+data/processed/reference_baselines.json
+
+# Banco local (cresce com a sincronização; pode passar de 100 MB)
+database/*.db
+
+# Gerados localmente (recriados sob demanda)
+data/processed/empirical_pool.csv.gz
+data/processed/sim_uncertainty/
+models/trained/danger_xgb.joblib
+
+# versões da rede neural treinadas localmente (recriadas na primeira execução)
+models/registry/
+data/processed/danger_rows_db.csv.gz
+data/processed/danger_full.csv.gz
+data/sync_log.txt
+
+# base unificada (gerada pela sincronização)
+data/lake/
+
+# backups locais (src/tools/backup_local.py)
+backups/
+data/gemini_modelos.json
+data/sync_log.txt
+data/assistente_sem_alvo.jsonl
+data/assistente_latencia.jsonl
+data/crests/
+data/treino_estado.json
+data/treino_log.txt
+data/treino.pid
+data/processed/rating_ref_v2*.parquet
+data/processed/rating_ref_box*.parquet
+data/processed/benchmark_perigo.json
+
+# Inventário local para migração (não versionar)
+public_deploy_inventory.json
+
+# Arquivos locais de implantacao e ambientes auxiliares
+.venv_hf/
+database/*.db.gz
+database/*.db-*
+
+tactical-intelligence-lab/
+apps/web/node_modules/
+apps/web/dist/
+apps/web/*audit*.json
+data/processed/rating_ref_v3*.parquet
+data/learning/
+
+# rodada 7: processo de fundo e fotografia do Scout (locais)
+data/worker_status.json
+data/worker_status.tmp
+data/worker.pid
+data/worker.log
+data/processed/scout_universe*
+data/processed/lab_ai_reference.json
+data/ui_active
+data/processed/player_index.*
+data/processed/evaluations.*
+data/recent_views.json
+data/warmup_status.json
+data/tunel.log
+data/learning/answers.jsonl
+data/learning/feedback_reasons.jsonl
+data/processed/overall_calibration.json
+.streamlit/secrets.toml
+data/contas.db
+data/contas_segredo.bin
+data/processed/matchup_ref_v2.parquet
+data/processed/catalogo_*.parquet
+data/publicacao/
+
+# relatório local do diagnóstico de lentidão (não versionar)
+data/diagnostico_lentidao.txt
+
+# saídas do experimento do seminário (scripts/seminario) — dados não vão para o git
+data/processed/seminario/
+# rodada 27r: caches e relatórios gerados no PC
+data/processed/elo_*.pkl
+data/processed/goal_base.pkl
+data/processed/sem_dados.csv
+data/processed/*.tmp
+docs/SEM_DADOS.md
+
+# rodada 27x (auditoria multi-IA): rede de segurança para bancos e registros locais em qualquer pasta
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+
+data/erros_tela.log

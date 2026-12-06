@@ -1,0 +1,103 @@
+# Publicar o site: o app funcionando sem o seu PC (grátis)
+
+O site é **o próprio app**, com as mesmas telas e melhorias, rodando no Streamlit Community Cloud. O que muda é só
+de onde vêm os dados.
+
+| Peça | Onde fica | Custo |
+|---|---|---|
+| App (telas) | Streamlit Community Cloud, branch `site` | R$ 0 |
+| Base do site + prontos (Scout, réguas, modelos da IA) | dataset **privado** do Hugging Face `garrinchaps/tactical-intelligence-db`, pasta `site/` | R$ 0 |
+| Atualização diária (FotMob + ESPN: jogos de ontem, estatísticas, escalações) | GitHub Actions, todo dia às 06:23 (Brasília) | R$ 0 (repositório público) |
+| Lances (StatsBomb, OpenPlay) | baixados das fontes públicas quando alguém abre o jogo | R$ 0 |
+
+**Perfil:** por padrão o site é **privado (B)**, só seu e com senha, porque leva FotMob, ESPN e Transfermarkt (uso
+pessoal). Um site aberto ao público (perfil A) leva só fontes de licença aberta. Veja `docs/LICENCAS.md`.
+
+## Passo a passo (uma vez, ~20 minutos)
+
+### 1. Atualizar o PC e medir (app FECHADO)
+```powershell
+git checkout main
+git pull
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python -m src.tools.medir_site --montar
+```
+O último comando mostra o tamanho da base do site e a memória que o app vai usar. Se o veredito não for "cabe com
+folga", use `-Anos 2` no passo 4.
+
+### 2. Dois tokens do Hugging Face
+Em https://huggingface.co/settings/tokens, crie:
+- `til-escrita`, do tipo **Write**, para o PC e o GitHub enviarem a base;
+- `til-leitura`, do tipo **Read**, para o site baixar a base.
+
+Cada token aparece uma vez só. Não cole em chat, arquivo ou commit.
+
+Se o dataset `garrinchaps/tactical-intelligence-db` ainda não existir: https://huggingface.co/new-dataset → nome
+`tactical-intelligence-db` → **Private**.
+
+### 3. Guardar o token de escrita no GitHub
+https://github.com/garrinchaps/tactical-intelligence-lab/settings/secrets/actions → **New repository secret** →
+nome `HF_TOKEN`, valor = o token `til-escrita`.
+
+### 4. Primeira base do site (no PC, app fechado)
+```powershell
+.\scripts\publicar_site.ps1
+```
+Ele pede o token `til-escrita`. O token fica só na memória daquela janela. Para uma base menor, rode
+`.\scripts\publicar_site.ps1 -Anos 2`.
+
+### 5. Criar o branch `site` (no GitHub, 1 clique)
+https://github.com/garrinchaps/tactical-intelligence-lab/actions/workflows/site-branch.yml → **Run workflow** →
+deixe o campo vazio (vazio = versão mais nova da `main`) → **Run workflow**. Se o GitHub pedir aprovação do ambiente
+`site`, aprove.
+
+### 6. Publicar o app (no Streamlit)
+1. Abra https://share.streamlit.io/deploy?repository=garrinchaps/tactical-intelligence-lab&branch=site&mainModule=app.py
+   e entre com a conta do GitHub.
+2. Em **Advanced settings**, escolha Python **3.13**.
+3. Em **Secrets**, cole o bloco abaixo, trocando os valores:
+
+```toml
+TIL_SITE_REPO = "garrinchaps/tactical-intelligence-db"
+HF_TOKEN = "<token til-leitura>"
+TIL_MODO_PUBLICO = "1"
+TIL_SENHA = "<uma senha só sua>"
+```
+
+4. Clique em **Deploy**. A primeira abertura baixa a base (de segundos a alguns minutos).
+5. No app publicado, abra **Settings → Sharing**, escolha **Only specific people can view this app** e deixe só o seu
+   e-mail.
+
+### 7. Conferir
+Abra o link, entre com a senha e vá em **Bastidores › Sistema**:
+- **"🕒 Os dados estão em dia?"** mostra a data da base do site e se FotMob/ESPN estão em dia;
+- **"📜 Fontes e licenças"** mostra o perfil "🔒 privado".
+
+## No dia a dia: nada a fazer
+- Todo dia às 06:23 o GitHub baixa a base do site, busca os jogos que faltam (até 30 dias para trás) e os detalhes,
+  e reenvia. Se nada mudou, não envia.
+- O site confere a versão nova a cada 6 h e troca na próxima vez que o app reiniciar.
+- **Scout, réguas e modelos da IA** só mudam quando você roda `.\scripts\publicar_site.ps1` no PC. Rode de vez em
+  quando, por exemplo depois do `atualizar_tudo.ps1`.
+- **Telas novas do app** (depois de uma rodada de melhorias na `main`): rode de novo o passo 5.
+- Para trocar a senha, edite os Secrets no Streamlit. O app reinicia sozinho.
+
+## Site público (perfil A), opcional
+Faça um **segundo** app no Streamlit com `TIL_SITE_PERFIL = "A"` nos Secrets e publique a base pública com
+`.\scripts\publicar_site.ps1 -Perfil A -Repo <outro dataset>`. Ele mostra só os jogos de fontes abertas
+(openfootball, seleções e Wyscout com crédito): placares e algumas estatísticas, **sem Scout e sem FotMob/ESPN**.
+Um site configurado como A recusa instalar a base privada. O site público não tem atualização automática: para
+atualizá-lo, republique do PC.
+
+## Limites honestos
+- **Não é 24 h garantido.** O Streamlit hiberna o app depois de ~12 h sem visita. Quem abrir o link acorda o app (até
+  alguns minutos na primeira vez). Não usamos "pings" para driblar isso.
+- **Não é a base inteira.** O site leva o catálogo inteiro de partidas, mas estatísticas e escalações só dos últimos
+  3 anos. Lances vêm das fontes públicas na hora. Jogos com lances só no seu PC (Wyscout local) não abrem no site. A
+  base inteira (19 GB) não cabe em nenhum serviço grátis sem cartão.
+- **Memória:** ~2,7 GB no plano grátis. Se o app cair por memória, republique com `-Anos 2` (ou 1).
+- **Contas com senha** (`TIL_CONTAS`) ficam num arquivo do servidor que o Streamlit apaga ao reiniciar. A senha única
+  `TIL_SENHA` não tem esse problema.
+- O envio ao Hugging Face foi testado contra um servidor que imita o protocolo, não contra o HF real. Se o primeiro
+  envio falhar, a mensagem diz em que etapa, e nada fica pela metade (o manifest só muda no fim).

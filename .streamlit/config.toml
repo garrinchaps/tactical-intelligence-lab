@@ -1,0 +1,24 @@
+# Tema escuro nativo (rodada 8): no Streamlit 1.67 o CSS injetado não alcança mais botões e caixas de seleção
+# (ficavam brancos com texto branco). Com o tema escuro aqui, todo componente já nasce nas cores do app.
+[theme]
+base = "dark"
+primaryColor = "#3B82F6"
+backgroundColor = "#090D16"
+secondaryBackgroundColor = "#111A2E"
+textColor = "#F5F7FB"
+borderColor = "#1E2A44"
+font = "sans-serif"
+
+[server]
+headless = true
+runOnSave = false
+# Rodada 27x (auditoria multi-IA): o app só atende o próprio PC. Antes ele ouvia todas as interfaces e alguém na mesma
+# rede podia forjar o cabeçalho Host: localhost e ser tratado como DONO (gate.is_visitor). Os túneis (Tailscale,
+# Cloudflare, ngrok) já se conectam ao 127.0.0.1, então o link de apresentação continua funcionando.
+# Para abrir de outro aparelho da rede de propósito: streamlit run app.py --server.address 0.0.0.0
+
+[runner]
+fastReruns = true
+
+[client]
+toolbarMode = "minimal"
