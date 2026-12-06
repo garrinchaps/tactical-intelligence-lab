@@ -21,9 +21,26 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 if (Test-Path ".\venv\Scripts\Activate.ps1") { . .\venv\Scripts\Activate.ps1 }
 
 if (-not $env:HF_TOKEN) {
-    $sec = Read-Host "Cole o token do Hugging Face (escrita) e aperte Enter" -AsSecureString
-    $env:HF_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
-        [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+    # Rodada 28e: Ctrl+V na caixa de senha do PowerShell cola UM caractere de controle (aparecia "*" só) — o HF
+    # respondia 400. Agora: copie o token (Ctrl+C no site) e aperte Enter; o script lê da área de transferência,
+    # sem mostrar, e apaga a área de transferência depois.
+    Write-Host "Copie o token do Hugging Face (tipo Write) com Ctrl+C no site." -ForegroundColor Cyan
+    $sec = Read-Host "Depois aperte Enter aqui (ou cole com o BOTAO DIREITO do mouse e aperte Enter)" -AsSecureString
+    $tok = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+    $tok = ($tok -replace '[\x00-\x20]', '')
+    if ($tok.Length -lt 20) {
+        $clip = (Get-Clipboard -Raw -ErrorAction SilentlyContinue)
+        if ($clip) { $tok = ($clip -replace '[\x00-\x20]', '') }
+    }
+    if (-not $tok.StartsWith("hf_") -or $tok.Length -lt 30) {
+        Write-Host ("Não recebi um token válido (chegaram {0} caracteres; o token começa com 'hf_' e tem ~37)." -f $tok.Length) -ForegroundColor Yellow
+        Write-Host "Copie o token de novo no site (Ctrl+C) e rode o comando outra vez, só apertando Enter." -ForegroundColor Yellow
+        exit 1
+    }
+    $env:HF_TOKEN = $tok
+    Remove-Variable tok, clip, sec -ErrorAction SilentlyContinue
+    try { Set-Clipboard -Value " " } catch {}
+    Write-Host "Token recebido (não será mostrado)."
 }
 $env:TIL_SITE_REPO = $Repo
 $env:AUTO_SYNC = "0"

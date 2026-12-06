@@ -7,7 +7,7 @@ import pytest
 from src.tools import hf_http
 from src.tools.hf_http import HFError, HFRepo
 
-TOK = "tok_teste_123"
+TOK = "hf_" + "t" * 34
 
 
 def _repo(handler, repo="dono/base"):
@@ -84,3 +84,23 @@ def test_so_enviar_sem_pacote(tmp_path, monkeypatch):
 def test_ps1_tem_bom_e_opcoes():
     b = open("scripts/publicar_site.ps1", "rb").read()
     assert b.startswith(b"\xef\xbb\xbf") and b"SoEnviar" in b and b"Conferir" in b
+
+
+def test_token_curto_ou_ctrl_v_explica_sem_rede():
+    def h(req):
+        return httpx.Response(400)
+    for bad in ["\x16", "abc", "hf_curto"]:
+        r = HFRepo("dono/base", tok=bad, client=httpx.Client(transport=httpx.MockTransport(h)))
+        with pytest.raises(HFError) as e:
+            r.preflight(log=lambda m: None)
+        assert "botão direito" in str(e.value)
+
+
+def test_token_limpa_controle(monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "\x16 hf_abc\r\n")
+    assert hf_http.token() == "hf_abc"
+
+
+def test_ps1_le_area_de_transferencia():
+    s = open("scripts/publicar_site.ps1", encoding="utf-8-sig").read()
+    assert "Get-Clipboard" in s and 'StartsWith("hf_")' in s

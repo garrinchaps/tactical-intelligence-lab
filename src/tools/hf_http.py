@@ -33,7 +33,7 @@ class HFError(RuntimeError):
 def token() -> str:
     v = os.getenv("HF_TOKEN", "")
     if v:
-        return v.strip()
+        return "".join(ch for ch in v if ch > " ")        # tira espaço/quebra/caractere de controle colado junto
     try:
         import streamlit as st
 
@@ -83,10 +83,21 @@ class HFRepo:
     # ------------------------------------------------------------------ conferência antes de enviar
     def whoami(self) -> dict:
         """Conta dona do token e se ele pode gravar. Nunca devolve o token."""
-        r = self.http.get(f"{ENDPOINT}/api/whoami-v2", headers=self._auth())
+        t = self._tok or ""
+        bad_fmt = HFError(f"o token recebido não tem o formato do Hugging Face (chegaram {len(t)} caracteres; ele "
+                          "começa com 'hf_' e tem ~37). No PowerShell, Ctrl+V na caixa de senha não cola: copie o token "
+                          "e só aperte Enter, ou cole com o botão direito do mouse.")
+        try:
+            r = self.http.get(f"{ENDPOINT}/api/whoami-v2", headers=self._auth())
+        except Exception:
+            if not t.startswith("hf_") or len(t) < 30:
+                raise bad_fmt
+            raise
+        if r.status_code in (400, 401) and (not t.startswith("hf_") or len(t) < 30):
+            raise bad_fmt
         if r.status_code == 404:                 # espelho/servidor sem essa rota: não dá para conferir a conta
             return {}
-        if r.status_code == 401:
+        if r.status_code in (400, 401):
             raise HFError("o token do Hugging Face foi recusado (colado errado, apagado ou vencido). Crie outro em "
                           "huggingface.co → Settings → Access Tokens, tipo 'Write'.")
         self._check(r, "conferir o token")

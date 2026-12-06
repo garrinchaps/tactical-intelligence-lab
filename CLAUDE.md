@@ -1442,6 +1442,11 @@ dataset, dataset existe/privado — mensagens em português, nunca o token); err
 do disco aos pedaços. `publicar_site.ps1 -SoEnviar` (envia o pacote já pronto, sem os ~13 min de montagem) e `-Conferir`;
 arquivo com BOM (acentos quebrados no PowerShell 5.1).
 
+Rodada 28e (06/12/2026, 846 testes verdes): `-Conferir` deu 400 três vezes com UM "*" na tela — Ctrl+V na caixa de senha do PowerShell cola
+um caractere de controle, não o token (provável causa do 400 original também). O script agora lê o token da ÁREA DE
+TRANSFERÊNCIA quando a caixa vem vazia/curta (copie no site e só aperte Enter; ou cole com o botão direito), tira
+caracteres de controle, exige "hf_" + ~37 caracteres e limpa a área de transferência; `hf_http` explica o formato errado.
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial
