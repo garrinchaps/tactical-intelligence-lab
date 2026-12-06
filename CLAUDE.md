@@ -1435,6 +1435,13 @@ Rodada 28c (06/12/2026): `proc.run` em modo texto lê com `errors="replace"` (sc
 Windows — aviso UnicodeDecodeError nos testes). Site: nada publicado ainda (sem branch `site`, sem pasta compartilhada do
 PC nesta sessão); os passos de login (HF, segredo do GitHub, share.streamlit.io) continuam com o usuário.
 
+Rodada 28d (06/12/2026, 843 testes verdes): `publicar_site.ps1` montou o pacote (454.821 partidas, núcleo 3,42 GB → 646 MB) e caiu no envio
+com `LFS batch: HTTP 400 ''`. `hf_http`: conferência ANTES de montar (`preflight`: conta do token, tipo Write, dono do
+dataset, dataset existe/privado — mensagens em português, nunca o token); erro mostra os cabeçalhos `X-Error-*` do HF
+(o corpo vinha vazio); preupload como o cliente oficial; LFS batch tenta de novo sem `ref` e com Basic; envio simples lê
+do disco aos pedaços. `publicar_site.ps1 -SoEnviar` (envia o pacote já pronto, sem os ~13 min de montagem) e `-Conferir`;
+arquivo com BOM (acentos quebrados no PowerShell 5.1).
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

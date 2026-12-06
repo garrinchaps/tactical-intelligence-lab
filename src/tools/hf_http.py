@@ -75,9 +75,49 @@ class HFRepo:
 
     def _check(self, r, what: str):
         if r.status_code >= 400:
-            # nunca ecoa cabeçalhos (têm o token); só o código e um trecho curto da resposta
-            raise HFError(f"{what}: HTTP {r.status_code} {r.text[:200]!r}")
+            # nunca ecoa os cabeçalhos do PEDIDO (têm o token); da resposta só os de erro do HF, que explicam o motivo
+            # quando o corpo vem vazio (rodada 28d: "LFS batch: HTTP 400 ''" não dizia nada)
+            raise HFError(f"{what}: HTTP {r.status_code} {_why(r)}")
         return r
+
+    # ------------------------------------------------------------------ conferência antes de enviar
+    def whoami(self) -> dict:
+        """Conta dona do token e se ele pode gravar. Nunca devolve o token."""
+        r = self.http.get(f"{ENDPOINT}/api/whoami-v2", headers=self._auth())
+        if r.status_code == 404:                 # espelho/servidor sem essa rota: não dá para conferir a conta
+            return {}
+        if r.status_code == 401:
+            raise HFError("o token do Hugging Face foi recusado (colado errado, apagado ou vencido). Crie outro em "
+                          "huggingface.co → Settings → Access Tokens, tipo 'Write'.")
+        self._check(r, "conferir o token")
+        j = r.json() or {}
+        tok = ((j.get("auth") or {}).get("accessToken") or {})
+        orgs = [o.get("name") for o in (j.get("orgs") or []) if o.get("name")]
+        return {"conta": j.get("name") or "", "organizacoes": orgs, "tipo": tok.get("role") or "",
+                "permissoes": tok.get("fineGrained") or {}}
+
+    def preflight(self, log: Callable[[str], None] = print) -> dict:
+        """Confere token, dono e repositório ANTES de gastar minutos enviando. Mensagens em português."""
+        who = self.whoami()
+        if not who:
+            log("  (este servidor não informa a conta do token; seguindo sem conferir)")
+            return {}
+        owner = self.repo.split("/", 1)[0]
+        log(f"  token da conta '{who['conta']}' (tipo {who['tipo'] or '?'})")
+        if who["tipo"] == "read":
+            raise HFError("o token é só de LEITURA. Para publicar crie um token do tipo 'Write' "
+                          "(o de leitura fica para o Streamlit).")
+        if owner not in [who["conta"], *who["organizacoes"]]:
+            raise HFError(f"o repositório é de '{owner}', mas o token é da conta '{who['conta']}'. Rode com "
+                          f"-Repo \"{who['conta']}/{self.repo.split('/', 1)[1]}\" ou use um token da conta '{owner}'.")
+        r = self.http.get(f"{ENDPOINT}/api/{self._plural}/{self.repo}", headers=self._auth())
+        if r.status_code in (401, 404):
+            raise HFError(f"o dataset '{self.repo}' não existe (ou o token não enxerga). Crie em huggingface.co → "
+                          f"New Dataset, nome exatamente '{self.repo.split('/', 1)[1]}', Private.")
+        self._check(r, "conferir o repositório")
+        info = r.json() or {}
+        log(f"  dataset '{self.repo}' encontrado ({'privado' if info.get('private') else 'PÚBLICO'})")
+        return {**who, "privado": bool(info.get("private"))}
 
     def resolve_url(self, path: str) -> str:
         pre = "" if self.kind == "model" else f"{self._plural}/"
@@ -114,13 +154,38 @@ class HFRepo:
         return dest
 
     # ------------------------------------------------------------------ envio
-    def _lfs_upload(self, path: Path, oid: str, size: int, log: Callable[[str], None]) -> None:
+    def _preupload(self, rpath: str, size: int, sample: bytes) -> None:
+        """Como o cliente oficial: avisa o servidor do arquivo antes do LFS (falha aqui não impede o envio)."""
+        try:
+            self.http.post(f"{ENDPOINT}/api/{self._plural}/{self.repo}/preupload/{self.rev}",
+                           content=json.dumps({"files": [{"path": rpath, "size": size,
+                                                          "sample": base64.b64encode(sample).decode()}]}),
+                           headers=self._auth({"Content-Type": "application/json"}))
+        except Exception:
+            pass
+
+    def _batch(self, oid: str, size: int):
         pre = "" if self.kind == "model" else f"{self._plural}/"
         batch = f"{ENDPOINT}/{pre}{self.repo}.git/info/lfs/objects/batch"
-        body = {"operation": "upload", "transfers": ["basic", "multipart"], "hash_algo": "sha256",
+        lfs = {"Accept": "application/vnd.git-lfs+json", "Content-Type": "application/vnd.git-lfs+json"}
+        full = {"operation": "upload", "transfers": ["basic", "multipart"], "hash_algo": "sha256",
                 "objects": [{"oid": oid, "size": size}], "ref": {"name": self.rev}}
-        hdr = self._auth({"Accept": "application/vnd.git-lfs+json", "Content-Type": "application/vnd.git-lfs+json"})
-        r = self._check(self.http.post(batch, content=json.dumps(body), headers=hdr), "LFS batch")
+        bare = {"operation": "upload", "transfers": ["basic", "multipart"], "objects": [{"oid": oid, "size": size}]}
+        basic = dict(lfs)
+        if self._tok:            # o git-lfs manda usuário + token em Basic; alguns servidores só aceitam assim
+            basic["Authorization"] = "Basic " + base64.b64encode(f"hf_user:{self._tok}".encode()).decode()
+        first = None
+        for body, hdr in ((full, self._auth(lfs)), (bare, self._auth(lfs)), (full, basic)):
+            r = self.http.post(batch, content=json.dumps(body), headers=hdr)
+            if r.status_code < 400:
+                return r
+            first = first or r
+            if r.status_code not in (400, 401, 422):
+                break
+        return self._check(first, "LFS batch")
+
+    def _lfs_upload(self, path: Path, oid: str, size: int, log: Callable[[str], None]) -> None:
+        r = self._batch(oid, size)
         obj = (r.json().get("objects") or [{}])[0]
         if obj.get("error"):
             raise HFError(f"LFS recusou {path.name}: {obj['error']}")
@@ -143,9 +208,9 @@ class HFRepo:
                                            headers={"Content-Type": "application/vnd.git-lfs+json"}),
                             "concluir envio em partes")
             else:
-                with open(path, "rb") as fh:
-                    self._check(self.http.put(up["href"], content=fh.read(), headers={
-                        k: v for k, v in header.items() if not k.isdigit()}), "envio LFS")
+                hdr = {k: v for k, v in header.items() if not k.isdigit()}
+                hdr["Content-Length"] = str(size)           # lê do disco aos pedaços (não carrega 600 MB na memória)
+                self._check(self.http.put(up["href"], content=_chunks(path), headers=hdr), "envio LFS")
         ver = actions.get("verify")
         if ver:
             self._check(self.http.post(ver["href"], content=json.dumps({"oid": oid, "size": size}),
@@ -164,6 +229,8 @@ class HFRepo:
                 continue
             oid = sha256_file(local)
             log(f"  enviando {rpath} ({size / 1e6:.1f} MB)…")
+            with open(local, "rb") as fh:
+                self._preupload(rpath, size, fh.read(512))
             t0 = time.time()
             self._lfs_upload(local, oid, size, log)
             log(f"  {rpath} ok em {time.time() - t0:.0f} s")
@@ -174,6 +241,31 @@ class HFRepo:
         r = self._check(self.http.post(url, content=nd, headers=self._auth({"Content-Type": "application/x-ndjson"})),
                         "commit")
         return r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+
+
+def _chunks(path: Path, size: int = 1 << 22):
+    with open(path, "rb") as fh:
+        for b in iter(lambda: fh.read(size), b""):
+            yield b
+
+
+def _why(r) -> str:
+    """Motivo do erro: cabeçalhos X-Error-* do HF (quando o corpo vem vazio) + trecho do corpo. Sem dados do pedido."""
+    bits = []
+    for h in ("x-error-code", "x-error-message"):
+        v = (r.headers.get(h) or "").strip()
+        if v:
+            bits.append(v[:200])
+    try:
+        body = (r.text or "").strip()
+    except Exception:
+        body = ""
+    if body:
+        bits.append(body[:200])
+    hint = {400: "pedido recusado — confira o nome do dataset e se o token é da conta dona",
+            401: "token recusado", 403: "o token não pode gravar neste repositório (precisa ser 'Write')",
+            404: "repositório não encontrado"}.get(r.status_code, "")
+    return " · ".join(bits) if bits else (hint or "sem detalhes")
 
 
 def iter_files(root: Path, patterns: Iterable[str]) -> List[Path]:

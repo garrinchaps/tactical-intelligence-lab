@@ -199,6 +199,8 @@ def send(out_dir: Path = OUT_DIR, repo: Optional[str] = None, progress=print) ->
         raise SystemExit("HF_TOKEN (com permissão de escrita) não está definido — nada foi enviado.")
     man = json.loads((out_dir / MANIFEST).read_text(encoding="utf-8"))
     r = HFRepo(repo or repo_name())
+    progress("Conferindo token e dataset antes de enviar…")
+    r.preflight(log=progress)
     up = {f"{PREFIX}/{name}": out_dir / name for name in man["arquivos"]}
     if ART_TGZ not in man["arquivos"]:                    # só a base: mantém os artefatos já publicados
         try:
@@ -241,6 +243,9 @@ def main(argv=None) -> int:
     ap.add_argument("--so-base", action="store_true", help="não empacota os artefatos")
     ap.add_argument("--nucleo-pronto", default=None, help="usa este núcleo (já atualizado) em vez de cortar o banco")
     ap.add_argument("--enviar", action="store_true")
+    ap.add_argument("--so-enviar", action="store_true",
+                    help="não monta de novo: envia o pacote já pronto em data/publicacao/site")
+    ap.add_argument("--conferir", action="store_true", help="só confere token e dataset (não monta nem envia)")
     ap.add_argument("--baixar", action="store_true")
     ap.add_argument("--com-artefatos", action="store_true", help="com --baixar: baixa também os artefatos")
     ap.add_argument("--repo", default=None)
@@ -253,6 +258,37 @@ def main(argv=None) -> int:
         man = fetch(a.repo, with_artifacts=a.com_artefatos)
         print(f"Pacote {man['versao']} baixado ({man.get('partidas')} partidas) em {time.time() - t0:.0f} s.")
         return 0
+    if a.conferir or a.so_enviar:
+        from src.tools.hf_http import HFError, HFRepo, token
+
+        if not token():
+            print("HF_TOKEN não está definido — nada foi conferido nem enviado.")
+            return 1
+        try:
+            if a.conferir:
+                HFRepo(a.repo or repo_name()).preflight()
+                print("Tudo certo: o token pode gravar neste dataset.")
+                return 0
+            if not (OUT_DIR / MANIFEST).exists():
+                print(f"Não há pacote pronto em {OUT_DIR}. Rode sem -SoEnviar para montar.")
+                return 1
+            send(repo=a.repo)
+        except HFError as e:
+            print(f"Não deu: {e}")
+            return 1
+        print(f"Concluído em {time.time() - t0:.0f} s.")
+        return 0
+    if a.enviar:                       # confere ANTES dos ~13 min de montagem
+        from src.tools.hf_http import HFError, HFRepo, token
+
+        if not token():
+            print("HF_TOKEN (com permissão de escrita) não está definido — nada foi montado.")
+            return 1
+        try:
+            HFRepo(a.repo or repo_name()).preflight()
+        except HFError as e:
+            print(f"Não deu: {e}")
+            return 1
     src = None
     if not a.nucleo_pronto:
         from src.data_hub.db import DEFAULT_DB
@@ -264,7 +300,13 @@ def main(argv=None) -> int:
     build(src, a.anos, with_artifacts=not a.so_base, origin=a.origem_rotulo,
           nucleo_ready=Path(a.nucleo_pronto) if a.nucleo_pronto else None, profile=a.perfil)
     if a.enviar:
-        send(repo=a.repo)
+        from src.tools.hf_http import HFError
+
+        try:
+            send(repo=a.repo)
+        except HFError as e:
+            print(f"Não deu: {e}\nO pacote ficou pronto; para tentar de novo sem montar: .\\scripts\\publicar_site.ps1 -SoEnviar")
+            return 1
     print(f"Concluído em {time.time() - t0:.0f} s.")
     return 0
 
