@@ -1,0 +1,61 @@
+# Rodada 28l — reproduz o site (branch `site`, base real do dataset privado) e mede memória/erros tela a tela.
+# Só por disparo manual. Não publica nada; não envia artefatos (os dados do perfil privado não podem ficar públicos).
+name: Site - diagnóstico de memória (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      telas:
+        description: "Telas a abrir, separadas por vírgula"
+        default: "scout,rankings,assistente,buscar,escalacao,comparar"
+        type: string
+      app_ref:
+        description: "Branch do app a medir (padrão: site; outro branch recebe a configuração da nuvem)"
+        default: "site"
+        type: string
+      passos:
+        description: "Também medir a memória de cada passo da preparação (sim/nao)"
+        default: "sim"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      TIL_SITE_REPO: ${{ vars.TIL_SITE_REPO || 'garrinchaps/tactical-intelligence-db' }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tool
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.app_ref }}
+          path: app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Configuração da nuvem (branch que não é o site)
+        if: inputs.app_ref != 'site'
+        run: python3 app/scripts/site_config_nuvem.py app/.streamlit/config.toml
+        working-directory: .
+      - name: Requisitos do site + navegador
+        run: |
+          pip install -r app/requirements.txt
+          pip install psutil playwright
+          python -m playwright install --with-deps chromium
+      - name: Memória de cada passo da preparação
+        if: inputs.passos == 'sim'
+        working-directory: app
+        run: python ../tool/scripts/diagnostico_passos.py
+      - name: Abrir o site e medir
+        env:
+          TELAS: ${{ inputs.telas }}
+        run: |
+          export TIL_SENHA="diag-$(openssl rand -hex 12)"
+          python tool/scripts/diagnostico_site.py --app app --telas "$TELAS"

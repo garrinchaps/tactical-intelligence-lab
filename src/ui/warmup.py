@@ -62,6 +62,16 @@ def remember(kind: str, value: Any) -> None:
 
 
 # ------------------------------------------------------------------ passos
+def _site_light() -> bool:
+    """Site (pouca memória): só o essencial é pré-carregado; Rankings, índice e recentes ficam para quando abrirem."""
+    try:
+        from src.data_hub.db import light_memory
+
+        return light_memory()
+    except Exception:
+        return False
+
+
 def _plan() -> List[Tuple[str, Callable[[], Any]]]:
     recent = _read_recent()
     matches = list(dict.fromkeys(recent["jogos"]))[:MAX_MATCHES]      # rodada 20: sem jogo "padrão"
@@ -87,6 +97,8 @@ def _plan() -> List[Tuple[str, Callable[[], Any]]]:
         scout._market_data(S.version())
 
     steps.append(("Mercado do Scout", market))
+    if _site_light():                                    # rodada 28l: no site, o resto abre quando a tela pedir
+        return steps
 
     def rankings():
         from datetime import date

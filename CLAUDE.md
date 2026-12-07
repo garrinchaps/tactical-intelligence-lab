@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (922 testes verdes na rodada 28k).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (925 testes verdes na rodada 28l).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1565,6 +1565,19 @@ Rodada 28k (07/12/2026, 922 testes verdes) — autorização ampliada do Matheus
   `DataHubDB` (aberta pela recuperação dos dias perdidos) segurava a base em WAL. `db.close_pool()` +
   `site_atualizar.finalize_db` (fecha o pool, tenta de novo e, se ainda houver alguém, compacta por `VACUUM INTO` com
   conferência de integridade; diário antigo guardado à parte, nunca aplicado à cópia).
+- ✅ Prova: `site-atualizar.yml` disparado à mão na main eff5f33 (run 47754247598) terminou VERDE em 2 h 32: +53 partidas,
+  +73.674 linhas de estatística (ESPN temporada/resumos/narração/Opta, elencos, Transfermarkt), Rankings e Scout refeitos
+  (46.381 jogadores), base e artefatos reenviados ao dataset; o fechamento da base passou de primeira.
+
+Rodada 28l (07/12/2026, 925 testes verdes) — "o site caiu de novo na aba Scout":
+- Medido no GitHub Actions com a base real do site (`site-diagnostico.yml`, manual: abre o app num navegador, mede a
+  memória tela a tela e, com `passos=sim`, cada passo da preparação; não publica dado nenhum): pico de 6.257 MB contra
+  ~2.700 MB do plano grátis. Causa: no site a atualização automática estava LIGADA — subia o processo de fundo
+  (fotografia do Scout, Rankings, índices, sincronização) dentro do servidor da nuvem — e o pré-aquecimento carregava tudo.
+- ✅ `autosync.enabled()` = False no site (`light_memory`; quem atualiza é o robô diário; `TIL_SITE_AUTO_SYNC=1` religa);
+  `warmup._plan` no site só pré-carrega base + mercado do Scout (Rankings, índice e recentes abrem quando a tela pede).
+  Depois: pico 2.122 MB, estável ~1,8 GB, Scout/Rankings/Assistente/Buscar/Escalação/Comparar sem erro.
+- Rankings continuam no menu (a Mesa só permite tirar quando o Assistente tiver paridade).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

@@ -36,6 +36,13 @@ MANUAL_ONLY = ["api_football", "estatisticas_brasil", "cbf", "espn_historico", "
 def enabled() -> bool:
     if os.getenv("TIL_MODO_PUBLICO", "0").strip().lower() in ("1", "true", "sim", "yes"):
         return False                                     # rodada 18: versão pública não baixa nada sozinha
+    try:                                                 # rodada 28l: no site quem atualiza é o robô diário do GitHub;
+        from src.data_hub.db import light_memory         # o processo de fundo (Scout, Rankings, índices) estourava a
+                                                         # memória do Streamlit Cloud (~2,7 GB)
+        if light_memory() and os.getenv("TIL_SITE_AUTO_SYNC", "0").strip() not in ("1", "true", "sim"):
+            return False
+    except Exception:
+        pass
     return os.getenv("AUTO_SYNC", "1").strip() not in ("0", "false", "False", "nao", "não")
 
 
