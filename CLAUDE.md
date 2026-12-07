@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (919 testes verdes na rodada 28j).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (922 testes verdes na rodada 28k).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1555,6 +1555,16 @@ Rodada 28j (07/12/2026; SÓ no branch de trabalho) — revisão cruzada do ChatG
 - Site: a branch `site` foi montada da `main` antiga (734f36b, antes das rodadas 28f–28j) — por isso instalava xgboost/
   nvidia, sem o teto de 1 GB nem o modo de pouca memória, e o Scout caía por memória. Só se atualiza depois que o código
   chegar à `main` (aguarda a revisão cruzada) e o `site-branch.yml` for disparado de novo.
+
+Rodada 28k (07/12/2026, 922 testes verdes) — autorização ampliada do Matheus na Mesa ("integre e publique"):
+- ✅ 28h-b/28i/28j integradas na `main` pelo PR #29 (CI verde no SHA b6eb47e: scout-engine e full-regression; merge
+  2ab9bd4; voltar = main em 78ebba2). Branch `site` refeita pelo `site-branch.yml` a partir de 2ab9bd4 (commit 3232009:
+  requirements da nuvem sem xgboost/nvidia, modo de pouca memória, teto de 1 GB). O endereço do site no Streamlit Cloud
+  não está no repositório: conferir no share.streamlit.io que ele reiniciou com o commit novo.
+- ✅ Robô diário do site (06/12) trabalhou 2 h 30 e caiu no último passo com "database is locked": uma conexão do pool do
+  `DataHubDB` (aberta pela recuperação dos dias perdidos) segurava a base em WAL. `db.close_pool()` +
+  `site_atualizar.finalize_db` (fecha o pool, tenta de novo e, se ainda houver alguém, compacta por `VACUUM INTO` com
+  conferência de integridade; diário antigo guardado à parte, nunca aplicado à cópia).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
