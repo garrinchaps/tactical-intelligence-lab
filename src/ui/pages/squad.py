@@ -794,6 +794,7 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
     st.markdown(MV.hero(team, rival, when, comp_txt, "✅ escalações OFICIAIS publicadas" if off else
                         "escalações prováveis (a oficial sai ~1 h antes)", team_home=home_is_team),
                 unsafe_allow_html=True)
+    st.caption(" · ".join(MV.fixture_context(team, rival, dict(f) if f is not None else None, a, b)))   # r28i
     _probabilities(team, rival, me["names"], rv["names"], f, version, w)       # rodada 25b
     mode = st.radio("Nossa escalação", ["Provável", "Melhor contra o rival"], horizontal=True, key=f"{w}_mode")
     if off_me and mode == "Provável":

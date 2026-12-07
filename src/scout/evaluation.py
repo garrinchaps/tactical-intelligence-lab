@@ -711,6 +711,31 @@ def build(db, days: int = 400) -> Dict[str, Any]:
             "segundos": round(time.time() - t0, 1), "jogos": int(g["match_id"].nunique())}
 
 
+def uncertainty_columns(df: pd.DataFrame, niveis: Any, value_col: str = "desempenho_90") -> pd.DataFrame:
+    """RANKING-UNCERTAINTY-001: cada linha do ranking diz o nível da liga usado (e se foi APRENDIDO pelos jogadores
+    que atuaram em duas competições ou é a ESTIMATIVA prévia) e uma margem aproximada pela amostra.
+
+    Margem = 15 pontos × √(900 / minutos), limitada a 4–30: com 900 min ≈ ±15, com 3.600 min ≈ ±7,5. É uma faixa por
+    regra do laboratório (cai com a raiz dos minutos, como o erro de uma média), não um intervalo calibrado."""
+    out = df.copy()
+    lv = pd.DataFrame(niveis or []) if not isinstance(niveis, pd.DataFrame) else niveis
+    if not lv.empty and "comp" in lv and "comp" in out:
+        lvl = dict(zip(lv["comp"], lv.get("nivel", pd.Series(dtype=float))))
+        base = dict(zip(lv["comp"], lv.get("base", pd.Series("", index=lv.index)).astype(str)))
+        out["nivel_liga"] = out["comp"].map(lvl)
+        out["nivel_base"] = out["comp"].map(lambda c: ("aprendido" if str(base.get(c, "")).startswith("modelo")
+                                                       else "estimado" if c in base else "sem nível"))
+    else:
+        out["nivel_liga"] = np.nan
+        out["nivel_base"] = "sem nível"
+    mins = pd.to_numeric(out.get("minutes"), errors="coerce")
+    marg = (15.0 * np.sqrt(900.0 / mins.clip(lower=90))).clip(4, 30)
+    out["margem"] = marg.where(mins > 0).round(0)
+    if value_col in out:
+        out.loc[pd.to_numeric(out[value_col], errors="coerce").isna(), "margem"] = np.nan
+    return out
+
+
 def save(res: Dict[str, Any]) -> None:
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     ev = res["jogadores"]
