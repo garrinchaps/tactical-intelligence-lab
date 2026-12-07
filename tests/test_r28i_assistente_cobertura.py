@@ -66,3 +66,15 @@ def test_desenho_sem_lances_diz_que_nao_da_para_conferir():
     g = R.Game("A", "B", 1, 0, {})
     txt = R.formation_hypothesis(g, "4-3-3", "4-2-3-1", {"titulo": "B com a bola: os lados ficam livres"})
     assert "não dá para conferir em campo" in txt
+
+
+def test_r28j_xa_dos_lances_aparece_como_estimativa(final):
+    meta, df = final
+    md = B.respond("quem mais criou perigo?", meta, df, {})["markdown"]
+    assert "xA estimado" in md and "não é o xA oficial" in md
+    # jogo só com estatísticas da fonte: xA é o publicado, sem o rótulo de estimativa
+    g = R.Game("A", "B", 1, 0, {})
+    g.players = pd.DataFrame({"player": ["x", "y"], "team": ["A", "B"], "minutes": [90, 90],
+                              "xg": [.8, .3], "xa": [.2, .4]})
+    md2 = D.h_danger(g, "quem criou mais perigo?", "A", None)
+    assert "xA" in md2 and "estimado" not in md2

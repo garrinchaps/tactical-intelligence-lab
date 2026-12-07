@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (909 testes verdes na rodada 28i).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (919 testes verdes na rodada 28j).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1539,6 +1539,22 @@ visual A1–A9, missão operacional, revisão da ESPN e mandato de evolução):
   nível da liga (aprendido × estimado), ± margem pela amostra (regra declarada) e data da avaliação.
 - Não feito daqui: medição real de velocidade (só no PC), motor de nota 0–10 por função sem FotMob, fila de cobertura
   por prioridade (Brasil → Europa → América do Sul) com circuito; Rankings ficam até o Assistente ter paridade.
+
+Rodada 28j (07/12/2026; SÓ no branch de trabalho) — revisão cruzada do ChatGPT (rev. 283, "não fazer merge ainda") e erros do PC:
+- ✅ Scout caía com `NameError: votes` (Top 5/Três melhores; também na `main`) e o Comparar tinha `unit` indefinido;
+  coluna "Valor" do dossiê sempre texto (avisos do Arrow). Teste estático procura nomes indefinidos nessas funções.
+- ✅ Cobertura do Scout: competição com < 25 jogadores vira linha "amostra pequena" (nunca some) e impede "universo
+  completo"; casamento pelo id da FotMob (`stats_json.fotmob_id` × `fotmob_id` do universo), nome só como plano B.
+- ✅ Simulação: `_shares_100` devolve None com zero/NaN/infinito/negativo (antes "1% · 1% · 1%" ou erro); a linha some.
+- ✅ Reparo ESPN: fração só vira porcentagem com prova pelos totais do mesmo time (certos ÷ tentados); porcentagem baixa
+  legítima e linha sem totais não mudam (`sem_prova`).
+- ✅ xA dos lances rotulado "xA estimado" (xG do chute que veio do passe), com nota "não é o xA oficial".
+- ✅ Rivalidade: pesos documentados (docs/SCOUT_RIVALIDADE.md, escala editorial = hipótese), sem teto, desconto até 30
+  pontos, nunca veto nem "Fora da realidade".
+- ✅ Rankings: coluna "Faixa pela amostra (regra, não é IC)" com fórmula e "empate prático, sem teste estatístico".
+- Site: a branch `site` foi montada da `main` antiga (734f36b, antes das rodadas 28f–28j) — por isso instalava xgboost/
+  nvidia, sem o teto de 1 GB nem o modo de pouca memória, e o Scout caía por memória. Só se atualiza depois que o código
+  chegar à `main` (aguarda a revisão cruzada) e o `site-branch.yml` for disparado de novo.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

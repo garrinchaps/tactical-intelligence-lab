@@ -664,7 +664,11 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
         res, xg = r["resultado"], r["gols_esperados"]
         from src.intelligence.lab_ai.reasoning import _shares_100
 
-        ph, pe, pa = _shares_100([res["mandante"], res["empate"], res["visitante"]])   # r28i: soma sempre 100%
+        shares = _shares_100([res.get("mandante"), res.get("empate"), res.get("visitante")])   # r28i: soma sempre 100%
+        if shares is None:                     # r28j: probabilidade inválida/zerada = sem estimativa
+            st.caption("Sem probabilidades: o modelo não devolveu valores válidos para este jogo.")
+            return
+        ph, pe, pa = shares
         c = st.columns(3)
         c[0].metric(f"Vitória {home}", f"{ph}%")
         c[1].metric("Empate", f"{pe}%")

@@ -54,3 +54,17 @@ def test_horizonte_90_em_jogo_normal():
 def test_arredondamento_soma_100():
     for vals in ([.333, .333, .334], [.475, .245, .28], [1.0, 0, 0], [.005, .99, .005]):
         assert sum(R._shares_100(vals)) == 100
+
+
+def test_r28j_arredondamento_com_valores_invalidos():
+    import math
+    from src.intelligence.lab_ai import reasoning as R
+
+    for bad in ([0, 0, 0], [math.nan, .5, .5], [math.inf, .2, .1], [-0.1, .6, .5], [None, .5, .5], [], ["x", 1, 1]):
+        assert R._shares_100(bad) is None, bad
+    assert R._shares_100([1.0, 0, 0]) == [100, 0, 0]          # zero legítimo em um dos estados
+    assert R._shares_100([1 / 3, 1 / 3, 1 / 3]) == [34, 33, 33]
+    assert sum(R._shares_100([0.004, 0.003, 0.993])) == 100
+    # a linha do Assistente some (não inventa) quando a simulação não devolveu números válidos
+    assert R.wp_line(None, {"home": math.nan, "draw": 0.3, "away": 0.3}) is None
+    assert R.wp_line(None, {"home": 0, "draw": 0, "away": 0}) is None

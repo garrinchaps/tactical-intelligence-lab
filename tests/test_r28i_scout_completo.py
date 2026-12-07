@@ -18,7 +18,9 @@ def test_cobertura_marca_competicao_faltando_com_denominador():
     u = pd.DataFrame({"nome": [f"craque{i}" for i in range(30)] + ["jogador1", "jogador2"]})
     rows = C.coverage(_base(), u)
     by = {r["competicao"]: r for r in rows}
-    assert "Liga pequena" not in by                       # amostra pequena fica fora da conta
+    # rodada 28j (revisão do ChatGPT): amostra pequena NÃO some — aparece marcada
+    assert by["Liga pequena"]["amostra_pequena"] and by["Liga pequena"]["faltando"]
+    assert by["Liga pequena"]["na_base"] == 5
     assert by["Brasileirão Série B"]["faltando"] and by["Brasileirão Série B"]["na_base"] == 40
     assert by["Brasileirão Série B"]["no_scout"] == 2
     assert not by["Premier League"]["faltando"]
@@ -102,3 +104,56 @@ def test_base_players_le_so_competicoes_masculinas_adultas(tmp_path):
 
     base = C.base_players(db, today=dt.date(2026, 12, 1))
     assert list(base) == ["Brasileirão Série B"]           # feminino, base e jogo velho ficam fora
+
+
+def test_r28j_amostra_pequena_impede_universo_completo():
+    rows = C.coverage(_base(), pd.DataFrame({"nome": [f"craque{i}" for i in range(30)]
+                                             + [f"jogador{i}" for i in range(40)]}))
+    st = C.assess({"parcial": False, "cobertura": rows}, {})
+    assert not st["completo"]                                  # a Liga pequena (0/5) impede a afirmação
+    assert [r["competicao"] for r in st["amostra_pequena"]] == ["Liga pequena"]
+    assert not st["faltando"]                                  # contada à parte, com o motivo próprio
+    assert any("amostra pequena" in m for m in st["motivos"])
+    assert "amostra pequena" in C.names(st["amostra_pequena"])
+    # coberta = sem ressalva
+    full = C.coverage(_base(), pd.DataFrame({"nome": [f"craque{i}" for i in range(30)]
+                                             + [f"jogador{i}" for i in range(40)] + [f"x{i}" for i in range(5)]}))
+    assert C.assess({"parcial": False, "cobertura": full}, {})["completo"]
+
+
+def test_r28j_casamento_pelo_id_canonico():
+    base = {"Liga": {(101, "fulano"), (102, "beltrano"), (None, "ciclano")}}
+    # Scout com outra grafia do nome mas o mesmo id da FotMob: conta; sem id cai no nome
+    u = pd.DataFrame({"nome": ["Fulano de Tal", "Ciclano"], "fotmob_id": [101, None]})
+    r = C.coverage(base, u)[0]
+    assert r["no_scout"] == 2 and r["na_base"] == 3
+
+
+def test_r28j_base_players_le_o_id_da_fotmob(tmp_path):
+    import sqlite3
+    from datetime import date
+
+    class DB:
+        def __init__(self):
+            self.c = sqlite3.connect(":memory:")
+            self.c.execute("CREATE TABLE matches (match_id, competition_name, match_date)")
+            self.c.execute("CREATE TABLE match_player_stats (match_id, team_name, player_name, minutes, stats_json)")
+            self.c.execute("INSERT INTO matches VALUES (1, 'Liga X', ?)", (date.today().isoformat(),))
+            self.c.executemany("INSERT INTO match_player_stats VALUES (1, 'T', ?, 90, ?)",
+                               [("Zé Silva", json.dumps({"fotmob_id": 7})), ("José Silva", json.dumps({"fotmob_id": 7})),
+                                ("Sem Id", "{}")])
+
+        def connect(self):
+            c = self.c
+
+            class Ctx:
+                def __enter__(s):
+                    return c
+
+                def __exit__(s, *a):
+                    return False
+            return Ctx()
+
+    out = C.base_players(DB())
+    assert len(out["Liga X"]) == 2                      # mesmo id com duas grafias = 1 jogador
+    assert any(f == 7 for f, _ in out["Liga X"]) and any(f is None for f, _ in out["Liga X"])

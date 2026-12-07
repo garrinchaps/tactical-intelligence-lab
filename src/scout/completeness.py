@@ -27,7 +27,7 @@ from typing import Any, Dict, Iterable, List, Optional
 import pandas as pd
 
 COVER_PATH = Path("data/processed/scout_cobertura.json")
-MIN_PLAYERS = 25          # competição com menos jogadores medidos que isso não entra na conta (amostra pequena)
+MIN_PLAYERS = 25          # rodada 28j: abaixo disso a competição é "amostra pequena" — LISTADA e contada, nunca some
 MISSING_SHARE = 0.5       # menos da metade dos jogadores da competição no Scout = "faltando"
 DAYS = 365
 
@@ -55,22 +55,38 @@ def _core(name: Any) -> str:
 
 
 def base_players(db, days: int = DAYS, today: Optional[date] = None) -> Dict[str, set]:
-    """{competição: núcleos de nome dos jogadores com números por jogador nos últimos `days` dias}. Só leitura."""
+    """{competição: jogadores com números por jogador nos últimos `days` dias}. Só leitura.
+
+    Rodada 28j (revisão do ChatGPT): cada jogador é a dupla (id da FotMob ou None, núcleo do nome). O casamento com o
+    Scout usa o ID CANÔNICO quando existe e só cai no nome quando a fonte não traz id."""
     since = ((today or date.today()) - timedelta(days=days)).isoformat()
-    sql = ("SELECT m.competition_name AS comp, p.player_name AS nome FROM matches m "
+    sql = ("SELECT m.competition_name AS comp, p.player_name AS nome, "
+           "CAST(json_extract(p.stats_json, '$.fotmob_id') AS INTEGER) AS fid FROM matches m "
            "JOIN match_player_stats p ON p.match_id = m.match_id "
            "WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0")
     with db.connect() as conn:
-        df = pd.read_sql_query(sql, conn, params=(since,))
+        try:
+            df = pd.read_sql_query(sql, conn, params=(since,))
+        except Exception:                       # SQLite sem JSON1: só nomes
+            df = pd.read_sql_query(sql.replace("CAST(json_extract(p.stats_json, '$.fotmob_id') AS INTEGER)", "NULL"),
+                                   conn, params=(since,))
     out: Dict[str, set] = {}
     if df.empty:
         return out
     for comp, grp in df.groupby("comp", sort=False):
         if _excluded(comp):
             continue
-        cores = {c for c in (_core(x) for x in grp["nome"].dropna().unique()) if c}
-        if cores:
-            out[str(comp)] = cores
+        players: set = set()
+        for nome, fid in grp[["nome", "fid"]].drop_duplicates().itertuples(index=False):
+            c = _core(nome)
+            f = int(fid) if pd.notna(fid) else None
+            if c or f:
+                players.add((f, c))
+        # mesmo id com duas grafias = um jogador
+        by_id = {f: (f, c) for f, c in players if f is not None}
+        players = set(by_id.values()) | {p for p in players if p[0] is None}
+        if players:
+            out[str(comp)] = players
     return out
 
 
@@ -89,19 +105,39 @@ def universe_cores(universe: Optional[pd.DataFrame]) -> set:
     return {c for c in cores if c}
 
 
+def universe_ids(universe: Optional[pd.DataFrame]) -> set:
+    if not isinstance(universe, pd.DataFrame) or universe.empty or "fotmob_id" not in universe:
+        return set()
+    ids = pd.to_numeric(universe["fotmob_id"], errors="coerce").dropna()
+    return {int(x) for x in ids}
+
+
+def _covered(player, ids: set, cores: set) -> bool:
+    if isinstance(player, str):                     # formato antigo: só o núcleo do nome
+        return player in cores
+    fid, core = player
+    if fid is not None and fid in ids:
+        return True
+    return bool(core) and core in cores
+
+
 def coverage(base: Dict[str, set], universe: Optional[pd.DataFrame]) -> List[Dict[str, Any]]:
-    """Uma linha por competição: na base (denominador), no Scout, % e se está faltando."""
+    """Uma linha por competição: na base (denominador), no Scout, %, se está faltando e se é amostra pequena.
+
+    Rodada 28j: competição com menos de MIN_PLAYERS jogadores NÃO some — vira linha com `amostra_pequena=True`
+    (e entra no estado como ressalva)."""
     have = universe_cores(universe)
+    ids = universe_ids(universe)
     rows = []
-    for comp, cores in base.items():
-        n = len(cores)
-        if n < MIN_PLAYERS:
+    for comp, players in base.items():
+        n = len(players)
+        if n == 0:
             continue
-        hit = len(cores & have)
-        share = hit / n if n else 0.0
+        hit = sum(1 for p in players if _covered(p, ids, have))
+        share = hit / n
         rows.append({"competicao": comp, "na_base": n, "no_scout": hit, "pct": round(100 * share, 1),
-                     "faltando": share < MISSING_SHARE})
-    rows.sort(key=lambda r: (not r["faltando"], r["pct"], -r["na_base"]))
+                     "faltando": share < MISSING_SHARE, "amostra_pequena": n < MIN_PLAYERS})
+    rows.sort(key=lambda r: (not r["faltando"], r["amostra_pequena"], r["pct"], -r["na_base"]))
     return rows
 
 
@@ -123,16 +159,22 @@ def assess(meta: Optional[Dict[str, Any]], data: Optional[Dict[str, Any]] = None
         rows = cover["linhas"]
     elif isinstance(meta.get("cobertura"), list):
         rows = meta["cobertura"]
-    missing = [r for r in (rows or []) if r.get("faltando")]
+    all_missing = [r for r in (rows or []) if r.get("faltando")]
+    # fotografias medidas antes da rodada 28j não têm a marca: amostra pequena = menos de MIN_PLAYERS na base
+    small = [r for r in all_missing if r.get("amostra_pequena", int(r.get("na_base") or 0) < MIN_PLAYERS)]
+    missing = [r for r in all_missing if r not in small]
     if missing:
         reasons.append(f"{len(missing)} competição(ões) com menos de {int(MISSING_SHARE * 100)}% dos jogadores no Scout")
+    if small:
+        reasons.append(f"{len(small)} competição(ões) com amostra pequena (menos de {MIN_PLAYERS} jogadores medidos) "
+                       "e pouca presença no Scout — não dá para afirmar universo completo")
     measured = rows is not None
-    complete = not partial and measured and not missing
+    complete = not partial and measured and not all_missing
     if not measured and not partial:
         reasons.append("cobertura por competição ainda não medida nesta fotografia")
     u = data.get("universe")
     n = int(len(u)) if isinstance(u, pd.DataFrame) else meta.get("jogadores")
-    return {"completo": bool(complete), "motivos": reasons, "faltando": missing,
+    return {"completo": bool(complete), "motivos": reasons, "faltando": missing, "amostra_pequena": small,
             "cobertura_medida": measured, "idade_h": age_hours, "jogadores": n,
             "medido_em": (cover or {}).get("medido_em") or meta.get("built_at")}
 
@@ -171,5 +213,6 @@ def summary_line(state: Dict[str, Any]) -> str:
 
 def names(rows: Iterable[Dict[str, Any]], limit: int = 12) -> str:
     rows = list(rows)
-    txt = ", ".join(f"{r['competicao']} ({r['no_scout']}/{r['na_base']})" for r in rows[:limit])
+    txt = ", ".join(f"{r['competicao']} ({r['no_scout']}/{r['na_base']}"
+                    + (", amostra pequena" if r.get("amostra_pequena") else "") + ")" for r in rows[:limit])
     return txt + (f" e mais {len(rows) - limit}" if len(rows) > limit else "")

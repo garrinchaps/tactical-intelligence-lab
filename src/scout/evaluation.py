@@ -716,7 +716,8 @@ def uncertainty_columns(df: pd.DataFrame, niveis: Any, value_col: str = "desempe
     que atuaram em duas competições ou é a ESTIMATIVA prévia) e uma margem aproximada pela amostra.
 
     Margem = 15 pontos × √(900 / minutos), limitada a 4–30: com 900 min ≈ ±15, com 3.600 min ≈ ±7,5. É uma faixa por
-    regra do laboratório (cai com a raiz dos minutos, como o erro de uma média), não um intervalo calibrado."""
+    regra do laboratório (cai com a raiz dos minutos, como o erro de uma média), não um intervalo calibrado.
+    Rodada 28j: na tela a coluna se chama "Faixa pela amostra (regra, não é IC)" — heurística sem nível de confiança."""
     out = df.copy()
     lv = pd.DataFrame(niveis or []) if not isinstance(niveis, pd.DataFrame) else niveis
     if not lv.empty and "comp" in lv and "comp" in out:

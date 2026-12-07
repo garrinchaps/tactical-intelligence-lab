@@ -11,8 +11,18 @@ Como é calculado (regra explicável, não modelo treinado):
 * **volta**: ele já jogou pelo próprio comprador → −0,15 (retorno costuma ser mais aceito);
 * a maior fricção vale (não soma direta + passado), depois o desconto da volta.
 
-As intensidades são uma escala editorial do laboratório (clássico de maior tensão ≈ 0,95; rivalidade regional menor
-≈ 0,5). Não há base pública de transferências entre rivais para calibrar uma PROBABILIDADE — por isso o resultado é um
+Origem e justificativa dos pesos (rodada 28j, pedido de revisão do ChatGPT; detalhes em docs/SCOUT_RIVALIDADE.md):
+
+* **intensidades** — escala EDITORIAL do laboratório em três faixas, escolhidas a partir do conhecimento público de
+  futebol (clássicos estaduais/da cidade, dérbis nacionais), sem fonte numérica: ≈ 0,9–0,95 = clássico de maior tensão
+  (Palmeiras × Corinthians, Gre-Nal, Fla-Flu, Atletiba, Boca × River); ≈ 0,7–0,85 = rivalidade forte mas menos
+  carregada; ≈ 0,5–0,6 = rivalidade regional ou histórica menor (Palmeiras × Santos). São HIPÓTESES de trabalho;
+  mudam por decisão do dono, não por ajuste automático;
+* **40% para o passado** — vínculo antigo pesa menos que o atual; o número é uma escolha declarada, não estimado;
+* **−0,15 na volta** — retorno ao clube formador/antigo costuma ser mais aceito; escolha declarada;
+* **efeito na viabilidade** — desconto de até 30 pontos (de 100), SEM teto e SEM veto: o nome nunca some.
+
+Não há base pública de transferências entre rivais para calibrar uma PROBABILIDADE — por isso o resultado é um
 ÍNDICE com os fatores e a incerteza escritos, nunca "x% de chance".
 """
 from __future__ import annotations
@@ -261,9 +271,15 @@ def friction(player_club: Any, buyer_club: Any, past_clubs: Iterable[Any] = ()) 
                           "diretorias nem vontade do jogador." + unknown)}
 
 
+MAX_PENALTY = 30.0         # pontos de viabilidade (0–100) no máximo — nunca zera nem esconde o nome
+
+
 def realism_penalty(fr: Dict[str, Any]) -> Tuple[float, Optional[float]]:
-    """(desconto na viabilidade 0–100, teto ou None). Fricção alta vira 'alvo difícil', nunca veto absoluto."""
+    """(desconto na viabilidade 0–100, teto). Rodada 28j (revisão do ChatGPT): o índice NUNCA funciona como veto —
+    não há mais teto; o desconto é limitado a MAX_PENALTY pontos, o nome continua na lista, no dossiê e nas buscas,
+    e a rivalidade nunca move o jogador para "Fora da realidade do clube". O segundo valor fica sempre None
+    (mantido para quem chama)."""
     v = fr.get("friccao")
     if v is None or v < .15:
         return 0.0, None
-    return 30.0 * v, (40.0 if v >= .85 else None)
+    return round(MAX_PENALTY * min(float(v), 1.0), 1), None

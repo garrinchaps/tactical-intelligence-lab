@@ -394,7 +394,9 @@ def _completeness_banner(state: dict) -> None:
     if state.get("faltando"):
         lines.append("Competições da base que faltam (jogadores no Scout / com números no último ano): "
                      + C.names(state["faltando"]) + ".")
-    elif not state.get("cobertura_medida"):
+    if state.get("amostra_pequena"):
+        lines.append("Competições com amostra pequena e pouca presença no Scout: " + C.names(state["amostra_pequena"]) + ".")
+    if not state.get("faltando") and not state.get("amostra_pequena") and not state.get("cobertura_medida"):
         lines.append("A lista das competições que faltam aparece assim que o processo de fundo medir a base "
                      "(acontece sozinho, com a tela parada).")
     lines.append("Rankings, distribuição de notas e craques de referência abaixo valem só para os jogadores que "
@@ -866,7 +868,7 @@ def _dossier(player, roster):
         ("xG/90", player.get("xg_p90")), ("xA/90", player.get("xa_p90")),
         ("Criação/90", player.get("chances_created_p90")), ("Ações defensivas/90", player.get("def_actions_p90")),
     ]
-    comparison_table(pd.DataFrame([{"Indicador": k, "Valor": "—" if v is None or pd.isna(v) else round(float(v), 3)}
+    comparison_table(pd.DataFrame([{"Indicador": k, "Valor": _fmt_cell(v)}
                                    for k, v in metrics]))
     if player.get("fontes_nota_externa"):
         st.caption("Fonte(s) da nota externa: " + str(player.get("fontes_nota_externa")))
@@ -1145,6 +1147,17 @@ def _card_actions(player, plan_key, team, name, idx, rejected_key):
             if name not in rejected:
                 rejected.append(name)
             st.rerun(scope="fragment")
+
+
+def _fmt_cell(v) -> str:
+    """Rodada 28j: coluna de texto inteira (número misturado com "—" fazia o Arrow reclamar a cada tela)."""
+    try:
+        if v is None or pd.isna(v):
+            return "—"
+        f = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    return f"{f:.0f}" if f.is_integer() else f"{f:.3f}".rstrip("0").rstrip(".")
 
 
 @st.fragment
@@ -1534,7 +1547,8 @@ def render(_ctx=None):
                                                        "motivo": next((n.get("motivo") for n in needs if n.get("papel") == role),
                                                                       "posição escolhida por você (reforço/concorrência)")}],
                                                      financial, roster, needs_key=("top3", role))
-                base_rank = E.apply_votes(_not_ours(base_rank, team, version, roster), votes)
+                # rodada 28j: `votes` só existia dentro de _compute_ranked (NameError na tela)
+                base_rank = E.apply_votes(_not_ours(base_rank, team, version, roster), E.player_votes(service.db, team))
                 filt3 = base_rank[base_rank["papel_alvo"] == role].copy() if not base_rank.empty else base_rank
                 filt3 = _apply_ai_filters(filt3, f3)
                 if nation != "Todas":

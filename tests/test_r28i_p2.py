@@ -37,3 +37,10 @@ def test_ranking_com_nivel_da_liga_e_margem():
     assert list(out["nivel_base"]) == ["aprendido", "estimado", "sem nível"]
     assert out["margem"].iloc[0] == 15 and out["margem"].iloc[1] < out["margem"].iloc[0]
     assert pd.isna(out["margem"].iloc[2])                 # sem minutos/valor: sem margem inventada
+
+
+def test_r28j_margem_rotulada_como_heuristica():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src" / "ui" / "pages" / "rankings.py").read_text(encoding="utf-8")
+    assert "Faixa pela amostra (regra, não é IC)" in src
+    assert "NÃO é intervalo de confiança" in src and "± margem" not in src

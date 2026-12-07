@@ -336,14 +336,24 @@ def _played_extra_time(g: Game) -> bool:
         return False
 
 
-def _shares_100(vals: List[float]) -> List[int]:
-    """Arredonda percentuais para inteiros que somam exatamente 100 (maior resto)."""
-    raw = [max(0.0, float(v)) * 100 for v in vals]
-    tot = sum(raw) or 1.0
+def _shares_100(vals: List[float]) -> Optional[List[int]]:
+    """Arredonda percentuais para inteiros que somam exatamente 100 (maior resto).
+
+    Rodada 28j (revisão do ChatGPT): valor ausente, negativo, NaN ou infinito, ou tudo zero = SEM estimativa (None) —
+    nunca um "1% · 1% · 1%" nem divisão por zero. Quem chama mostra que a simulação não foi possível."""
+    try:
+        raw = [float(v) for v in vals]
+    except (TypeError, ValueError):
+        return None
+    if not raw or any((not np.isfinite(r)) or r < 0 for r in raw):
+        return None
+    tot = sum(raw)
+    if tot <= 0:
+        return None
     raw = [r * 100 / tot for r in raw]
     base = [int(np.floor(r)) for r in raw]
-    order = sorted(range(len(raw)), key=lambda i: raw[i] - base[i], reverse=True)
-    for i in order[:100 - sum(base)]:
+    order = sorted(range(len(raw)), key=lambda i: (raw[i] - base[i], raw[i]), reverse=True)
+    for i in order[:max(0, 100 - sum(base))]:
         base[i] += 1
     return base
 
@@ -353,7 +363,10 @@ def wp_line(g: Game, wp: Optional[Dict[str, float]]) -> Optional[str]:
     que é estimativa contrafactual — nunca só duas porcentagens."""
     if not wp:
         return None
-    ph, pd_, pa = _shares_100([wp["home"], wp["draw"], wp["away"]])
+    shares = _shares_100([wp.get("home"), wp.get("draw"), wp.get("away")])
+    if shares is None:
+        return None                     # rodada 28j: probabilidades inválidas = sem linha, nunca números inventados
+    ph, pd_, pa = shares
     hz = wp.get("horizonte", 90)
     span = ("120 min com prorrogação, sem a disputa de pênaltis" if hz == 120 else "90 min")
     reps = f"{int(wp.get('n', 6000)):,}".replace(",", ".")

@@ -233,20 +233,23 @@ def render(_ctx=None) -> None:
     show = EV.uncertainty_columns(show, res.get("niveis"), col)          # r28i: RANKING-UNCERTAINTY-001
     show["Nível da liga"] = [("—" if pd.isna(n) else f"{n:.2f}") + ("" if b == "aprendido" else f" ({b})")
                              for n, b in zip(show["nivel_liga"], show["nivel_base"])]
-    show["± margem"] = show["margem"].map(lambda m: "—" if pd.isna(m) else f"±{m:.0f}")
+    # r28j (revisão do ChatGPT): o nome da coluna já diz que é heurística — não parece confiança estatística
+    show["Faixa pela amostra (regra, não é IC)"] = show["margem"].map(lambda m: "—" if pd.isna(m) else f"±{m:.0f} pts")
     show["nacionalidade_scout"] = show.get("nacionalidade_scout", pd.Series(None, index=show.index)).fillna("—")
     table = show[["player_name", "team_name", "comp", "funcao", "idade", "nacionalidade_scout", "qualidade_scout",
                   "potencial_scout", "games",
-                  "minutes", "starts", "subs", "% min. do time", col, "desempenho_90", "± margem", "confianca_amostra",
+                  "minutes", "starts", "subs", "% min. do time", col, "desempenho_90", "Faixa pela amostra (regra, não é IC)", "confianca_amostra",
                   "Nível da liga"]].rename(columns={
         "qualidade_scout": "Qualidade", "potencial_scout": "Potencial", "nacionalidade_scout": "Nacionalidade",
         "player_name": "Jogador", "team_name": "Time", "comp": "Competição", "funcao": "Função", "idade": "Idade",
         "games": "Jogos", "minutes": "Minutos", "starts": "Titular", "subs": "Entrou", col: pick.split(" ", 1)[1],
         "desempenho_90": "Desempenho/90", "confianca_amostra": "Amostra"})
     st.caption(f"Avaliação gerada em {res.get('gerado') or '—'} · nível das ligas: 'aprendido' = medido pelos jogadores "
-               "que atuaram em duas competições; 'estimado' = tabela prévia. ± margem = faixa aproximada pela amostra "
-               "(regra do laboratório, cai com a raiz dos minutos; não é intervalo estatístico calibrado). Duas linhas "
-               "dentro da margem uma da outra estão, na prática, empatadas.")
+               "que atuaram em duas competições; 'estimado' = tabela prévia. **Faixa pela amostra (regra, não é IC)**: heurística do laboratório, "
+               "em pontos da nota escolhida — 15 × √(900 ÷ minutos), entre 4 e 30 (900 min ≈ ±15; 3.600 min ≈ ±8). "
+               "NÃO é intervalo de confiança nem tem nível de confiança: só lembra que pouca minutagem dá ordem "
+               "instável. Duas linhas cuja diferença cabe nessa faixa: trate como empate prático (nenhum teste "
+               "estatístico foi feito).")
     from src.ui.components import clickable_table      # rodada 27k: clique no nome abre o perfil
     clickable_table(table.loc[:, ~table.columns.duplicated()], key="rank_tbl", name_col="Jogador", team_col="Time",
                     age_col="Idade")

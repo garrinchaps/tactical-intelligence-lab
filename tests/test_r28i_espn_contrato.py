@@ -51,7 +51,11 @@ def _db():
     conn.executemany("INSERT INTO matches VALUES (?,?)", [(1, "espn"), (2, "fotmob")])
     conn.executemany("INSERT INTO match_team_stats VALUES (?,?,?,?,?,?)", [
         (1, "A", "pass_accuracy_pct", "Acerto", 82.7, "0.827"),
-        (1, "B", "pass_accuracy_pct", "Acerto", 0.9, "0.9"),
+        (1, "B", "pass_accuracy_pct", "Acerto", 0.9, "0.9"),            # fração provada pelos totais (270/300)
+        (1, "B", "passes_total", "Passes", 300, "300"), (1, "B", "passes_accurate", "Certos", 270, "270"),
+        (1, "D", "pass_accuracy_pct", "Acerto", 0.8, "0.8"),            # % baixa LEGÍTIMA: 4 de 500 = 0,8%
+        (1, "D", "passes_total", "Passes", 500, "500"), (1, "D", "passes_accurate", "Certos", 4, "4"),
+        (1, "E", "pass_accuracy_pct", "Acerto", 0.7, "0.7"),            # sem totais: sem prova, não mexe
         (2, "C", "pass_accuracy_pct", "Acerto", 0.5, "0.5")])          # outra fonte: não toca
     conn.executemany("INSERT INTO match_player_stats VALUES (?,?,?,?,?,?,?)", [
         (1, "A", "Zé", "", 90, None, json.dumps({"duel_won": 0, "duel_lost": 0, "duels_won_pct": 0.0})),
@@ -63,14 +67,17 @@ def _db():
 def test_reparo_automatico_idempotente():
     conn = _db()
     first = CORE.repair_units(conn)
-    assert first["times"] >= 2 and first["jogadores"] == 2
-    t = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT team_name, value, display_value FROM match_team_stats")}
-    assert t["A"] == (82.7, "82.7") and t["B"][0] == 90.0 and t["C"][0] == 0.5
+    assert first["times"] == 2 and first["jogadores"] == 2 and first["sem_prova"] == 2
+    t = {r[0]: (r[1], r[2]) for r in conn.execute(
+        "SELECT team_name, value, display_value FROM match_team_stats WHERE stat_key = 'pass_accuracy_pct'")}
+    assert t["A"] == (82.7, "82.7") and t["B"] == (90.0, "90") and t["C"][0] == 0.5
+    assert t["D"] == (0.8, "0.8")                                   # r28j: porcentagem baixa legítima intacta
+    assert t["E"] == (0.7, "0.7")                                   # r28j: sem totais, nada é multiplicado
     p = {r[0]: json.loads(r[1]) for r in conn.execute("SELECT player_name, stats_json FROM match_player_stats")}
     assert "duels_won_pct" not in p["Zé"] and p["Lu"]["duels_won_pct"] == 50.0
     assert "accurate_passes_pct" not in p["Bi"]
     again = CORE.repair_units(conn)
-    assert again == {"times": 0, "jogadores": 0}
+    assert again["times"] == 0 and again["jogadores"] == 0
 
 
 def test_reparo_roda_uma_vez_no_processo_de_fundo(tmp_path):

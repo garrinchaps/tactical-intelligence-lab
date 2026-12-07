@@ -2366,7 +2366,8 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
 
             past = [x for x in str(candidate.get("times_hist") or "").split("|") if x]
             fric = friction(candidate.get("clube") or candidate.get("ultimo_time"), buyer_club, past)
-            pen, cap = realism_penalty(fric)
+            pen, cap = realism_penalty(fric)          # r28j: sem teto, até 30 pontos — nunca veto
+            fric = {**fric, "desconto": pen}
             score -= pen
             if cap is not None:
                 score = min(score, cap)
@@ -2386,7 +2387,8 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
         f"Adaptação ({affinity}/100): {affinity_note}.", f"Contexto de carreira ({career}/100): {career_note}.",
         f"Escada de mercado: {tier_note}.", foreign_note,
     ] + ([f"Bom senso de patamar: {star_note}."] if star_note else []) + (
-        [f"Rivalidade ({fric['nivel']}, índice {fric['friccao']:.2f}): " + "; ".join(fric["fatores"]) + "."]
+        [f"Rivalidade ({fric['nivel']}, índice {fric['friccao']:.2f}, hipótese editorial): " + "; ".join(fric["fatores"])
+         + f". Desconto de {fric.get('desconto', 0):.0f} ponto(s) na viabilidade — não tira o nome da lista."]
         if fric and fric.get("friccao") else [])
     return {"score": score, "rotulo": label, "taxa_estimada_eur": fee, "base_taxa": price_basis,
             "meses_contrato": months_left, "oportunidade_emprestimo": loan_opportunity,

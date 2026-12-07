@@ -81,6 +81,7 @@ def from_events(ev: pd.DataFrame) -> pd.DataFrame:
         for i in e.index[enter]:
             add(e.at[i, "player_name"], e.at[i, "team_name"], "conducoes_area")
     out = pd.DataFrame([{"player": p, "team": t, **v} for (p, t), v in rows.items()])
+    out.attrs["xa_estimado"] = True       # rodada 28j: xA dos lances é ESTIMATIVA do laboratório, não o xA oficial
     return out
 
 
@@ -109,13 +110,15 @@ def table(g: Game) -> pd.DataFrame:
         t = from_players(g.players)
     if t.empty:
         return t
+    est = bool(t.attrs.get("xa_estimado"))
     if g.players is not None and not g.players.empty and "minutes" in g.players:
         mins = dict(zip(g.players["player"], pd.to_numeric(g.players["minutes"], errors="coerce")))
         t["minutos"] = t["player"].map(mins)
     have = [k for k, _ in DIMS if k in t]
     if "xg" in t and "xa" in t:
         t["perigo"] = t["xg"].fillna(0) + t["xa"].fillna(0)
-        crit = "xG + xA (qualidade das chances que ele finalizou + das que ele criou)"
+        crit = ("xG + xA estimado (qualidade das chances que ele finalizou + xG dos chutes que nasceram do passe dele)"
+                if est else "xG + xA (qualidade das chances que ele finalizou + das que ele criou)")
     elif "xg" in t:
         t["perigo"] = t["xg"].fillna(0) + .1 * t.get("passes_chute", pd.Series(0, index=t.index)).fillna(0)
         crit = "xG (chances finalizadas), com desempate pelos passes para chute"
@@ -124,6 +127,7 @@ def table(g: Game) -> pd.DataFrame:
         crit = "média das colocações em " + ", ".join(lab.lower() for k, lab in DIMS if k in have)
     t.attrs["criterio"] = crit
     t.attrs["dims"] = have
+    t.attrs["xa_estimado"] = est
     return t.sort_values("perigo", ascending=False)
 
 
@@ -145,6 +149,9 @@ def h_danger(g: Game, q: str, team: str, memory) -> Optional[str]:
     crit, dims = t.attrs.get("criterio", ""), t.attrs.get("dims", [])
     top = t.iloc[0]
     lab = dict(DIMS)
+    est = bool(t.attrs.get("xa_estimado"))
+    if est:
+        lab["xa"] = "xA estimado"
 
     def cells(r):
         bits = []
@@ -169,7 +176,7 @@ def h_danger(g: Game, q: str, team: str, memory) -> Optional[str]:
         lead_np = t.loc[np_rank.index[0]]
         if lead_np["player"] != top["player"]:
             others.append(f"sem contar pênaltis, quem lidera é {lead_np['player']} "
-                          f"({fmt(np_rank.iloc[0], 2)} de xG + xA)")
+                          f"({fmt(np_rank.iloc[0], 2)} de xG + {lab['xa']})")
     for k in ("chutes", "passes_chute", "acoes_area"):
         if k in t and t[k].notna().any() and t[k].max() > 0:
             lead = t.loc[t[k].idxmax()]
@@ -180,6 +187,9 @@ def h_danger(g: Game, q: str, team: str, memory) -> Optional[str]:
     out = [f"**Resposta direta:** {direct}", "**Os números (cada dimensão do perigo):**\n" + "\n".join(f"- {x}" for x in lines)]
     if others:
         out.append("**Outro critério, outro líder:** " + "; ".join(others) + ".")
+    if est and "xa" in dims:
+        out.append("_xA estimado: é o xG do chute que veio logo depois do passe certo para o finalizador (mesma posse). "
+                   "Conta feita pelo laboratório a partir dos lances — não é o xA oficial de um provedor._")
     missing = [lab[k] for k, _ in DIMS if k not in dims]
     if missing:
         out.append(f"_Não medido nesta fonte: {', '.join(missing).lower()} — fica de fora, não vira zero._")

@@ -156,15 +156,33 @@ NOISE = {"appearances", "avgRatingFromCorrespondent", "avgRatingFromDataFeed", "
 def repair_units(conn) -> Dict[str, int]:
     """ESPN-CONTRACT-001: conserta o que a rodada 28h gravou com unidade errada — acerto de passe do TIME com o
     texto em fração ("0.827" em vez de 82,7) e porcentagem de jogador sem denominador (0 duelos virava 0% de duelos ganhos).
-    Idempotente: só mexe em jogos da ESPN e em valores impossíveis (acerto de passe ≤ 1%)."""
+    Idempotente: só mexe em jogos da ESPN; a fração só vira porcentagem com prova pelos totais do mesmo time."""
     import json as _json
 
-    out = {"times": 0, "jogadores": 0}
-    cur = conn.execute(
-        "UPDATE match_team_stats SET value = ROUND(value * 100, 1), display_value = CAST(ROUND(value * 100, 1) AS TEXT) "
-        "WHERE stat_key = 'pass_accuracy_pct' AND value IS NOT NULL AND value <= 1 "
-        "AND match_id IN (SELECT match_id FROM matches WHERE data_source = 'espn')")
-    out["times"] = cur.rowcount or 0
+    out = {"times": 0, "jogadores": 0, "sem_prova": 0}
+    # rodada 28j (revisão do ChatGPT): só multiplica por 100 quando os TOTAIS do mesmo time no mesmo jogo provam que o
+    # número é fração (certos ÷ tentados ≈ valor). Uma porcentagem baixa legítima (certos ÷ tentados × 100 ≈ valor)
+    # fica como está, e sem totais nada é mexido (contado em "sem_prova").
+    espn = "SELECT match_id FROM matches WHERE data_source = 'espn'"
+    cands = conn.execute(
+        "SELECT rowid, match_id, team_name, value FROM match_team_stats WHERE stat_key = 'pass_accuracy_pct' "
+        f"AND value IS NOT NULL AND value > 0 AND value <= 1 AND match_id IN ({espn})").fetchall()
+    for rowid, mid, team, val in cands:
+        tot = dict(conn.execute(
+            "SELECT stat_key, value FROM match_team_stats WHERE match_id = ? AND team_name = ? "
+            "AND stat_key IN ('passes_total', 'passes_accurate')", (mid, team)).fetchall())
+        total, acc = tot.get("passes_total"), tot.get("passes_accurate")
+        if not total or acc is None or total <= 0:
+            out["sem_prova"] += 1
+            continue
+        ratio = float(acc) / float(total)
+        if abs(float(val) - ratio) <= 0.015 and abs(float(val) - 100 * ratio) > 0.5:
+            fixed = round(float(val) * 100, 1)
+            conn.execute("UPDATE match_team_stats SET value = ?, display_value = ? WHERE rowid = ?",
+                         (fixed, f"{fixed:g}", rowid))
+            out["times"] += 1
+        else:
+            out["sem_prova"] += 1                # legítimo (≈ 100 × razão) ou contraditório: não mexe
     # o valor já era convertido em boxscore.stat_row, mas o texto exibido ficava "0.827"
     cur = conn.execute(
         "UPDATE match_team_stats SET display_value = CAST(value AS TEXT) WHERE stat_key = 'pass_accuracy_pct' "
