@@ -320,7 +320,46 @@ def win_probabilities(g: Game, n: int = 6000, seed: int = 7) -> Optional[Dict[st
         p = s.loc[s["team_name"] == t, "xg"].clip(0, 0.99).to_numpy()
         goals[t] = (rng.random((n, len(p))) < p).sum(axis=1) if len(p) else np.zeros(n, dtype=int)
     h, a = goals[g.home], goals[g.away]
-    return {"home": float((h > a).mean()), "draw": float((h == a).mean()), "away": float((h < a).mean())}
+    mins = pd.to_numeric(s.get("minute"), errors="coerce") if "minute" in s else pd.Series(dtype=float)
+    per = pd.to_numeric(s.get("period"), errors="coerce") if "period" in s else pd.Series(dtype=float)
+    extra = bool((per.isin([3, 4])).any() or (mins > 121).any()) or (g.events is not None and not g.events.empty
+                                                                     and _played_extra_time(g))
+    return {"home": float((h > a).mean()), "draw": float((h == a).mean()), "away": float((h < a).mean()),
+            "n": int(n), "chutes": int(len(s)), "horizonte": 120 if extra else 90}
+
+
+def _played_extra_time(g: Game) -> bool:
+    try:
+        per = pd.to_numeric(g.events.get("period"), errors="coerce")
+        return bool(per.isin([3, 4]).any())
+    except Exception:
+        return False
+
+
+def _shares_100(vals: List[float]) -> List[int]:
+    """Arredonda percentuais para inteiros que somam exatamente 100 (maior resto)."""
+    raw = [max(0.0, float(v)) * 100 for v in vals]
+    tot = sum(raw) or 1.0
+    raw = [r * 100 / tot for r in raw]
+    base = [int(np.floor(r)) for r in raw]
+    order = sorted(range(len(raw)), key=lambda i: raw[i] - base[i], reverse=True)
+    for i in order[:100 - sum(base)]:
+        base[i] += 1
+    return base
+
+
+def wp_line(g: Game, wp: Optional[Dict[str, float]]) -> Optional[str]:
+    """SIMULATION-SCOPE-001 (r28i): os TRÊS estados (vitória/empate/derrota) somando 100%, o horizonte e o aviso de
+    que é estimativa contrafactual — nunca só duas porcentagens."""
+    if not wp:
+        return None
+    ph, pd_, pa = _shares_100([wp["home"], wp["draw"], wp["away"]])
+    hz = wp.get("horizonte", 90)
+    span = ("120 min com prorrogação, sem a disputa de pênaltis" if hz == 120 else "90 min")
+    reps = f"{int(wp.get('n', 6000)):,}".replace(",", ".")
+    return (f"{g.pt(g.home)} vence {ph}% · empate {pd_}% · {g.pt(g.away)} vence {pa}% "
+            f"(estimativa contrafactual, não é o resultado do jogo: as mesmas {wp.get('chutes', '—')} finalizações "
+            f"repetidas {reps} vezes com o xG de cada uma, no tempo jogado — {span})")
 
 
 # ------------------------------------------------------------------------------------------------- os raciocínios
@@ -598,8 +637,7 @@ def r_efficiency(g: Game, q: str, focus: str) -> Answer:
                 reading.append(f"{g.pt(t)}: {'os chutes que foram no gol saíram mais bem colocados do que a chance sugeria' if xo > x + 0.2 else 'os chutes no gol saíram menos colocados do que a chance sugeria (indício — xG mede a chance antes do chute, xGOT só os chutes no alvo; não prova erro técnico)' if xo < x - 0.2 else 'batida dentro do esperado'} (xG {fmt(x)} → xGOT {fmt(xo)}).")
     wp = win_probabilities(g)
     if wp:
-        reading.append(f"Repetindo essas mesmas chances muitas vezes (estimativa pelo xG de cada chute): {g.pt(g.home)} "
-                       f"venceria {100 * wp['home']:.0f}%, empate {100 * wp['draw']:.0f}%, {g.pt(g.away)} {100 * wp['away']:.0f}%.")
+        reading.append("Repetindo essas mesmas chances: " + wp_line(g, wp) + ".")
     return _block(direct, nums, reading, "eficiência de UM jogo é muito ruidosa; só vira padrão se repetir em vários jogos.")
 
 
@@ -1043,15 +1081,14 @@ def r_deserved(g: Game, q: str, focus: str) -> Answer:
     w = g.winner
     if wp:
         pw = {g.home: wp["home"], g.away: wp["away"]}
+        line = wp_line(g, wp)
         if w:
-            direct = (f"pelas chances criadas, {g.pt(w)} vencia {100 * pw[w]:.0f}% das vezes, o rival {100 * pw[g.other(w)]:.0f}% "
-                      f"e o empate {100 * wp['draw']:.0f}%. ")
+            direct = f"pelas chances criadas: {line}. "
             direct += ("Vitória justa pelas chances." if pw[w] >= 0.5 else
                        "Resultado dentro do possível, mas não o mais provável." if pw[w] >= 0.3 else
                        "Pelas chances, a vitória foi acima do que o jogo mostrou.")
         else:
-            direct = (f"empate com {g.pt(g.home)} vencendo {100 * wp['home']:.0f}% e {g.pt(g.away)} {100 * wp['away']:.0f}% das "
-                      f"simulações pelas chances.")
+            direct = f"o jogo terminou empatado; pelas chances criadas: {line}."
     else:
         direct = (f"pelos indicadores de chance, {g.n(better)} foi superior ({sc[better]} de {len(signals)})." if better else
                   "pelos indicadores de chance, o jogo foi equilibrado.")

@@ -662,10 +662,14 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
             st.caption(f"Sem probabilidades: {r.get('motivo')}.")
             return
         res, xg = r["resultado"], r["gols_esperados"]
+        from src.intelligence.lab_ai.reasoning import _shares_100
+
+        ph, pe, pa = _shares_100([res["mandante"], res["empate"], res["visitante"]])   # r28i: soma sempre 100%
         c = st.columns(3)
-        c[0].metric(f"Vitória {home}", f"{100 * res['mandante']:.0f}%")
-        c[1].metric("Empate", f"{100 * res['empate']:.0f}%")
-        c[2].metric(f"Vitória {away}", f"{100 * res['visitante']:.0f}%")
+        c[0].metric(f"Vitória {home}", f"{ph}%")
+        c[1].metric("Empate", f"{pe}%")
+        c[2].metric(f"Vitória {away}", f"{pa}%")
+        st.caption("Resultado nos 90 minutos (sem prorrogação). Estimativa para o jogo que ainda vai acontecer.")
         if r.get("classificacao"):
             cl = r["classificacao"]
             word = "título" if r.get("titulo") else "classificação"

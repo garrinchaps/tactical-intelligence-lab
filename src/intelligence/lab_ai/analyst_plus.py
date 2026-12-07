@@ -1063,8 +1063,9 @@ def h_fair_result(g: Game, q: str, team: str, memory) -> Optional[str]:
             nums.append(f"{lab} {fmt(g.v(k, a), 0)} × {fmt(g.v(k, b), 0)}")
     wp = win_probabilities(g)
     if wp:
-        nums.append(f"repetindo as mesmas chances (simulação pelo xG de cada chute): {g.pt(a)} {100 * wp['home']:.0f}% · empate "
-                    f"{100 * wp['draw']:.0f}% · {g.pt(b)} {100 * wp['away']:.0f}%")
+        from src.intelligence.lab_ai.reasoning import wp_line
+
+        nums.append("repetindo as mesmas chances: " + wp_line(g, wp))
     best = a if g.v("xg", a) > g.v("xg", b) else b
     diff = abs(g.v("xg", a) - g.v("xg", b))
     if g.winner == best and diff >= .8:
