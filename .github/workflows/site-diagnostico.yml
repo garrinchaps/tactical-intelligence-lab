@@ -1,0 +1,45 @@
+# Rodada 28l — reproduz o site (branch `site`, base real do dataset privado) e mede memória/erros tela a tela.
+# Só por disparo manual. Não publica nada; não envia artefatos (os dados do perfil privado não podem ficar públicos).
+name: Site - diagnóstico de memória (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      telas:
+        description: "Telas a abrir, separadas por vírgula"
+        default: "scout,rankings,assistente,buscar,escalacao,comparar"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      TIL_SITE_REPO: ${{ vars.TIL_SITE_REPO || 'garrinchaps/tactical-intelligence-db' }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tool
+      - uses: actions/checkout@v4
+        with:
+          ref: site
+          path: app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Requisitos do site + navegador
+        run: |
+          pip install -r app/requirements.txt
+          pip install psutil playwright
+          python -m playwright install --with-deps chromium
+      - name: Abrir o site e medir
+        env:
+          TELAS: ${{ inputs.telas }}
+        run: |
+          export TIL_SENHA="diag-$(openssl rand -hex 12)"
+          python tool/scripts/diagnostico_site.py --app app --telas "$TELAS"
