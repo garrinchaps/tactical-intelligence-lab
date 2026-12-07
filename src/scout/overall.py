@@ -1298,6 +1298,17 @@ def _recompute_potential_old(d: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
+def _report_summary(rows, hi, dist, caps, over, n) -> str:
+    """r28i (SCOUT-SNAPSHOT-COMPLETENESS-001): sem craques de referência no universo, nada de "0 de 0 · nenhum teto
+    estourado" — isso é falta de amostra, não conclusão."""
+    if not rows:
+        return (f"nenhum dos {len(REFERENCE_STARS)} craques de referência está neste universo ({n:,} jogadores) — "
+                "universo incompleto, sem conclusão sobre a escala").replace(",", ".")
+    tail = (f" · tetos estourados: {', '.join(over)}" if over else
+            " · nenhum teto estourado" if caps else " · tetos de referência fora do universo")
+    return f"{hi} de {len(rows)} craques com 85+ · {dist['90+']} jogadores com 90+ no universo" + tail
+
+
 def save_report(u: pd.DataFrame, report: Dict[str, Any]) -> None:
     def row(name, i, teto=None):
         q = u.at[i, "qualidade"]
@@ -1328,9 +1339,9 @@ def save_report(u: pd.DataFrame, report: Dict[str, Any]) -> None:
     doc = {"ancoras": LAST_ANCHOR_AUDIT, "camadas": la.get("camadas", []), "erro_cv": report.get("erro_cv"), **errs,
            "pesos": report["pesos"], "correcao": report.get("correcao"), "grade": report["grade"], "craques": rows,
            "tetos": caps, "alvos": tgt_rows, "erro_medio_alvos": round(float(np.mean(diffs)), 2) if diffs else None,
-           "distribuicao": dist, "nao_encontrados": missing,
-           "resumo": f"{hi} de {len(rows)} craques com 85+ · {dist['90+']} jogadores com 90+ no universo"
-                     + (f" · tetos estourados: {', '.join(over)}" if over else " · nenhum teto estourado")}
+           "distribuicao": dist, "nao_encontrados": missing, "universo_n": int(len(u)),
+           "referencias_encontradas": len(rows), "referencias_total": len(REFERENCE_STARS),
+           "resumo": _report_summary(rows, hi, dist, caps, over, len(u))}
     try:
         CALIB_PATH.parent.mkdir(parents=True, exist_ok=True)
         CALIB_PATH.write_text(json.dumps(doc, ensure_ascii=False, indent=1, default=str), encoding="utf-8")

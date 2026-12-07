@@ -137,6 +137,29 @@ def _scheduled_sync_loop(db) -> None:
 _scout_state: Dict[str, Any] = {"ultima": None, "erro": None, "rodando": False}
 
 
+def _measure_old_cover(db, S) -> None:
+    """Fotografia em uso parcial/antiga: mede quais competições da base faltam nela (só uma vez por fotografia)."""
+    try:
+        from src.scout import completeness as C
+
+        m = S.meta() or {}
+        if S.SNAP_PATH.exists() and not m.get("parcial"):
+            return
+        old = S.SNAP_PATH if S.SNAP_PATH.exists() else S.newest_old()
+        prev = C.read_cover() or {}
+        tag = f"{old.name if old else ''}:{m.get('built_at')}"
+        if old is None or prev.get("fotografia") == tag:
+            return
+        import pandas as pd
+
+        data = pd.read_pickle(old)
+        u = data.get("universe") if isinstance(data, dict) else None
+        C.measure(db, u, tag)
+        del data, u
+    except Exception:
+        pass
+
+
 def _scout_snapshot_loop(db) -> None:
     """Refaz a fotografia do universo do Scout quando ela passa de SCOUT_SNAPSHOT_HOURS (confere a cada 15 min)."""
     from src.scout import snapshot as S
@@ -149,8 +172,9 @@ def _scout_snapshot_loop(db) -> None:
 
             if a is not None or S.newest_old() is not None:   # há fotografia (nova ou anterior): refaz com a tela parada
                 activity.wait_idle(_scout_state, "fase")
-            if a is None or a >= S.max_age_hours() or (S.meta() or {}).get("parcial"):   # rodada 27p: parcial também
+            if S.should_rebuild():               # rodada 27p: parcial também · r28i: sem laço após recusa
                 _scout_state["rodando"] = True
+                _measure_old_cover(db, S)        # r28i: a tela já lista as competições que faltam na antiga
                 m = S.rebuild(db)
                 _scout_state.update(ultima=m.get("built_at"), erro=None)
         except Exception as exc:

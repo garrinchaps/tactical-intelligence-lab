@@ -102,8 +102,15 @@ def build_universe(db) -> Dict[str, Any]:
     universe = add_traits(finalize_overall(universe))   # rodada 20: overall 0–100 calibrado com craques de referência
     universe = with_attributes(universe)                # rodada 23: atributos 1–20 estilo FM (medidos)
     stamp = pd.to_datetime(players.get("ingestao_utc"), errors="coerce").max() if "ingestao_utc" in players else None
-    return {"universe": universe, "clubs": clubs, "status": "carregado", "identidade": IDENTITY_VERSION,
-            "atualizacao": str(stamp) if stamp is not None and pd.notna(stamp) else "sem carimbo"}
+    out = {"universe": universe, "clubs": clubs, "status": "carregado", "identidade": IDENTITY_VERSION,
+           "atualizacao": str(stamp) if stamp is not None and pd.notna(stamp) else "sem carimbo"}
+    try:                                                 # r28i: cobertura por competição (denominador da base)
+        from src.scout import completeness as C
+
+        out["cobertura"] = C.measure(db, universe)["linhas"]
+    except Exception:
+        pass
+    return out
 
 
 def _evaluations():
@@ -142,18 +149,81 @@ def slim(u: pd.DataFrame) -> pd.DataFrame:
     return u
 
 
+REJECT_COOLDOWN_H = 6.0
+
+
+def validate_candidate(data: Dict[str, Any], prev: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """SCOUT-SNAPSHOT-COMPLETENESS-001: a fotografia nova só é PROMOVIDA se passar nesta conferência.
+
+    Devolve o motivo da recusa (texto) ou None. Candidata vazia, sem as colunas básicas ou com menos da metade dos
+    jogadores da fotografia completa anterior (sinal de leitura interrompida/banco ocupado) não substitui a que está
+    em uso."""
+    u = data.get("universe") if isinstance(data, dict) else None
+    if not isinstance(u, pd.DataFrame) or u.empty:
+        return "universo vazio"
+    if "nome" not in u.columns:
+        return "falta a coluna nome"
+    prev = prev or {}
+    try:
+        pn = int(prev.get("jogadores") or 0)
+    except (TypeError, ValueError):
+        pn = 0
+    if pn >= 1000 and not prev.get("parcial") and len(u) < .5 * pn:
+        return f"só {len(u):,} jogadores contra {pn:,} da fotografia anterior".replace(",", ".")
+    if len(u) >= 1000 and ("qualidade" not in u.columns
+                           or pd.to_numeric(u["qualidade"], errors="coerce").notna().mean() < .05):
+        return "menos de 5% dos jogadores com nota"
+    return None
+
+
+def _write_meta(meta_doc: Dict[str, Any]) -> None:
+    META_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = META_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(meta_doc, ensure_ascii=False, default=str), encoding="utf-8")
+    os.replace(tmp, META_PATH)
+
+
 def save(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Candidata → conferência → promoção (troca atômica do arquivo). Recusada: a fotografia em uso continua e o
+    motivo fica em meta["ultima_rejeicao"]."""
     SNAP_PATH.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(data.get("universe"), pd.DataFrame):
         data = {**data, "universe": slim(data["universe"])}
+    prev = meta() if SNAP_PATH.exists() else None
+    reason = validate_candidate(data, prev)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if reason:
+        doc = dict(prev or {})
+        doc["ultima_rejeicao"] = {"em": now, "motivo": reason,
+                                  "jogadores": int(len(data.get("universe", [])))}
+        _write_meta(doc)
+        return doc
     tmp = SNAP_PATH.with_suffix(".tmp")
     pd.to_pickle(data, tmp)
     os.replace(tmp, SNAP_PATH)
-    meta = {"built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "jogadores": int(len(data.get("universe", []))), "clubes": int(len(data.get("clubs", []))),
-            "parcial": bool(data.get("parcial", False))}
-    META_PATH.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-    return meta
+    meta_doc = {"built_at": now,
+                "jogadores": int(len(data.get("universe", []))),
+                "clubes": int(len(data.get("clubs", []))),
+                "parcial": bool(data.get("parcial", False))}
+    if isinstance(data.get("cobertura"), list):
+        meta_doc["cobertura"] = data["cobertura"]
+    _write_meta(meta_doc)
+    return meta_doc
+
+
+def rejected_recently() -> bool:
+    r = (meta() or {}).get("ultima_rejeicao") or {}
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(r["em"])).total_seconds() < REJECT_COOLDOWN_H * 3600
+    except Exception:
+        return False
+
+
+def should_rebuild() -> bool:
+    """Fotografia ausente, vencida ou parcial — e sem recusa nas últimas horas (evita refazer em laço)."""
+    a = age_hours()
+    stale = a is None or a >= max_age_hours() or bool((meta() or {}).get("parcial"))
+    return stale and not rejected_recently()
 
 
 def meta() -> Optional[Dict[str, Any]]:
@@ -768,8 +838,7 @@ def rebuild(db) -> Dict[str, Any]:
 
 
 def rebuild_if_stale(db) -> Optional[Dict[str, Any]]:
-    a = age_hours()
-    if a is None or a >= max_age_hours() or (meta() or {}).get("parcial"):
+    if should_rebuild():
         return rebuild(db)
     return None
 
@@ -783,6 +852,9 @@ def main() -> None:
     t0 = time.time()
     print("Montando o universo do Scout (cadastro + 5 anos de jogos + avaliações dos Rankings)... pode levar minutos.")
     m = rebuild(DataHubDB())
+    if m.get("ultima_rejeicao"):
+        print("A fotografia nova NÃO foi promovida (a anterior continua em uso): " + m["ultima_rejeicao"]["motivo"])
+        return
     data = load() or {}
     u = data.get("universe")
     print(f"Pronto em {time.time() - t0:.0f} s: {m['jogadores']:,} jogadores.".replace(",", "."))
