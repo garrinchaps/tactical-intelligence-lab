@@ -1,0 +1,887 @@
+{
+"_origem": "ESPN core API publica (sem chave), eng.1 evento 401879209; reduzido a nome/valor",
+"splits": {
+"categories": [
+{
+"name": "defensive",
+"stats": [
+{
+"name": "blockedShots",
+"value": 4.0,
+"displayValue": "4"
+},
+{
+"name": "effectiveClearance",
+"value": 25.0,
+"displayValue": "25"
+},
+{
+"name": "effectiveTackles",
+"value": 7.0,
+"displayValue": "7"
+},
+{
+"name": "inneffectiveTackles",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "interceptions",
+"value": 4.0,
+"displayValue": "4"
+},
+{
+"name": "tacklePct",
+"value": 0.438,
+"displayValue": "0.4"
+},
+{
+"name": "totalClearance",
+"value": 25.0,
+"displayValue": "25"
+},
+{
+"name": "totalTackles",
+"value": 16.0,
+"displayValue": "16"
+},
+{
+"name": "possWonAtt3rd",
+"value": 3.0,
+"displayValue": "3"
+},
+{
+"name": "possWonDef3rd",
+"value": 15.0,
+"displayValue": "15"
+},
+{
+"name": "possWonMid3rd",
+"value": 21.0,
+"displayValue": "21"
+},
+{
+"name": "ballRecovery",
+"value": 44.0,
+"displayValue": "44"
+},
+{
+"name": "attemptsConcededIbox",
+"value": 7.0,
+"displayValue": "7"
+},
+{
+"name": "attemptsConcededObox",
+"value": 3.0,
+"displayValue": "3"
+},
+{
+"name": "goalsConcededIbox",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "goalsConcededObox",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "ppda",
+"value": 15.5,
+"displayValue": "15.5"
+},
+{
+"name": "fkFoulLost",
+"value": 16.0,
+"displayValue": "16"
+},
+{
+"name": "challengeLost",
+"value": 6.0,
+"displayValue": "6"
+},
+{
+"name": "defensiveActions",
+"value": 24.0,
+"displayValue": "24"
+},
+{
+"name": "offsideProvoked",
+"value": 0.0,
+"displayValue": "0"
+}
+]
+},
+{
+"name": "general",
+"stats": [
+{
+"name": "appearances",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "avgRatingFromCorrespondent",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "avgRatingFromDataFeed",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "avgRatingFromEditor",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "avgRatingFromUser",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "dnp",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "draws",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "foulsCommitted",
+"value": 16.0,
+"displayValue": "16"
+},
+{
+"name": "foulsSuffered",
+"value": 12.0,
+"displayValue": "12"
+},
+{
+"name": "goalDifference",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "handBalls",
+"value": 2.0,
+"displayValue": "2"
+},
+{
+"name": "losses",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "lostCorners",
+"value": 3.0,
+"displayValue": "3"
+},
+{
+"name": "minutes",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "ownGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "passPct",
+"value": 0.827,
+"displayValue": "0.8"
+},
+{
+"name": "redCards",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "starts",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "subIns",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "subOuts",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "suspensions",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "timeEnded",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "timeStarted",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "winPct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "wins",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "wonCorners",
+"value": 3.0,
+"displayValue": "3"
+},
+{
+"name": "yellowCards",
+"value": 2.0,
+"displayValue": "2"
+},
+{
+"name": "aerialsLost",
+"value": 14.0,
+"displayValue": "14"
+},
+{
+"name": "aerialsWon",
+"value": 9.0,
+"displayValue": "9"
+},
+{
+"name": "duelsLost",
+"value": 54.0,
+"displayValue": "54"
+},
+{
+"name": "duelsWon",
+"value": 43.0,
+"displayValue": "43"
+},
+{
+"name": "groundDuelsWon",
+"value": 34.0,
+"displayValue": "34"
+},
+{
+"name": "duels",
+"value": 97.0,
+"displayValue": "97"
+},
+{
+"name": "groundDuels",
+"value": 74.0,
+"displayValue": "74"
+},
+{
+"name": "duelWinPct",
+"value": 0.44329897,
+"displayValue": "0.4"
+},
+{
+"name": "wonContest",
+"value": 6.0,
+"displayValue": "6"
+},
+{
+"name": "totalContest",
+"value": 12.0,
+"displayValue": "12"
+},
+{
+"name": "rescindedRedCard",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "secondYellow",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "touches",
+"value": 521.0,
+"displayValue": "521"
+},
+{
+"name": "contentiousDecision",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "aerialDuelPct",
+"value": 0.391,
+"displayValue": "0.4"
+}
+]
+},
+{
+"name": "goalKeeping",
+"stats": [
+{
+"name": "cleanSheet",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "crossesCaught",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "goalsConceded",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "partialCleenSheet",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "penaltyKickConceded",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "penaltyKickSavePct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "penaltyKicksFaced",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "penaltyKicksSaved",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "punches",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "savePct",
+"value": 0.0075,
+"displayValue": ".008"
+},
+{
+"name": "saves",
+"value": 3.0,
+"displayValue": "3"
+},
+{
+"name": "shootOutKicksFaced",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shootOutKicksSaved",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shootOutSavePct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "shotsFaced",
+"value": 10.0,
+"displayValue": "10"
+},
+{
+"name": "smothers",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "unclaimedCrosses",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "expectedGoalsConceded",
+"value": 0.952,
+"displayValue": "0.95"
+},
+{
+"name": "expectedGoalsNonPenaltyConceded",
+"value": 0.952,
+"displayValue": "0.95"
+},
+{
+"name": "expectedGoalsOnTargetConceded",
+"value": 1.308,
+"displayValue": "1.31"
+},
+{
+"name": "expectedGoalsOnTargetNonPenaltyConceded",
+"value": 1.308,
+"displayValue": "1.31"
+},
+{
+"name": "bigChanceSaves",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "accurateKeeperSweeper",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "goodHighClaim",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "totalKeeperSweeper",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "accurateGoalKicks",
+"value": 7.0,
+"displayValue": "7"
+},
+{
+"name": "accurateKeeperThrows",
+"value": 4.0,
+"displayValue": "4"
+},
+{
+"name": "goalKicks",
+"value": 8.0,
+"displayValue": "8"
+},
+{
+"name": "keeperThrows",
+"value": 4.0,
+"displayValue": "4"
+},
+{
+"name": "totalHighClaim",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "sixSecondViolation",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "penaltyGoalsConceded",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "goalsPrevented",
+"value": 0.308,
+"displayValue": "0.31"
+},
+{
+"name": "shotsOnGoalAgainst",
+"value": 4.0,
+"displayValue": "4"
+}
+]
+},
+{
+"name": "offensive",
+"stats": [
+{
+"name": "accurateCrosses",
+"value": 3.0,
+"displayValue": "3"
+},
+{
+"name": "accurateLongBalls",
+"value": 25.0,
+"displayValue": "25"
+},
+{
+"name": "accuratePasses",
+"value": 273.0,
+"displayValue": "273"
+},
+{
+"name": "accurateThroughBalls",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "crossPct",
+"value": 0.273,
+"displayValue": "0.3"
+},
+{
+"name": "freeKickGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "freeKickPct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "freeKickShots",
+"value": 12.0,
+"displayValue": "12"
+},
+{
+"name": "gameWinningAssists",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "gameWinningGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "goalAssists",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "headedGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "inaccurateCrosses",
+"value": 8.0,
+"displayValue": "8"
+},
+{
+"name": "inaccurateLongBalls",
+"value": 22.0,
+"displayValue": "22"
+},
+{
+"name": "inaccuratePasses",
+"value": 57.0,
+"displayValue": "57"
+},
+{
+"name": "inaccurateThroughBalls",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "leftFootedShots",
+"value": 4.0,
+"displayValue": "4"
+},
+{
+"name": "longballPct",
+"value": 0.532,
+"displayValue": "0.5"
+},
+{
+"name": "offsides",
+"value": 2.0,
+"displayValue": "2"
+},
+{
+"name": "penaltyKickGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "penaltyKickPct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "penaltyKickShots",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "penaltyKicksMissed",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "possessionPct",
+"value": 38.9,
+"displayValue": "38.9"
+},
+{
+"name": "possessionTime",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "rightFootedShots",
+"value": 7.0,
+"displayValue": "7"
+},
+{
+"name": "shootOutGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shootOutMisses",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shootOutPct",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shotAssists",
+"value": 10.0,
+"displayValue": "10"
+},
+{
+"name": "shotPct",
+"value": 0.308,
+"displayValue": "0.3"
+},
+{
+"name": "shotsHeaded",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shotsOffTarget",
+"value": 9.0,
+"displayValue": "9"
+},
+{
+"name": "shotsOnPost",
+"value": 2.0,
+"displayValue": "2"
+},
+{
+"name": "shotsOnTarget",
+"value": 4.0,
+"displayValue": "4"
+},
+{
+"name": "throughBallPct",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "totalCrosses",
+"value": 11.0,
+"displayValue": "11"
+},
+{
+"name": "totalGoals",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "totalLongBalls",
+"value": 47.0,
+"displayValue": "47"
+},
+{
+"name": "totalPasses",
+"value": 330.0,
+"displayValue": "330"
+},
+{
+"name": "totalShots",
+"value": 13.0,
+"displayValue": "13"
+},
+{
+"name": "totalThroughBalls",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "expectedGoals",
+"value": 1.809,
+"displayValue": "1.81"
+},
+{
+"name": "expectedAssists",
+"value": 0.527,
+"displayValue": "0.53"
+},
+{
+"name": "expectedAssistsOpenPlay",
+"value": 0.446,
+"displayValue": "0.45"
+},
+{
+"name": "expectedAssistsSetPlay",
+"value": 0.081,
+"displayValue": "0.08"
+},
+{
+"name": "expectedGoalsFreeKick",
+"value": 0.0,
+"displayValue": "0.00"
+},
+{
+"name": "expectedGoalsNonPenalty",
+"value": 1.809,
+"displayValue": "1.81"
+},
+{
+"name": "expectedGoalsOpenPlay",
+"value": 1.727,
+"displayValue": "1.73"
+},
+{
+"name": "expectedGoalsSetPlay",
+"value": 0.082,
+"displayValue": "0.08"
+},
+{
+"name": "onTargetPct",
+"value": 0.308,
+"displayValue": "0.31"
+},
+{
+"name": "expectedGoalsOnTarget",
+"value": 1.273,
+"displayValue": "1.27"
+},
+{
+"name": "expectedGoalsOnTargetFreeKick",
+"value": 0.0,
+"displayValue": "0.00"
+},
+{
+"name": "expectedGoalsOnTargetNonPenalty",
+"value": 1.273,
+"displayValue": "1.27"
+},
+{
+"name": "bigChanceCreated",
+"value": 2.0,
+"displayValue": "2"
+},
+{
+"name": "bigChanceMissed",
+"value": 2.0,
+"displayValue": "2"
+},
+{
+"name": "finalThirdEntries",
+"value": 51.0,
+"displayValue": "51"
+},
+{
+"name": "penAreaEntries",
+"value": 17.0,
+"displayValue": "17"
+},
+{
+"name": "successfulFinalThirdPasses",
+"value": 64.0,
+"displayValue": "64"
+},
+{
+"name": "totalFinalThirdPasses",
+"value": 86.0,
+"displayValue": "86"
+},
+{
+"name": "touchesInOppBox",
+"value": 18.0,
+"displayValue": "18"
+},
+{
+"name": "attemptsIbox",
+"value": 8.0,
+"displayValue": "8"
+},
+{
+"name": "attemptsObox",
+"value": 5.0,
+"displayValue": "5"
+},
+{
+"name": "postScoringAtt",
+"value": 2.0,
+"displayValue": "2"
+},
+{
+"name": "dispossessed",
+"value": 14.0,
+"displayValue": "14"
+},
+{
+"name": "unsuccessfulTouch",
+"value": 9.0,
+"displayValue": "9"
+},
+{
+"name": "attPenTarget",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "fouledFinalThird",
+"value": 2.0,
+"displayValue": "2"
+},
+{
+"name": "firstHalfGoals",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "hitWoodwork",
+"value": 2.0,
+"displayValue": "2"
+},
+{
+"name": "totalFastbreak",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "accurateThrows",
+"value": 21.0,
+"displayValue": "21"
+},
+{
+"name": "totalThrows",
+"value": 25.0,
+"displayValue": "25"
+},
+{
+"name": "totalBackZonePass",
+"value": 155.0,
+"displayValue": "155"
+},
+{
+"name": "totalFwdZonePass",
+"value": 186.0,
+"displayValue": "186"
+}
+]
+}
+]
+}
+}

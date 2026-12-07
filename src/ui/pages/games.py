@@ -126,7 +126,7 @@ def render(current_context, match_bar=None) -> None:
 
         each(lambda team, c, i: patterns.render(c, team, kp=str(i)))
         # rodada 13: o antigo "📑 Relatório da IA" virou parte dos padrões (abre sob demanda)
-        if _lazy("📑 Relatório completo da IA do laboratório (plano, fases, destaques)", f"lab_rep_{ctx.match_id}"):
+        if _lazy("📑 Relatório completo do jogo (plano, fases, destaques)", f"lab_rep_{ctx.match_id}"):
             from src.ui.pages import lab_report
 
             for team, c in sides:
@@ -135,8 +135,9 @@ def render(current_context, match_bar=None) -> None:
         if ctx.has_events:
             networks.render(ctx)
             # rodada 13: o antigo "🧠 Perigo (IA)" fica junto da leitura de ameaça (xT)
-            st.markdown("---")
-            if _lazy("🧠 Perigo de cada ação pela rede neural (chance de a posse terminar em chute)", f"danger_{ctx.match_id}"):
+            from src.ui.ai_visibility import show_ai     # rodada 28f: rede neural só com TIL_MOSTRAR_IA=1
+
+            if show_ai() and st.markdown("---") is None and _lazy("🧠 Perigo de cada ação pela rede neural (chance de a posse terminar em chute)", f"danger_{ctx.match_id}"):
                 from src.ui.pages import danger_view
 
                 danger_view.render(ctx, focus_team)
@@ -155,7 +156,7 @@ def render(current_context, match_bar=None) -> None:
         players.render(ctx)
         # rodada 13: o antigo "🔬 Jogador (IA)" fica na aba dos jogadores
         st.markdown("---")
-        if _lazy("🔬 Leitura de um jogador pela IA (lance, partida ou vários jogos)", f"pintel_{ctx.match_id}"):
+        if _lazy("🔬 Leitura de um jogador (lance, partida ou vários jogos)", f"pintel_{ctx.match_id}"):
             from src.ui.pages import player_intel_view
 
             player_intel_view.render(ctx, focus_team)

@@ -24,7 +24,7 @@ class PlayerNameNormalizer:
         "julian alvarez": "Julián Álvarez",
         "alexis mac allister": "Alexis Mac Allister",
         "angel fabian di maria hernandez": "Ángel Di María",
-        "emiliano martinez": "Dibu Martínez",
+        "emiliano martinez": "Emiliano Martínez",          # nome oficial (súmula da FIFA); "Dibu" é apelido
         "nicolas hernan gonzalo otamendi": "Nicolás Otamendi",
         "cristian gabriel romero": "Cuti Romero",
         "nahuel molina lucero": "Nahuel Molina",

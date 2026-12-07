@@ -217,7 +217,8 @@ def _sibling_ids(ctx: MatchContext) -> List[int]:
 
 SIT_PT = {"RegularPlay": "jogada", "FastBreak": "contra-ataque", "SetPiece": "bola parada", "FromCorner": "escanteio",
           "Penalty": "pênalti", "FreeKick": "falta direta", "ThrowInSetPiece": "lateral"}
-OUT_PT = {"Goal": "gol", "AttemptSaved": "defendida", "Miss": "para fora", "Post": "trave", "Blocked": "bloqueada"}
+OUT_PT = {"Goal": "gol", "AttemptSaved": "defendida", "Saved": "defendida", "Miss": "para fora", "Missed": "para fora",
+          "Post": "trave", "Blocked": "bloqueada"}
 
 
 def _fotmob_shots(ctx: MatchContext, home: str) -> None:
@@ -232,26 +233,46 @@ def _fotmob_shots(ctx: MatchContext, home: str) -> None:
     if sh.empty:
         return
     sh = sh[sh["match_id"] == sh["match_id"].iloc[0]]
+    narr = bool((sh.get("source", pd.Series(dtype=str)).astype(str) == "espn_narracao").all())
     m = ctx.bundle.meta or {}
     from src.data_hub.service import _same
     from src.data_lake.ids import team_core
 
     hn = m.get("home_team_name", home)
     shots = pd.DataFrame({"lado": ["h" if _same(team_core(t), team_core(hn)) else "a" for t in sh["team_name"]],
-                          "x": sh["x"], "y": sh["y"], "xg": pd.to_numeric(sh["xg"], errors="coerce").fillna(0),
+                          "x": sh["x"], "y": sh["y"],
+                          "xg": pd.to_numeric(sh["xg"], errors="coerce") if narr else pd.to_numeric(sh["xg"], errors="coerce").fillna(0),
                           "minuto": sh["minute"], "jogador": sh["player_name"],
                           "resultado": sh["outcome"].map(OUT_PT).fillna(sh["outcome"]),
                           "situacao": sh["situation"].map(SIT_PT).fillna(sh["situation"]), "tipo": sh["shot_type"]})
     shots["equipe"] = shots["lado"].map({"h": hn, "a": m.get("away_team_name", "")})
-    st.markdown("##### 📍 Finalizações e xG (FotMob)")
+    if narr:
+        # rodada 28g: mapa montado pela NARRAÇÃO da ESPN — posição aproximada (centro da zona narrada), sem xG
+        shots = shots.dropna(subset=["x", "y"])
+        st.markdown("##### 📍 Finalizações (narração da ESPN)")
+        by = shots.groupby("equipe").agg(chutes=("x", "size"), gols=("resultado", lambda r: int((r == "gol").sum())),
+                                         alvo=("resultado", lambda r: int(r.isin(["gol", "defendida"]).sum())))
+        st.caption("Posição APROXIMADA: a narração diz a zona do chute (\"de dentro da área, pelo meio\", \"de fora "
+                   "da área\"…), não o ponto exato. Sem xG — essa fonte não mede.")
+        for col, (team, r) in zip(st.columns(max(len(by), 1)), by.iterrows()):
+            with col:
+                metric_card(f"Finalizações — {team}", f"{int(r['chutes'])}",
+                            ctx.prov(f"narr_sh_{team}", f"chutes {team}", int(r["chutes"]),
+                                     "contagem das finalizações narradas pela ESPN", tier="DERIVED"),
+                            f"{int(r['alvo'])} no alvo · {int(r['gols'])} gols")
+        render_chart(charts.shot_map(shots, hn, "Finalizações (★ = gol, posição aproximada) — fonte: narração ESPN"),
+                     width="stretch")
+        return
+    fonte = "ESPN (dados Opta)" if (sh.get("source", pd.Series(dtype=str)).astype(str) == "espn_opta").any() else "FotMob"
+    st.markdown(f"##### 📍 Finalizações e xG ({fonte})")
     by = shots.groupby("equipe").agg(chutes=("xg", "size"), xg=("xg", "sum"), gols=("resultado", lambda r: int((r == "gol").sum())))
     for col, (team, r) in zip(st.columns(len(by)), by.iterrows()):
         with col:
             metric_card(f"xG — {team}", f"{r['xg']:.2f}",
                         ctx.prov(f"fm_xg_{team}", f"xG {team}", round(float(r["xg"]), 2),
-                                 "soma do xG das finalizações (modelo da FotMob/Opta)", tier="DERIVED"),
+                                 f"soma do xG das finalizações (modelo publicado pela {fonte})", tier="DERIVED"),
                         f"{int(r['chutes'])} chutes · {int(r['gols'])} gols")
-    render_chart(charts.shot_map(shots, hn, "Finalizações (tamanho = xG, ★ = gol) — fonte: FotMob"), width="stretch")
+    render_chart(charts.shot_map(shots, hn, f"Finalizações (tamanho = xG, ★ = gol) — fonte: {fonte}"), width="stretch")
 
 
 def _box_ratings(ctx: MatchContext) -> None:

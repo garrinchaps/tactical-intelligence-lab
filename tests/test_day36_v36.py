@@ -240,7 +240,7 @@ def test_substitute_minutes_use_the_events_name(final_df):
     from src.metrics.match_facts import _minutes
 
     m = _minutes(final_df)
-    assert m["Randal Muani"] < 100                                     # entrou aos 41' (nome completo na troca)
+    assert m["Randal Kolo"] < 100                                     # entrou aos 41' (nome completo na troca)
 
 
 def test_errors_weigh_less_than_hits():
@@ -383,7 +383,7 @@ def test_on_field_has_eleven_at_any_minute(final_df):
             f = on_field(final_df, team, minute)
             assert len(f["jogadores"]) == 11, (team, minute, f)
     f = on_field(final_df, "France", 45)                                 # Dembélé e Giroud saíram aos 40/41'
-    assert "Randal Muani" in f["jogadores"] and "Ousmane Dembélé" not in f["jogadores"]
+    assert "Randal Kolo" in f["jogadores"] and "Ousmane Dembélé" not in f["jogadores"]
     assert f["de"] <= 45 < f["ate"]
 
 
@@ -846,7 +846,7 @@ def test_rating_v3_rules(final_df):
     # A final precisa reconhecer o hat-trick de Mbappé, a criação/gol de Messi e as ações decisivas de Dibu.
     assert r.loc["Kylian Mbappé", "nota"] >= 7.5
     assert r.loc["Lionel Messi", "nota"] >= 7.5
-    dibu = r.loc["Damián Martínez"]
+    dibu = r.loc["Emiliano Martínez"]          # rodada 28h: era "Damián Martínez" (nome de registro encurtado)
     assert dibu["shootout_saves"] >= 1
     assert dibu["nota"] >= 7.3 and dibu["nota"] > dibu["desempenho"]
     gk = r.loc["Hugo Lloris", "_detalhe"]

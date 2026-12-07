@@ -174,6 +174,13 @@ class EspnProvider:
                 "player_name": parts[0] if parts else "", "related_player": parts[1] if len(parts) > 1 else "",
                 "event_type": ((ke.get("type") or {}).get("text") or ""), "detail": ke.get("text") or "",
             })
+        # rodada 28g: narração lance a lance → chances criadas, chutes por zona, faltas sofridas… e mapa de chutes
+        if summary.get("commentary"):
+            from src.data_hub.sources import espn_commentary as NARR
+
+            narr = NARR.parse(summary.get("commentary") or [], (record["home_team_name"], record["away_team_name"]))
+            box["player_stats"] = NARR.merge_player_stats(box["player_stats"], narr["players"])
+            box["shots"] = narr["shots"]
         record["data_level"] = DataLevel.BOXSCORE if (box["team_stats"] or box["lineups"]) else DataLevel.RESULT
         return record, box
 
@@ -383,6 +390,286 @@ class EspnProvider:
             say(f"  {LEAGUE_NAMES.get(lg, lg)}: elencos atualizados")
         return tot
 
+    def _save_narration(self, match_id: int, box: Dict[str, Any]) -> int:
+        if not box.get("shots"):
+            return 0
+        from src.data_hub.sources import espn_commentary as NARR
+
+        with self.db.connect() as conn:
+            n = NARR.save_shots(conn, int(match_id), box["shots"])
+            conn.commit()
+        return n
+
+    def fetch_narrations(self, limit: int = 500, since: Optional[str] = None, progress=None) -> Dict[str, int]:
+        """Rodada 28g: jogos da ESPN já baixados ANTES da leitura da narração (têm estatísticas, não têm o mapa de
+        chutes da narração): pede o resumo de novo e completa SÓ os números da narração e o mapa de chutes. Ordem:
+        Brasil e Europa principal primeiro, do mais recente para o mais antigo; continua de onde parou."""
+        import json as _json
+
+        from src.data_hub.sources import espn_commentary as NARR
+
+        say = progress or (lambda m: None)
+        since = since or f"{date.today().year - 1}-01-01"
+        leagues = SUMMARY_PRIORITY
+        ph = ",".join("?" * len(leagues))
+        with self.db.connect() as conn:
+            conn.execute(NARR._SHOTS_DDL)
+            todo = conn.execute(
+                f"SELECT m.match_id, json_extract(m.extra_json, '$.espn_league') AS lg, m.match_date, "
+                f"m.home_team_name, m.away_team_name FROM matches m "
+                f"WHERE m.data_source = 'espn' AND m.home_score IS NOT NULL AND m.match_date >= ? "
+                f"AND json_extract(m.extra_json, '$.espn_league') IN ({ph}) "
+                f"AND m.match_id IN (SELECT DISTINCT match_id FROM match_team_stats) "
+                f"AND m.match_id NOT IN (SELECT DISTINCT match_id FROM match_shots) "
+                f"AND m.match_id NOT IN (SELECT match_id FROM source_state_narr) ORDER BY m.match_date DESC"
+                if self._narr_table(conn) else "SELECT 1 WHERE 0", [since, *leagues]).fetchall()
+        rank = {lg: i for i, lg in enumerate(leagues)}
+        todo.sort(key=lambda r: (rank.get(r[1], 99), -int(str(r[2] or "0").replace("-", "")[:8] or 0)))
+        tot = {"narracoes": 0, "sem_narracao": 0, "errors": 0, "pendentes": max(len(todo) - limit, 0)}
+        for i, (mid, lg, d, home, away) in enumerate(todo[:limit], 1):
+            try:
+                s = self._get(f"{BASE}/{lg}/summary", {"event": int(mid) - 500_000_000}, max_age_s=None)
+                narr = NARR.parse(s.get("commentary") or [], (home, away))
+                with self.db.connect() as conn:
+                    if narr["shots"] or narr["players"]:
+                        for (team, name), vals in narr["players"].items():
+                            row = conn.execute("SELECT stats_json FROM match_player_stats WHERE match_id = ? AND "
+                                               "team_name = ? AND player_name = ?", (mid, team, name)).fetchone()
+                            st = _json.loads(row[0] or "{}") if row else {}
+                            st.update({k: v for k, v in vals.items() if k not in st})
+                            if row:
+                                conn.execute("UPDATE match_player_stats SET stats_json = ? WHERE match_id = ? AND "
+                                             "team_name = ? AND player_name = ?", (_json.dumps(st), mid, team, name))
+                            else:
+                                conn.execute("INSERT OR IGNORE INTO match_player_stats VALUES (?,?,?,?,?,?,?)",
+                                             (mid, team, name, "", None, None, _json.dumps(st)))
+                        NARR.save_shots(conn, int(mid), narr["shots"])
+                        tot["narracoes"] += 1
+                    else:
+                        tot["sem_narracao"] += 1
+                    conn.execute("INSERT OR REPLACE INTO source_state_narr VALUES (?, ?)", (mid, date.today().isoformat()))
+                    conn.commit()
+            except Exception as exc:
+                tot["errors"] += 1
+                say(f"  espn narração {mid}: {exc}")
+            if i % 50 == 0:
+                say(f"  narrações: {i}/{min(limit, len(todo))}")
+        say(f"  narrações lidas: {tot['narracoes']} · sem narração: {tot['sem_narracao']} · ainda faltam {tot['pendentes']}")
+        return tot
+
+    @staticmethod
+    def _narr_table(conn) -> bool:
+        conn.execute("CREATE TABLE IF NOT EXISTS source_state_narr (match_id INTEGER PRIMARY KEY, tentado_em TEXT)")
+        return True
+
+    # ------------------------------------------------- rodada 28h: API core (dados Opta completos)
+    def _get_core(self, url: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        """API core da ESPN (sports.core.api.espn.com): sem cópia em disco (os lances de um jogo ocupam ~1 MB e já
+        ficam no banco convertidos) e num ritmo próprio, mais curto, porque um jogo pede ~35 endereços pequenos."""
+        if not self.enabled:
+            raise SourceUnavailable("Feed público da ESPN desativado (ENABLE_ESPN_PUBLIC_FEED=false).")
+        if getattr(self, "core_client", None) is None:
+            self.core_client = PoliteHttpClient("espn_core", db=self.db,
+                                                min_interval_s=float(os.getenv("ESPN_CORE_INTERVALO", "0.35")))
+        return self.core_client.get_json(url, params=params, max_age_s=None, use_cache=False)
+
+    @staticmethod
+    def _core_table(conn) -> None:
+        conn.execute("CREATE TABLE IF NOT EXISTS source_state_core (match_id INTEGER PRIMARY KEY, tentado_em TEXT, "
+                     "lances INTEGER, jogadores INTEGER)")
+
+    def ingest_core(self, match_id: int, summary: Optional[Dict[str, Any]] = None,
+                    with_players: bool = True) -> Dict[str, Any]:
+        """Tudo o que a ESPN publica do jogo além do resumo: estatísticas completas dos times (xG, xGOT, xA, PPDA,
+        entradas no terço final e na área, recuperações por terço, duelos…), os números Opta de cada jogador, os
+        chutes com xG e posição EXATA, o momentum e — quando a ESPN publica todos os lances (~1.300+) — os lances com
+        coordenadas, que viram nível EVENTS (rede de passes, xT, perigo). Nada já gravado por outra fonte é
+        sobrescrito: só entra o que falta."""
+        import json as _json
+
+        from src.data_hub.sources import espn_core as CORE
+        from src.data_hub.sources import espn_commentary as NARR
+
+        mid = int(match_id)
+        match = self.db.get_match(mid) or {}
+        league = (_json.loads(match.get("extra_json") or "{}") or {}).get("espn_league")
+        if not league:
+            raise SourceUnavailable("Liga ESPN desconhecida para esta partida.")
+        event_id = mid - 500_000_000
+        if summary is None:
+            summary = self._get(f"{BASE}/{league}/summary", {"event": event_id}, max_age_s=None)
+        got = CORE.fetch(lambda u, p: self._get_core(u, p), league, event_id, summary, with_players=with_players)
+        home, away = match.get("home_team_name") or "", match.get("away_team_name") or ""
+        # nomes da ESPN (displayName) → nomes gravados na partida (a ordem do resumo é mandante, visitante)
+        espn_names = [t for t in got["teams"].values() if t]
+        alias = {}
+        for c in ((summary.get("header") or {}).get("competitions") or [{}])[0].get("competitors") or []:
+            nm = (c.get("team") or {}).get("displayName") or ""
+            alias[nm] = home if c.get("homeAway") == "home" else away if c.get("homeAway") == "away" else nm
+        for nm in espn_names:
+            alias.setdefault(nm, nm)
+        teams = {tid: alias.get(nm, nm) for tid, nm in got["teams"].items()}
+        out = {"estatisticas": 0, "jogadores": 0, "chutes": 0, "lances": len(got["plays"]), "eventos": False,
+               "erros": got["errors"]}
+        with self.db.connect() as conn:
+            conn.execute(NARR._SHOTS_DDL)
+            conn.execute("CREATE TABLE IF NOT EXISTS match_extra (match_id INTEGER PRIMARY KEY, source TEXT, extra_json TEXT)")
+            self._core_table(conn)
+            have = {(r[0], r[1]) for r in conn.execute("SELECT team_name, stat_key FROM match_team_stats WHERE match_id = ?",
+                                                       (mid,))}
+            for espn_team, js in got["team_stats"].items():
+                team = alias.get(espn_team, espn_team)
+                for s in CORE.team_stat_rows(js, team):
+                    if (team, s["stat_key"]) in have:
+                        continue
+                    conn.execute("INSERT OR REPLACE INTO match_team_stats VALUES (?,?,?,?,?,?)",
+                                 (mid, team, s["stat_key"], s.get("stat_label"), s.get("value"), s.get("display_value")))
+                    out["estatisticas"] += 1
+            for (espn_team, name), vals in got["players"].items():
+                team = alias.get(espn_team, espn_team)
+                row = conn.execute("SELECT stats_json, minutes FROM match_player_stats WHERE match_id = ? AND team_name = ? "
+                                   "AND player_name = ?", (mid, team, name)).fetchone()
+                if row:
+                    st = CORE.merge_player_rows(_json.loads(row[0] or "{}"), vals)
+                    conn.execute("UPDATE match_player_stats SET stats_json = ?, minutes = COALESCE(minutes, ?) "
+                                 "WHERE match_id = ? AND team_name = ? AND player_name = ?",
+                                 (CORE.dumps(st), vals.get("minutes"), mid, team, name))
+                else:
+                    conn.execute("INSERT OR IGNORE INTO match_player_stats VALUES (?,?,?,?,?,?,?)",
+                                 (mid, team, name, "", vals.get("minutes"), None, CORE.dumps(vals)))
+                out["jogadores"] += 1
+            if got["plays"]:
+                shots = CORE.shots_rows(got["plays"], teams, got["athletes"])
+                out["chutes"] = CORE.save_shots(conn, mid, shots)
+            if got["momentum"]:
+                serie = CORE.momentum_series([dict(r, time=alias.get(r["time"], r["time"])) for r in got["momentum"]], home)
+                old = conn.execute("SELECT source, extra_json FROM match_extra WHERE match_id = ?", (mid,)).fetchone()
+                if serie and not (old and old[0] == "fotmob"):
+                    ex = _json.loads(old[1] or "{}") if old else {}
+                    ex.update({"times": [home, away], "momentum": serie, "momentum_fonte": "espn"})
+                    conn.execute("INSERT OR REPLACE INTO match_extra VALUES (?, 'espn', ?)",
+                                 (mid, _json.dumps(ex, ensure_ascii=False, separators=(",", ":"))))
+            conn.execute("INSERT OR REPLACE INTO source_state_core VALUES (?, ?, ?, ?)",
+                         (mid, date.today().isoformat(), len(got["plays"]), out["jogadores"]))
+            conn.commit()
+        if len(got["plays"]) >= CORE.FULL_PLAYS and not self.db.has_events(mid):
+            meta = {"home_team_name": home, "away_team_name": away, "home_score": match.get("home_score"),
+                    "away_score": match.get("away_score")}
+            ev = CORE.to_events(got["plays"], mid, teams, got["athletes"], got["gk_ids"], meta)
+            if ev is not None and not ev.empty:
+                self.db.save_events(mid, ev)
+                self.db.set_level(mid, DataLevel.EVENTS)
+                out["eventos"] = True
+        if out["estatisticas"] or out["jogadores"]:
+            self.db._bump_cache_revision("player_history_revision")
+        return out
+
+    def fix_narration_teams(self) -> int:
+        """Rodada 28h: a narração (28g) às vezes gravou o jogador com o nome longo do clube ("Atlético Mineiro")
+        em vez do nome da partida ("Atlético-MG") — o mesmo atleta aparecia em duas linhas. Junta na linha certa
+        (o que já existe nela não muda) e acerta o time dos chutes da narração."""
+        import json as _json
+
+        from src.data_hub.sources import espn_commentary as NARR
+
+        n = 0
+        with self.db.connect() as conn:
+            bad = conn.execute(
+                "SELECT p.match_id, p.team_name, p.player_name, p.stats_json, m.home_team_name, m.away_team_name "
+                "FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id WHERE m.data_source = 'espn' "
+                "AND p.team_name NOT IN (m.home_team_name, m.away_team_name)").fetchall()
+            for mid, team, name, js, home, away in bad:
+                right = NARR.team_resolver((home, away))(team)
+                if right == team:
+                    continue
+                row = conn.execute("SELECT stats_json FROM match_player_stats WHERE match_id = ? AND team_name = ? AND "
+                                   "player_name = ?", (mid, right, name)).fetchone()
+                if row:
+                    st = _json.loads(row[0] or "{}")
+                    for k, v in _json.loads(js or "{}").items():
+                        st.setdefault(k, v)
+                    conn.execute("UPDATE match_player_stats SET stats_json = ? WHERE match_id = ? AND team_name = ? AND "
+                                 "player_name = ?", (_json.dumps(st, ensure_ascii=False), mid, right, name))
+                    conn.execute("DELETE FROM match_player_stats WHERE match_id = ? AND team_name = ? AND player_name = ?",
+                                 (mid, team, name))
+                else:
+                    conn.execute("UPDATE match_player_stats SET team_name = ? WHERE match_id = ? AND team_name = ? AND "
+                                 "player_name = ?", (right, mid, team, name))
+                n += 1
+            try:
+                for mid, team, home, away in conn.execute(
+                        "SELECT DISTINCT s.match_id, s.team_name, m.home_team_name, m.away_team_name FROM match_shots s "
+                        "JOIN matches m ON m.match_id = s.match_id WHERE s.source = 'espn_narracao' "
+                        "AND s.team_name NOT IN (m.home_team_name, m.away_team_name)").fetchall():
+                    right = NARR.team_resolver((home, away))(team)
+                    if right != team:
+                        conn.execute("UPDATE match_shots SET team_name = ? WHERE match_id = ? AND team_name = ? AND "
+                                     "source = 'espn_narracao'", (right, mid, team))
+            except Exception:                              # noqa: BLE001 — base sem a tabela de chutes
+                pass
+            conn.commit()
+        return n
+
+    def fetch_details(self, limit: int = 300, since: Optional[str] = None, progress=None,
+                      with_players: bool = True) -> Dict[str, int]:
+        """Rodada 28h: completa os jogos da ESPN já baixados com a API core (números Opta, chutes com xG, lances).
+        Ordem: ligas prioritárias (Brasil e Europa principal), do mais recente para o mais antigo; continua de onde
+        parou (`source_state_core`); para depois de 5 recusas seguidas (a ESPN pode fechar como a FotMob fechou)."""
+        from src.data_hub.http import AccessDenied
+
+        say = progress or (lambda m: None)
+        since = since or f"{date.today().year - 1}-01-01"
+        leagues = SUMMARY_PRIORITY
+        ph = ",".join("?" * len(leagues))
+        try:
+            fixed = self.fix_narration_teams()
+            if fixed:
+                say(f"  narração: {fixed} linhas de jogador movidas para o nome do time da partida")
+        except Exception:                                  # noqa: BLE001
+            pass
+        try:                                               # ESPN-CONTRACT-001: unidades da rodada 28h
+            from src.data_hub.sources import espn_core as _C
+
+            with self.db.connect() as conn:
+                _C.repair_units(conn)
+                conn.commit()
+        except Exception:                                  # noqa: BLE001
+            pass
+        with self.db.connect() as conn:
+            self._core_table(conn)
+            todo = conn.execute(
+                f"SELECT m.match_id, json_extract(m.extra_json, '$.espn_league') AS lg, m.match_date FROM matches m "
+                f"WHERE m.data_source = 'espn' AND m.home_score IS NOT NULL AND m.match_date >= ? "
+                f"AND json_extract(m.extra_json, '$.espn_league') IN ({ph}) "
+                f"AND m.match_id IN (SELECT DISTINCT match_id FROM match_team_stats) "
+                f"AND m.match_id NOT IN (SELECT match_id FROM source_state_core)", [since, *leagues]).fetchall()
+        rank = {lg: i for i, lg in enumerate(leagues)}
+        todo.sort(key=lambda r: (-int(str(r[2] or "0").replace("-", "")[:8] or 0), rank.get(r[1], 99)))
+        tot = {"jogos": 0, "com_lances": 0, "jogadores": 0, "errors": 0, "pendentes": max(len(todo) - limit, 0)}
+        refused = 0
+        for i, (mid, lg, d) in enumerate(todo[:limit], 1):
+            try:
+                r = self.ingest_core(int(mid), with_players=with_players)
+                refused = 0
+                tot["jogos"] += 1
+                tot["com_lances"] += int(r["eventos"])
+                tot["jogadores"] += r["jogadores"]
+            except (AccessDenied, ClientRefused) as exc:
+                refused += 1
+                tot["errors"] += 1
+                say(f"  espn core {mid}: recusado ({exc})")
+                if refused >= 5:
+                    say("  a ESPN recusou 5 pedidos seguidos — parando (nada foi marcado como 'sem dado').")
+                    break
+            except Exception as exc:
+                tot["errors"] += 1
+                say(f"  espn core {mid}: {exc}")
+            if i % 20 == 0:
+                say(f"  detalhes ESPN: {i}/{min(limit, len(todo))} · com lances {tot['com_lances']}")
+        say(f"  detalhes ESPN: {tot['jogos']} jogos · {tot['com_lances']} viraram 'com lances' · "
+            f"{tot['jogadores']} fichas de jogador · ainda faltam {tot['pendentes']}")
+        return tot
+
     def ingest_event(self, internal_match_id: int) -> Dict[str, Any]:
         from src.data_hub import sync_policy as P
 
@@ -399,6 +686,7 @@ class EspnProvider:
         record, box = self.parse_summary(summary, league, event_id)
         self.db.upsert_matches([record])
         self.db.save_boxscore(record["match_id"], box)
+        self._save_narration(record["match_id"], box)
         if record.get("status") == "FT" and (box["team_stats"] or box["lineups"]):
             P.freeze(self.db, [record["match_id"]])                 # consolidação final feita: congela
         return record
@@ -464,6 +752,13 @@ class EspnProvider:
             s = self.fetch_summaries([l for l in SUMMARY_PRIORITY if l in lgs] or lgs,
                                      since=(date.today() - timedelta(days=max(days_back, 7))).isoformat(), limit=summaries)
             tot["resumos"] = s["resumos"]
+            # rodada 28h: os jogos da semana ganham os números completos (Opta, xG, lances) — poucos por vez
+            n_core = int(os.getenv("ESPN_CORE_AUTO", "40") or 0)
+            if n_core > 0:
+                try:
+                    tot["detalhes"] = self.fetch_details(limit=n_core, since=(date.today() - timedelta(days=10)).isoformat())["jogos"]
+                except Exception:                    # noqa: BLE001 — a API core fora do ar não derruba a atualização
+                    tot["detalhes"] = 0
         return tot
 
     def live_tick(self, leagues: Optional[List[str]] = None) -> Dict[str, int]:
@@ -503,3 +798,35 @@ class EspnProvider:
                     except Exception:
                         out["errors"] += 1
         return out
+
+
+def core_coverage(db, since_year: Optional[int] = None):
+    """ESPN-CONTRACT-001 — cobertura por competição × temporada × tipo de dado (só leitura, uma consulta agregada).
+
+    Colunas: jogos encerrados · com estatísticas do time · tentados na API core · com fichas de jogador · com chutes
+    com xG · com lances (nível EVENTS). Tudo contado pelo banco; nada estimado."""
+    import pandas as pd
+
+    since_year = since_year or date.today().year - 1
+    sql = (
+        "SELECT json_extract(m.extra_json, '$.espn_league') AS liga, substr(m.match_date, 1, 4) AS temporada, "
+        "COUNT(*) AS jogos, "
+        "SUM(EXISTS(SELECT 1 FROM match_team_stats t WHERE t.match_id = m.match_id)) AS com_estatisticas, "
+        "SUM(EXISTS(SELECT 1 FROM source_state_core c WHERE c.match_id = m.match_id)) AS tentados_core, "
+        "SUM(EXISTS(SELECT 1 FROM source_state_core c WHERE c.match_id = m.match_id AND c.jogadores > 0)) AS com_fichas, "
+        "SUM(EXISTS(SELECT 1 FROM match_shots s WHERE s.match_id = m.match_id AND s.xg IS NOT NULL)) AS com_chutes_xg, "
+        "SUM(m.data_level = 'EVENTS') AS com_lances "
+        "FROM matches m WHERE m.data_source = 'espn' AND m.home_score IS NOT NULL AND m.match_date >= ? "
+        "GROUP BY liga, temporada ORDER BY temporada DESC, jogos DESC")
+    with db.connect() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS source_state_core (match_id INTEGER PRIMARY KEY, tentado_em TEXT, "
+                     "lances INTEGER, jogadores INTEGER)")
+        try:
+            df = pd.read_sql_query(sql, conn, params=(f"{since_year}-01-01",))
+        except Exception:                                  # noqa: BLE001 — base sem a tabela de chutes
+            df = pd.read_sql_query(sql.replace(
+                "SUM(EXISTS(SELECT 1 FROM match_shots s WHERE s.match_id = m.match_id AND s.xg IS NOT NULL))", "NULL"),
+                conn, params=(f"{since_year}-01-01",))
+    if not df.empty:
+        df.insert(0, "competicao", df["liga"].map(lambda x: LEAGUE_NAMES.get(x, x)))
+    return df

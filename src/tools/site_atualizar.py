@@ -4,13 +4,16 @@ Rodada 27x — ATUALIZAÇÃO DIÁRIA DO SITE (roda no GitHub Actions, sem o PC):
   1. baixa o pacote publicado (só a base núcleo) do dataset privado;
   2. roda a mesma recuperação do PC (`sync_silencioso.catch_up`): resultados de cada dia desde a última partida
      (FotMob, 1 pedido por dia, até 30 dias) + ESPN do ano + detalhes desses jogos (estatísticas, escalações, notas);
-  3. reenvia a base (os artefatos publicados pelo PC continuam valendo).
+  3. ESPN (a FotMob fechou em 12/2026): resultados do ano, estatísticas/escalações/números por jogador; às segundas
+     elencos/lesões e o Transfermarkt;
+  4. rodada 28f: refaz Rankings e a fotografia do Scout (notas, potencial) sobre a base cheia de 3 anos;
+  5. reenvia: base cheia (só para o robô), base do site (cortada até o teto) e artefatos novos.
 
     python -m src.tools.site_atualizar               # tudo
     python -m src.tools.site_atualizar --sem-enviar  # testa sem publicar
 
 Se nenhuma tabela publicada mudou (impressão digital do conteúdo, não só a contagem), não envia.
-Os artefatos (Scout) NÃO são refeitos aqui: o manifest guarda `atualizado_em_scout` separado.
+Se o Scout não puder ser refeito, os artefatos anteriores continuam valendo (`atualizado_em_scout` separado).
 """
 
 from __future__ import annotations
@@ -64,50 +67,113 @@ def _summary(fp: dict) -> tuple:
     return (fp.get("matches", (0,))[0], fp.get("match_team_stats", (0,))[0])
 
 
+def _run(args: list, label: str, timeout_min: int) -> bool:
+    """Uma etapa num processo próprio (uma fonte fora do ar ou um erro não derruba o resto)."""
+    import subprocess
+
+    t = time.time()
+    print(f"→ {label}", flush=True)
+    try:
+        r = subprocess.run([sys.executable, *args], timeout=timeout_min * 60)
+        ok = r.returncode == 0
+    except subprocess.TimeoutExpired:
+        ok = False
+        print(f"  {label}: passou de {timeout_min} min — interrompido", flush=True)
+    print(f"  {label}: {'ok' if ok else 'falhou'} ({time.time() - t:.0f} s)", flush=True)
+    return ok
+
+
+def _scout_age_h(man: dict) -> float:
+    from datetime import datetime, timezone
+
+    try:
+        d = datetime.fromisoformat(str(man.get("atualizado_em_scout")))
+        return (datetime.now(timezone.utc) - d).total_seconds() / 3600
+    except Exception:
+        return 1e9
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Atualiza a base do site (GitHub Actions).")
     ap.add_argument("--sem-enviar", action="store_true")
     ap.add_argument("--detalhes", type=int, default=int(os.getenv("TIL_SITE_DETALHES", "600")))
+    ap.add_argument("--resumos", type=int, default=int(os.getenv("TIL_SITE_RESUMOS", "1500")),
+                    help="jogos da ESPN com estatísticas/escalações/números por jogador por execução")
+    ap.add_argument("--core", type=int, default=int(os.getenv("TIL_SITE_CORE", "300")),
+                    help="jogos completados pela API core da ESPN por execução (~12 s cada)")
+    ap.add_argument("--scout", choices=["auto", "sempre", "nunca"], default=os.getenv("TIL_SITE_SCOUT", "auto"),
+                    help="refazer Scout, notas e Rankings (auto: quando a base mudou ou a fotografia tem 20 h+)")
+    ap.add_argument("--semanal", action="store_true",
+                    help="força as etapas semanais (elencos ESPN, Transfermarkt); sozinhas rodam às segundas")
     a = ap.parse_args(argv)
     from src.tools import site_pacote as SP
 
     t0 = time.time()
     work = SP.OUT_DIR
-    man = SP.fetch(dest_dir=work)
+    man = SP.fetch(dest_dir=work, with_artifacts=True)
     db = work / "nucleo.db"
     if str(man.get("perfil") or "B").upper() == "A":
         # rodada 27y (licenças): o site PÚBLICO só leva fontes abertas; a recuperação diária usa FotMob/ESPN, que não
         # podem entrar nele. Atualização do perfil público = republicar do PC (`publicar_site.ps1 -Perfil A`).
         print("Perfil PÚBLICO: a atualização automática (FotMob/ESPN) não se aplica — nada foi alterado.")
         return 0
+    # rodada 28f: os artefatos publicados (cadastro do Transfermarkt no lake, réguas, fotografia anterior) entram no
+    # projeto do robô — o Scout novo é montado em cima deles, como no PC
+    tgz = work / SP.ART_TGZ
+    if tgz.exists():
+        from src.tools import baixar_nucleo as BN
+
+        staging = work / "_artefatos"
+        BN._extract_to_staging(tgz, staging)
+        print(f"Artefatos publicados no lugar: {BN._promote_artifacts(staging)} arquivos")
+        tgz.unlink(missing_ok=True)
     before = fingerprint(db)
     b0 = _summary(before)
     print(f"Base publicada: versão {man['versao']} · {b0[0]} partidas · {b0[1]} linhas de estatística")
     os.environ["TACTICAL_DB_PATH"] = str(db.resolve())
-    os.environ.setdefault("ENABLE_FOTMOB", "true")
+    os.environ.setdefault("ENABLE_FOTMOB", "false")      # rodada 28f: FotMob fechada (HTTP 401) — não insistir
     os.environ.setdefault("ENABLE_ESPN_PUBLIC_FEED", "true")
     os.environ["AUTO_SYNC"] = "0"
     from src.tools.sync_silencioso import catch_up
 
     try:
         r = catch_up(detail_limit=a.detalhes)
-        print(f"Atualização: {r}")
+        print(f"Atualização (dias perdidos): {r}")
     except Exception as exc:                       # noqa: BLE001 — uma fonte fora do ar não derruba o resto
         print(f"Atualização parcial: {type(exc).__name__}: {exc}")
+    # rodada 28f: a FotMob fechou a API (HTTP 401) — a ESPN traz resultados, calendário, estatísticas por jogo,
+    # escalações e números por jogador (sem xG). Cada etapa em processo próprio.
+    sync = ["-m", "src.data_hub.sync", "--only"]
+    _run(sync + ["espn_temporada"], "ESPN: resultados e próximos jogos do ano", 30)
+    _run(sync + ["espn_resumos", "--limite", str(a.resumos)], "ESPN: estatísticas, escalações e números por jogador", 90)
+    # rodada 28g: narração dos jogos baixados antes (chances criadas, chutes por zona, faltas sofridas, mapa de chutes)
+    _run(sync + ["espn_narracao", "--limite", str(a.resumos)], "ESPN: narração lance a lance dos jogos anteriores", 90)
+    # rodada 28h: API core — números Opta por jogador, chutes com xG e posição exata, momentum e lances com coordenadas
+    _run(sync + ["espn_detalhes", "--limite", str(a.core)], "ESPN: números completos (Opta), xG e lances", 100)
+    if a.semanal or time.gmtime().tm_wday == 0:
+        _run(sync + ["espn_elencos"], "ESPN: elencos atuais e lesões (semanal)", 40)
+        _run(sync + ["transfermarkt"], "Transfermarkt: valores, clubes e transferências (semanal)", 40)
     after = fingerprint(db)
     a0 = _summary(after)
     diff = changed_tables(before, after)
     print(f"Agora: {a0[0]} partidas (+{a0[0] - b0[0]}) · {a0[1]} linhas de estatística (+{a0[1] - b0[1]})")
-    if not diff:
-        print("Nada novo (nenhuma tabela publicada mudou) — não reenviei.")
+    scout_ok = False
+    if a.scout == "sempre" or (a.scout == "auto" and (diff or _scout_age_h(man) >= 20)):
+        _run(["-m", "src.data_hub.team_alias"], "Apelidos de times entre fontes", 20)
+        _run(["-m", "src.scout.evaluation"], "Rankings (avaliação de jogadores)", 60)
+        scout_ok = _run(["-m", "src.scout.snapshot"], "Scout: fotografia completa do mercado (notas e potencial)", 120)
+    needs_cut = not man.get("teto_mb")            # rodada 28f: pacote antigo (base de 3,4 GB) → refaz com teto já
+    if not diff and not scout_ok and not needs_cut:
+        print("Nada novo (nenhuma tabela publicada mudou e o Scout não foi refeito) — não reenviei.")
         return 0
-    print("Tabelas que mudaram: " + ", ".join(diff))
+    if diff:
+        print("Tabelas que mudaram: " + ", ".join(diff))
     with closing_connect(db) as c:                 # arquivo menor e sem diário pendente antes de compactar
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         c.execute("PRAGMA journal_mode=DELETE")
         c.execute("VACUUM")
-    SP.build(None, man.get("anos_com_detalhes", 3), with_artifacts=False, out_dir=work, origin="github-actions",
-             nucleo_ready=db, profile=str(man.get("perfil") or "B"))
+    SP.build(None, man.get("anos_com_detalhes", 3), with_artifacts=scout_ok, out_dir=work, origin="github-actions",
+             nucleo_ready=db, profile=str(man.get("perfil") or "B"), max_mb=man.get("teto_mb"))
     if not a.sem_enviar:
         SP.send(work)
     print(f"Concluído em {time.time() - t0:.0f} s.")

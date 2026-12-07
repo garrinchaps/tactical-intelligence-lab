@@ -41,6 +41,10 @@ PREFIX = "site"
 MANIFEST = "manifest.json"
 DB_GZ = "nucleo.db.gz"
 ART_TGZ = "artefatos.tar.gz"
+# rodada 28f: a base CHEIA (3 anos de detalhes) vai à parte, só para o robô diário refazer o Scout e as notas; o site
+# baixa só a base do teto (`nucleo.db.gz`) e os artefatos.
+WORK_GZ = "trabalho.db.gz"
+SITE_FILES = (DB_GZ, ART_TGZ)
 
 INNER_MANIFEST = "_artefatos.json"   # dentro do tar: caminho → sha256 de cada arquivo (conferido ANTES de extrair)
 
@@ -144,11 +148,14 @@ def _db_facts(db: Path) -> dict:
 
 
 def build(src_db: Optional[Path], years: int = 3, with_artifacts: bool = True, out_dir: Path = OUT_DIR,
-          origin: str = "pc", progress=print, nucleo_ready: Optional[Path] = None, profile: str = "B") -> dict:
+          origin: str = "pc", progress=print, nucleo_ready: Optional[Path] = None, profile: str = "B",
+          max_mb: Optional[int] = None, keep_work: bool = True) -> dict:
     """Monta o pacote. `nucleo_ready`: usa um núcleo já pronto (atualização diária) em vez de cortar o banco cheio."""
     from src.tools.hf_http import sha256_file
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in (WORK_GZ, "nucleo_site.db"):            # sobra de um pacote anterior nunca vai junto
+        (out_dir / stale).unlink(missing_ok=True)
     files: Dict[str, dict] = {}
     if nucleo_ready is not None:
         db = Path(nucleo_ready)
@@ -157,6 +164,22 @@ def build(src_db: Optional[Path], years: int = 3, with_artifacts: bool = True, o
 
         db = out_dir / "nucleo.db"
         PN.build(Path(src_db), db, years, progress=progress, profile=profile)
+    from src.tools import publicar_nucleo as PN
+
+    limit_mb = int(max_mb or PN.MAX_MB_DEFAULT)
+    if keep_work and db.stat().st_size > limit_mb * 1_000_000:
+        # rodada 28f: a base cheia vai junto (só o robô diário baixa), a do site é uma cópia cortada até caber
+        progress("Compactando a base cheia (para o robô diário refazer Scout e notas)…")
+        with closing_connect(f"file:{db.resolve()}?mode=ro", uri=True) as c:
+            uv_w = int(c.execute("PRAGMA user_version").fetchone()[0])
+        wgz = out_dir / WORK_GZ
+        _gzip(db, wgz)
+        files[WORK_GZ] = {"sha256": sha256_file(wgz), "bytes": wgz.stat().st_size,
+                          "bytes_descompactado": db.stat().st_size, "user_version": uv_w}
+        site_db = out_dir / "nucleo_site.db"
+        shutil.copyfile(db, site_db)
+        db = site_db
+    cut_info = PN.shrink_to(db, limit_mb, progress=progress)   # rodada 28f: cabe no plano grátis do Streamlit
     facts = _db_facts(db)
     progress("Conferindo a base inteira (PRAGMA quick_check)…")   # validação INTEGRAL só na publicação
     with closing_connect(f"file:{db.resolve()}?mode=ro", uri=True) as c:
@@ -169,6 +192,8 @@ def build(src_db: Optional[Path], years: int = 3, with_artifacts: bool = True, o
     _gzip(db, gz)
     files[DB_GZ] = {"sha256": sha256_file(gz), "bytes": gz.stat().st_size, "bytes_descompactado": db.stat().st_size,
                     "sha256_descompactado": sha256_file(db), "user_version": uv}
+    if db.name == "nucleo_site.db":                       # a cópia cortada já está compactada
+        db.unlink(missing_ok=True)
     if with_artifacts:
         arts = artifact_files(profile=profile)          # perfil A: lista vazia (nenhum derivado de fonte barrada)
         tgz = out_dir / ART_TGZ
@@ -186,7 +211,9 @@ def build(src_db: Optional[Path], years: int = 3, with_artifacts: bool = True, o
     # duas datas separadas (#7430986411 item 4): a base é atualizada todo dia; o Scout só quando o PC republica
     man = {"versao": now.strftime("%Y%m%dT%H%M%SZ"), "criado_em": stamp, "atualizado_em_base": stamp,
            "atualizado_em_scout": stamp if with_artifacts else None,
-           "origem": origin, "anos_com_detalhes": years, "perfil": str(profile).upper(), **facts, "arquivos": files}
+           "origem": origin, "anos_com_detalhes": years, "perfil": str(profile).upper(), **facts,
+           "teto_mb": cut_info.get("teto_mb"), "detalhes_desde": cut_info.get("detalhes_desde"),
+           "tabelas_tiradas": cut_info.get("tabelas_tiradas") or [], "arquivos": files}
     (out_dir / MANIFEST).write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
     progress(f"Pacote pronto em {out_dir}: " + ", ".join(f"{k} {v['bytes'] / 1e6:.0f} MB" for k, v in files.items()))
     return man
@@ -211,6 +238,7 @@ def send(out_dir: Path = OUT_DIR, repo: Optional[str] = None, progress=print) ->
                 (out_dir / MANIFEST).write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
         except Exception:
             pass
+    up = {k: v for k, v in up.items() if v.exists()}      # arquivo mantido do pacote anterior não é reenviado
     up[f"{PREFIX}/{MANIFEST}"] = out_dir / MANIFEST          # manifest por último no mesmo commit
     r.upload(up, f"site: pacote {man['versao']} ({man.get('partidas', 0)} partidas)", log=progress)
     progress(f"Enviado para {r.repo}/{PREFIX} — versão {man['versao']}.")
@@ -224,14 +252,18 @@ def fetch(repo: Optional[str] = None, dest_dir: Path = OUT_DIR, with_artifacts: 
     r = HFRepo(repo or repo_name())
     man = json.loads(r.read_text(f"{PREFIX}/{MANIFEST}"))
     dest_dir.mkdir(parents=True, exist_ok=True)
-    names = [DB_GZ] + ([ART_TGZ] if with_artifacts and ART_TGZ in man["arquivos"] else [])
-    for name in names:
-        p = r.download(f"{PREFIX}/{name}", dest_dir / name)
-        if sha256_file(p) != man["arquivos"][name]["sha256"]:
-            raise SystemExit(f"{name}: sha256 não confere — download corrompido.")
-        progress(f"  {name} baixado e conferido")
-    with gzip.open(dest_dir / DB_GZ, "rb") as a, open(dest_dir / "nucleo.db", "wb") as b:
-        shutil.copyfileobj(a, b, 1 << 22)
+    # rodada 28f: o robô diário trabalha sobre a base CHEIA quando ela existe (o site tem só a do teto)
+    base = WORK_GZ if WORK_GZ in man["arquivos"] else DB_GZ
+    got = r.download_gunzip(f"{PREFIX}/{base}", dest_dir / "nucleo.db")
+    if got["sha256"] != man["arquivos"][base]["sha256"]:
+        (dest_dir / "nucleo.db").unlink(missing_ok=True)
+        raise SystemExit(f"{base}: sha256 não confere — download corrompido.")
+    progress(f"  {base} baixado, conferido e aberto ({got['bytes_descompactado'] / 1e6:.0f} MB)")
+    if with_artifacts and ART_TGZ in man["arquivos"]:
+        p = r.download(f"{PREFIX}/{ART_TGZ}", dest_dir / ART_TGZ)
+        if sha256_file(p) != man["arquivos"][ART_TGZ]["sha256"]:
+            raise SystemExit(f"{ART_TGZ}: sha256 não confere — download corrompido.")
+        progress(f"  {ART_TGZ} baixado e conferido")
     (dest_dir / MANIFEST).write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
     return man
 
@@ -241,6 +273,8 @@ def main(argv=None) -> int:
     ap.add_argument("--origem", default=None, help="banco cheio de origem (padrão: o do app)")
     ap.add_argument("--anos", type=int, default=int(os.getenv("TIL_SITE_ANOS", "3")))
     ap.add_argument("--so-base", action="store_true", help="não empacota os artefatos")
+    ap.add_argument("--max-mb", type=int, default=None,
+                    help="teto da base aberta no site, em MB (padrão 1000; o plano grátis do Streamlit não aguenta 3 GB)")
     ap.add_argument("--nucleo-pronto", default=None, help="usa este núcleo (já atualizado) em vez de cortar o banco")
     ap.add_argument("--enviar", action="store_true")
     ap.add_argument("--so-enviar", action="store_true",
@@ -298,7 +332,7 @@ def main(argv=None) -> int:
             print(f"Não achei o banco {src}.")
             return 1
     build(src, a.anos, with_artifacts=not a.so_base, origin=a.origem_rotulo,
-          nucleo_ready=Path(a.nucleo_pronto) if a.nucleo_pronto else None, profile=a.perfil)
+          nucleo_ready=Path(a.nucleo_pronto) if a.nucleo_pronto else None, profile=a.perfil, max_mb=a.max_mb)
     if a.enviar:
         from src.tools.hf_http import HFError
 

@@ -17,8 +17,23 @@ def cloud_config(text: str) -> str:
 CLOUD_EXTRA = ["Authlib>=1.3.0"]      # "Entrar com Google" (st.login): na nuvem (Python 3.13) instala sem problema
 
 
+# Rodada 28f: o plano grátis do Streamlit tem ~2,7 GB de memória para TUDO (bibliotecas + base + app). O site não
+# treina modelos nem serve a API: XGBoost (puxava 200 MB de pacote NVIDIA), Gemini, FastAPI/uvicorn próprios e pytest
+# ficam só no PC. O código que usa o XGBoost tem import protegido (src/machine_learning/supervised.py).
+CLOUD_DROP = {"xgboost", "google-genai", "pytest", "fastapi", "uvicorn"}
+
+
+def _pkg(line: str) -> str:
+    import re as _re
+
+    return _re.split(r"[<>=!~\[; ]", line.strip(), maxsplit=1)[0].lower()
+
+
 def cloud_requirements(text: str) -> str:
-    """Acrescenta o que só a nuvem precisa (no PC o Authlib é opcional — ver o comentário do requirements.txt)."""
+    """Acrescenta o que só a nuvem precisa (no PC o Authlib é opcional — ver o comentário do requirements.txt) e tira o
+    que o site não usa (CLOUD_DROP)."""
+    text = "\n".join(l for l in text.splitlines()
+                     if not (l.strip() and not l.startswith("#") and _pkg(l) in CLOUD_DROP))
     have = {l.split(">")[0].split("=")[0].strip().lower() for l in text.splitlines() if l.strip() and not l.startswith("#")}
     extra = [x for x in CLOUD_EXTRA if x.split(">")[0].lower() not in have]
     return text.rstrip("\n") + ("\n" + "\n".join(extra) + "\n" if extra else "\n")

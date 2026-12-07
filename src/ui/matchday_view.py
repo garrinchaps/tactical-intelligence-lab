@@ -39,6 +39,38 @@ def hero(team: str, rival: str, when: str = "", comp: str = "", status: str = ""
                if status else "") + '</div>')
 
 
+def fixture_context(team: str, rival: str, fixture: Optional[Dict[str, Any]], mine: Dict[str, Any],
+                    theirs: Dict[str, Any]) -> List[str]:
+    """LINEUP-FIXTURE-CONTEXT-001: de QUAL jogo é esta análise — adversário, data, competição, amostra e fontes.
+    Sem rival válido (vazio ou o próprio time) devolve só o aviso: nada de 'rival genérico'."""
+    rv = str(rival or "").strip()
+    if not rv or rv.lower() == str(team or "").strip().lower():
+        return ["Sem adversário definido: escolha o próximo jogo ou um rival para o jogo hipotético."]
+    out = [f"**Adversário:** {rv}"]
+    if fixture:
+        k = str(fixture.get("kickoff") or "")
+        out.append(f"**Data:** {k[:10]}" + (f" às {k[11:16]}" if len(k) >= 16 else ""))
+        if fixture.get("competition"):
+            out.append(f"**Competição:** {fixture['competition']}")
+        src = fixture.get("source") or fixture.get("fonte")
+        if src:
+            out.append(f"**Calendário:** {src}")
+    else:
+        out.append("**Jogo hipotético** (sem data nem competição: o rival foi escolhido por você)")
+
+    def sample(nm, inf):
+        n = len(inf.get("jogos") or [])
+        d = inf.get("dias_desde_ultima_escalacao")
+        tail = f", a mais recente há {d} dias" if n and d is not None else ""
+        return f"{nm}: {n} jogo(s) com escalação{tail}"
+
+    out.append("**Amostra:** " + " · ".join([sample(team, mine or {}), sample(rv, theirs or {})]))
+    fe = [x for x in ((mine or {}).get("fonte_elenco"), (theirs or {}).get("fonte_elenco")) if x]
+    if fe:
+        out.append("**Elencos:** " + " / ".join(dict.fromkeys(fe)))
+    return out
+
+
 def _dot(s: Dict[str, Any], top: float, left: float, color: str, flag: Optional[int] = None) -> str:
     name = str(s.get("jogador") or "vaga")
     short = name if len(name) <= 16 else name.split()[-1]

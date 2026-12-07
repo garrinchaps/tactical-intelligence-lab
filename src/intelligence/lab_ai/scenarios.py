@@ -336,7 +336,10 @@ def h_bench(g: Game, q: str, team: str, memory) -> Optional[str]:
               "instrução do técnico não são medidos._")
 
 
-OVERRIDES = [(WHO_MARKED, h_who_marked), (MAN_MARK, h_man_marking), (REPLACE, h_replacement), (BENCH, h_bench)]
+from src.intelligence.lab_ai.danger import DANGER, h_danger   # noqa: E402 — r28i: perigo em várias dimensões
+
+OVERRIDES = [(DANGER, h_danger), (WHO_MARKED, h_who_marked), (MAN_MARK, h_man_marking), (REPLACE, h_replacement),
+             (BENCH, h_bench)]
 
 
 def routes(question: str) -> List[Tuple[str, object]]:
@@ -360,6 +363,7 @@ def route(question: str) -> Optional[Tuple[str, object]]:
 
 # rodada 27t: nome legível de cada leitura (para "Era outra coisa?") e acesso por nome (resposta forçada)
 SCENARIO_LABELS = {
+    "h_danger": "Quem criou mais perigo (finalizou, criou, chegou à área)",
     "h_who_marked": "Quem marcou / parou um jogador", "h_man_marking": "Marcação individual hipotética",
     "h_replacement": "Substituto de um jogador pelas características", "h_bench": "Quem deveria entrar (troca por perfil)",
     "h_neural": "O que a rede neural de perigo diz deste jogo", "h_outside_team": "Plano para um time que não jogou esta partida",

@@ -63,7 +63,7 @@ def render(ctx, focus: str | None = None) -> None:
         st.caption("Análise que precisa de um dado que a fonte não traz NÃO roda — aparece como 'não medido'.")
     if not ctx.has_events:
         st.info("Este jogo não tem lances com coordenadas: não dá para analisar lance a lance, corredores, sequências nem "
-                "pé usado. Os números por jogador da fonte estão em 👤 Jogadores e no 📑 Relatório da IA.")
+                "pé usado. Os números por jogador da fonte estão em 👤 Jogadores e no 📑 Relatório completo do jogo.")
         return
     roster = P.players_with_events(ctx.df)
     teams = roster["team_name"].unique().tolist()

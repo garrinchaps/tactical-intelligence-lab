@@ -662,10 +662,18 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
             st.caption(f"Sem probabilidades: {r.get('motivo')}.")
             return
         res, xg = r["resultado"], r["gols_esperados"]
+        from src.intelligence.lab_ai.reasoning import _shares_100
+
+        shares = _shares_100([res.get("mandante"), res.get("empate"), res.get("visitante")])   # r28i: soma sempre 100%
+        if shares is None:                     # r28j: probabilidade inválida/zerada = sem estimativa
+            st.caption("Sem probabilidades: o modelo não devolveu valores válidos para este jogo.")
+            return
+        ph, pe, pa = shares
         c = st.columns(3)
-        c[0].metric(f"Vitória {home}", f"{100 * res['mandante']:.0f}%")
-        c[1].metric("Empate", f"{100 * res['empate']:.0f}%")
-        c[2].metric(f"Vitória {away}", f"{100 * res['visitante']:.0f}%")
+        c[0].metric(f"Vitória {home}", f"{ph}%")
+        c[1].metric("Empate", f"{pe}%")
+        c[2].metric(f"Vitória {away}", f"{pa}%")
+        st.caption("Resultado nos 90 minutos (sem prorrogação). Estimativa para o jogo que ainda vai acontecer.")
         if r.get("classificacao"):
             cl = r["classificacao"]
             word = "título" if r.get("titulo") else "classificação"
@@ -790,6 +798,7 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
     st.markdown(MV.hero(team, rival, when, comp_txt, "✅ escalações OFICIAIS publicadas" if off else
                         "escalações prováveis (a oficial sai ~1 h antes)", team_home=home_is_team),
                 unsafe_allow_html=True)
+    st.caption(" · ".join(MV.fixture_context(team, rival, dict(f) if f is not None else None, a, b)))   # r28i
     _probabilities(team, rival, me["names"], rv["names"], f, version, w)       # rodada 25b
     mode = st.radio("Nossa escalação", ["Provável", "Melhor contra o rival"], horizontal=True, key=f"{w}_mode")
     if off_me and mode == "Provável":
@@ -1006,7 +1015,7 @@ def _brain_buttons(module: str, kind: str, key: str, ctx_info: Dict[str, Any]) -
     info = {k: ctx_info.get(k) for k in ("titulo", "atacante", "defensor", "nivel")}
     if a.button("👍", key=f"{key}_up", help="Análise útil — a IA passa a valorizar este tipo"):
         LB.feedback(module, kind, True, info)
-        st.toast("Obrigado! A IA do laboratório aprendeu com isso.")
+        st.toast("Obrigado! Avaliação registrada.")
     if b.button("👎", key=f"{key}_dn", help="Não ajudou — a IA passa a mostrar menos este tipo"):
         LB.feedback(module, kind, False, info)
         st.toast("Anotado. Este tipo de análise perde peso.")

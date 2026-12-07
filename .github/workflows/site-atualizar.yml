@@ -1,5 +1,6 @@
 # Rodada 27x — ATUALIZAÇÃO DIÁRIA DA BASE DO SITE, sem o PC (grátis: repositório público = minutos ilimitados).
-# Baixa a base núcleo do dataset PRIVADO do Hugging Face, roda a recuperação dos dias novos (FotMob/ESPN) e reenvia.
+# Baixa a base do dataset PRIVADO do Hugging Face, traz os jogos novos (ESPN; a FotMob fechou em 12/2026), refaz
+# Rankings e o Scout (notas, potencial) e reenvia — o site pega a versão nova sozinho (rodada 28f).
 # Precisa do secret HF_TOKEN (escrita). Sem ele, o job só avisa e termina verde. Nunca roda em pull request.
 name: Site - atualizar base (diario)
 
@@ -7,6 +8,11 @@ on:
   schedule:
     - cron: "23 9 * * *"        # 06:23 em Brasília, todo dia
   workflow_dispatch:
+    inputs:
+      semanal:
+        description: "Rodar também as etapas semanais (elencos ESPN, Transfermarkt)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,11 +24,11 @@ concurrency:
 jobs:
   atualizar:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 330
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       TIL_SITE_REPO: ${{ vars.TIL_SITE_REPO || 'garrinchaps/tactical-intelligence-db' }}
-      ENABLE_FOTMOB: "true"
+      ENABLE_FOTMOB: "false"        # rodada 28f: a FotMob fechou a API (HTTP 401) — não insistir
       PYTHONUNBUFFERED: "1"
     steps:
       - name: Conferir o token (sem mostrar)
@@ -44,4 +50,6 @@ jobs:
         run: pip install -r requirements.txt
       - name: Atualizar e publicar
         if: steps.tok.outputs.ok == '1'
-        run: python -m src.tools.site_atualizar
+        env:
+          SEMANAL: ${{ inputs.semanal && '--semanal' || '' }}
+        run: python -m src.tools.site_atualizar $SEMANAL

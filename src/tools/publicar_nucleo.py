@@ -133,6 +133,91 @@ def build(src: Path, out: Path = OUT, years: int = 3, progress=print, profile: s
     return {"arquivo": str(out), "bytes": size, "corte": cut, "perfil": "A" if public else "B"}
 
 
+# ---------------------------------------------------------------- rodada 28f: a base do site precisa CABER
+# O plano grátis do Streamlit tem ~2,7 GB de memória para tudo (bibliotecas + base + app) e o servidor caiu ~40 s depois
+# de começar a abrir os 3,4 GB. O núcleo do site agora tem um TETO de tamanho: se passar, os detalhes por partida
+# (estatísticas, escalações, chutes…) dos jogos mais antigos saem até caber. Placares de TODAS as partidas ficam.
+MAX_MB_DEFAULT = int(os.getenv("TIL_SITE_MAX_MB", "1000"))
+WINDOWS_MONTHS = [36, 30, 24, 18, 15, 12, 9, 6, 4, 3, 2]
+OPTIONAL_LAST = ["match_timeline", "match_extra"]       # só se nem 2 meses couberem
+
+
+def table_sizes(db: Path) -> dict:
+    """Bytes de cada tabela COM os seus índices (dbstat). Sem dbstat: {}."""
+    out: dict = {}
+    with closing_connect(f"file:{Path(db).resolve()}?mode=ro", uri=True) as c:
+        try:
+            owner = {n: t for n, t in c.execute("SELECT name, tbl_name FROM sqlite_master WHERE type IN ('table','index')")}
+            for name, size in c.execute("SELECT name, SUM(pgsize) FROM dbstat GROUP BY name"):
+                t = owner.get(name, name)
+                out[t] = out.get(t, 0) + int(size or 0)
+        except sqlite3.Error:
+            return {}
+    return out
+
+
+def size_report(db: Path, progress=print, top: int = 12) -> None:
+    sizes = table_sizes(db)
+    total = Path(db).stat().st_size
+    progress(f"  tamanho da base: {total / 1e6:.0f} MB")
+    for t, b in sorted(sizes.items(), key=lambda kv: -kv[1])[:top]:
+        progress(f"    {t:<28} {b / 1e6:8.0f} MB")
+
+
+def _cut_months(months: int) -> str:
+    return (date.today() - timedelta(days=int(round(30.44 * months)))).isoformat()
+
+
+def shrink_to(db: Path, max_mb: int = MAX_MB_DEFAULT, progress=print) -> dict:
+    """Corta os detalhes por partida mais antigos até a base ficar ≤ `max_mb`. Devolve o que fez (para o manifest)."""
+    db = Path(db)
+    limit = int(max_mb) * 1_000_000
+    done = {"teto_mb": int(max_mb), "detalhes_desde": None, "tabelas_tiradas": []}
+    if db.stat().st_size <= limit:
+        return done
+    progress(f"A base ({db.stat().st_size / 1e6:.0f} MB) passa do teto do site ({max_mb} MB) — cortando os detalhes "
+             "dos jogos mais antigos (os placares de todas as partidas ficam).")
+    size_report(db, progress)
+    for months in WINDOWS_MONTHS:
+        cut = _cut_months(months)
+        sizes = table_sizes(db)
+        with closing_connect(str(db)) as c:
+            tables = set(_tables(c))
+            by = [t for t in BY_MATCH if t in tables]
+            # estimativa antes de apagar: fração das linhas que ficariam em cada tabela por partida
+            est = db.stat().st_size
+            for t in by:
+                n_all = c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] or 0
+                if not n_all:
+                    continue
+                keep = c.execute(f"SELECT COUNT(*) FROM {t} WHERE match_id IN "
+                                 f"(SELECT match_id FROM matches WHERE match_date >= ?)", (cut,)).fetchone()[0]
+                est -= int(sizes.get(t, 0) * (1 - keep / n_all))
+            if est > limit * 0.97 and months != WINDOWS_MONTHS[-1]:
+                continue                               # nem cortando aqui cabe: tenta uma janela menor
+            for t in by:
+                c.execute(f"DELETE FROM {t} WHERE match_id NOT IN "
+                          f"(SELECT match_id FROM matches WHERE match_date >= ?)", (cut,))
+            c.commit()
+            c.execute("VACUUM")
+        done["detalhes_desde"] = cut
+        progress(f"  detalhes por partida desde {cut} ({months} meses): {db.stat().st_size / 1e6:.0f} MB")
+        if db.stat().st_size <= limit:
+            return done
+    for t in OPTIONAL_LAST:
+        with closing_connect(str(db)) as c:
+            if t in _tables(c):
+                c.execute(f"DELETE FROM {t}")
+                c.commit()
+                c.execute("VACUUM")
+                done["tabelas_tiradas"].append(t)
+        progress(f"  sem {t}: {db.stat().st_size / 1e6:.0f} MB")
+        if db.stat().st_size <= limit:
+            return done
+    progress(f"AVISO: mesmo cortando, a base ficou com {db.stat().st_size / 1e6:.0f} MB (teto {max_mb} MB).")
+    return done
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Gera a base núcleo (sem lances, últimos N anos) para publicar o app.")
     ap.add_argument("--anos", type=int, default=3)

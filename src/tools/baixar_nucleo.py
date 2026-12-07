@@ -14,6 +14,27 @@ from pathlib import Path
 from typing import Optional
 
 
+def boot_log(msg: str) -> None:
+    """Rodada 28f: uma linha no registro do servidor (Manage app → logs) a cada passo do início do site, com a memória
+    usada e o disco livre — se o servidor cair, o registro mostra em que passo foi. Nunca escreve segredo."""
+    try:
+        import shutil
+
+        free = shutil.disk_usage(".").free / 1e9
+        rss = ""
+        try:
+            with open("/proc/self/status", encoding="ascii", errors="replace") as fh:
+                for line in fh:
+                    if line.startswith("VmRSS:"):
+                        rss = f" · memória {int(line.split()[1]) / 1024:.0f} MB"
+                        break
+        except OSError:
+            pass
+        print(f"[site] {time.strftime('%H:%M:%S')} {msg}{rss} · disco livre {free:.1f} GB", flush=True)
+    except Exception:
+        pass
+
+
 def _secret(name: str) -> str:
     v = os.getenv(name, "")
     if v:
@@ -136,6 +157,7 @@ def first_run_gate() -> None:
             return
         import streamlit as st
 
+        boot_log("abrindo o site")
         if active_db() is None:
             st.info("Preparando a base de dados do laboratório (só na primeira abertura do servidor)…")
             bar = st.progress(0.0)
@@ -144,6 +166,7 @@ def first_run_gate() -> None:
             msg = boot_promote()                       # versão preparada pela thread: troca AGORA, no início
         if msg:
             st.caption(msg)
+        boot_log(f"base pronta ({msg or 'em dia'})")
         _GATE["done"] = True
         start_refresher()
         return
@@ -434,7 +457,7 @@ def _prepare(repo: str, progress, force_check: bool) -> Optional[str]:
         # nunca volta para uma versão MAIS ANTIGA sozinho (rollback é decisão do dono: recolocar o manifest antigo
         # no dataset E apagar data/site_versao.json)
         return f"o site publicado ({versao}) é mais antigo que a base daqui ({cur}) — mantive a atual"
-    files = man.get("arquivos") or {}
+    files = {k: v for k, v in (man.get("arquivos") or {}).items() if k in SP.SITE_FILES}   # 28f: base cheia fica fora
     known = (st_.get("pendente") or {}).get("sha") or st_.get("sha") or {}
     todo = [n for n, info in files.items() if not (have_db and known.get(n) == info.get("sha256"))]
     if not todo:
@@ -444,31 +467,42 @@ def _prepare(repo: str, progress, force_check: bool) -> Optional[str]:
     work = Path("data/publicacao/_baixando")
     work.mkdir(parents=True, exist_ok=True)
     got = {}
+    db_new = Path((st_.get("db") or "")) if SP.DB_GZ not in todo else version_db_path(versao)
+    staging = None
+    boot_log(f"versão {versao}: baixando {', '.join(todo)}")
     try:
-        for name in todo:                              # 1. baixa e confere TUDO antes de mexer em qualquer coisa
-            p = r.download(f"{SP.PREFIX}/{name}", work / name,
-                           progress=(lambda d, t: progress(d / t)) if (progress and name == SP.DB_GZ) else None)
-            if sha256_file(p) != files[name].get("sha256"):
-                raise RuntimeError(f"{name}: o arquivo baixado não confere (sha256) — mantive a base anterior")
-            got[name] = p
-        db_new = Path((st_.get("db") or "")) if SP.DB_GZ not in got else version_db_path(versao)
-        staging = None
-        if SP.DB_GZ in got:                            # 2a. base num arquivo próprio da versão
+        if SP.DB_GZ in todo:                           # 1a. base: baixa e descompacta NO CAMINHO (rodada 28f)
             info = files[SP.DB_GZ]
             db_new.parent.mkdir(parents=True, exist_ok=True)
             tmp = db_new.with_name(db_new.name + ".novo")
             try:
-                _gunzip_to(got[SP.DB_GZ], tmp)
-                if info.get("sha256_descompactado") and sha256_file(tmp) != info["sha256_descompactado"]:
+                got_db = r.download_gunzip(f"{SP.PREFIX}/{SP.DB_GZ}", tmp,
+                                           progress=(lambda d, t: progress(d / t)) if progress else None)
+                if got_db["sha256"] != info.get("sha256"):
+                    raise RuntimeError(f"{SP.DB_GZ}: o arquivo baixado não confere (sha256) — mantive a base anterior")
+                if info.get("sha256_descompactado") and got_db["sha256_descompactado"] != info["sha256_descompactado"]:
                     raise RuntimeError("o banco aberto não confere (sha256) — mantive a base anterior")
+                boot_log(f"base baixada e aberta ({got_db['bytes_descompactado'] / 1e6:.0f} MB)")
                 validate_sqlite(tmp, {"partidas": man.get("partidas"), "user_version": info.get("user_version"),
                                       "bytes_descompactado": info.get("bytes_descompactado")})
                 os.replace(tmp, db_new)                # arquivo NOVO: ninguém tem conexão aberta nele
             finally:
                 tmp.unlink(missing_ok=True)
+        for name in todo:                              # 1b. demais arquivos (artefatos): baixa e confere
+            if name == SP.DB_GZ:
+                continue
+            p = r.download(f"{SP.PREFIX}/{name}", work / name)
+            if sha256_file(p) != files[name].get("sha256"):
+                raise RuntimeError(f"{name}: o arquivo baixado não confere (sha256) — mantive a base anterior")
+            got[name] = p
         if SP.ART_TGZ in got:                          # 2b. artefatos na preparação, conferidos um a um
             staging = STAGING / ("".join(ch for ch in versao if ch.isalnum()) or "v")
             _extract_to_staging(got[SP.ART_TGZ], staging)
+            boot_log("artefatos (Scout, réguas, modelos) conferidos")
+    except BaseException:
+        if SP.DB_GZ in todo and db_new.exists() and str(db_new) != str(st_.get("db") or ""):
+            db_new.unlink(missing_ok=True)             # base nova sem o resto: não fica ocupando espaço
+        raise
     finally:
         for p in got.values():
             p.unlink(missing_ok=True)

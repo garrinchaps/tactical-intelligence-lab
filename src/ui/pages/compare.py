@@ -1019,7 +1019,7 @@ def _any_players() -> None:
                         wins[n1 if (r["a"] > r["b"]) != r["lower_is_better"] else n2] += 1
                 with tab:
                     if rows:
-                        duel_bars(rows, n1, n2, f"{g} — {unit}")
+                        duel_bars(rows, n1, n2, f"{g} — por 90 minutos")   # rodada 28j: `unit` não existia aqui
                     else:
                         st.caption("Sem indicadores comparáveis nessa categoria.")
             st.markdown(f"**Placar dos indicadores de eventos:** {n1} {wins[n1]} × {wins[n2]} {n2}")

@@ -2357,6 +2357,22 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
     flow_cap, flow_note = market_flow(candidate, buyer_country)       # rodada 27t: fluxo real do mercado
     if flow_cap is not None and (star_cap is None or flow_cap < star_cap):
         star_cap, star_note = (flow_cap if flow_cap > 22 else 20), flow_note
+    # rodada 28i (SCOUT-AFFINITY-001): fricção institucional por rivalidade (índice explicável, não probabilidade)
+    fric = None
+    buyer_club = buyer.get("clube")
+    if buyer_club:
+        try:
+            from src.scout.affinity import friction, realism_penalty
+
+            past = [x for x in str(candidate.get("times_hist") or "").split("|") if x]
+            fric = friction(candidate.get("clube") or candidate.get("ultimo_time"), buyer_club, past)
+            pen, cap = realism_penalty(fric)          # r28j: sem teto, até 30 pontos — nunca veto
+            fric = {**fric, "desconto": pen}
+            score -= pen
+            if cap is not None:
+                score = min(score, cap)
+        except Exception:                                 # noqa: BLE001 — sem tabela, segue sem o fator
+            fric = None
     if star_cap is not None:
         score = min(score, star_cap)
     score = int(round(float(np.clip(score, 0, 100))))
@@ -2370,12 +2386,15 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
         f"Contrato: {months_left:.1f} mês(es) restante(s)." if months_left is not None else "Prazo contratual indisponível.",
         f"Adaptação ({affinity}/100): {affinity_note}.", f"Contexto de carreira ({career}/100): {career_note}.",
         f"Escada de mercado: {tier_note}.", foreign_note,
-    ] + ([f"Bom senso de patamar: {star_note}."] if star_note else [])
+    ] + ([f"Bom senso de patamar: {star_note}."] if star_note else []) + (
+        [f"Rivalidade ({fric['nivel']}, índice {fric['friccao']:.2f}, hipótese editorial): " + "; ".join(fric["fatores"])
+         + f". Desconto de {fric.get('desconto', 0):.0f} ponto(s) na viabilidade — não tira o nome da lista."]
+        if fric and fric.get("friccao") else [])
     return {"score": score, "rotulo": label, "taxa_estimada_eur": fee, "base_taxa": price_basis,
             "meses_contrato": months_left, "oportunidade_emprestimo": loan_opportunity,
             "financeiro": round(finance), "porte": round(tier), "contrato": round(contract_score),
             "afinidade": affinity, "carreira": career, "penalidade_estrangeiros": foreign_penalty, "regra_estrangeiros": rule,
-            "teto_patamar": star_cap, "patamar": star_note,
+            "teto_patamar": star_cap, "patamar": star_note, "friccao_rivalidade": fric,
             "motivos": reasons}
 
 

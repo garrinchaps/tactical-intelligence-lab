@@ -75,13 +75,22 @@ Abra o link, entre com a senha e vá em **Bastidores › Sistema**:
 - **"📜 Fontes e licenças"** mostra o perfil "🔒 privado".
 
 ## No dia a dia: nada a fazer
-- Todo dia às 06:23 o GitHub baixa a base do site, busca os jogos que faltam (até 30 dias para trás) e os detalhes,
-  e reenvia. Se nada mudou, não envia.
-- O site confere a versão nova a cada 6 h e troca na próxima vez que o app reiniciar.
-- **Scout, réguas e modelos da IA** só mudam quando você roda `.\scripts\publicar_site.ps1` no PC. Rode de vez em
-  quando, por exemplo depois do `atualizar_tudo.ps1`.
-- **Telas novas do app** (depois de uma rodada de melhorias na `main`): rode de novo o passo 5.
+- Todo dia às 06:23 o GitHub baixa a base CHEIA (3 anos de detalhes, só ele usa), busca os jogos novos na ESPN
+  (resultados, estatísticas, escalações, números por jogador; às segundas também elencos/lesões e Transfermarkt),
+  **refaz Rankings e o Scout (notas e potencial)** e reenvia. Se nada mudou e o Scout tem menos de 20 h, não envia.
+- A FotMob fechou a API em 12/2026 (responde HTTP 401 a tudo) e não é contornada: jogos novos vêm sem xG/xGOT e sem a
+  nota da FotMob. O que já foi baixado continua no site.
+- O site confere a versão nova a cada 6 h e troca na próxima vez que o app reiniciar (ou no "Reboot app").
+- **Telas novas do app** (depois de uma rodada de melhorias na `main`): rode de novo o passo 5 e dê "Reboot app".
 - Para trocar a senha, edite os Secrets no Streamlit. O app reinicia sozinho.
+- Para forçar a atualização na hora: GitHub → Actions → "Site - atualizar base (diario)" → **Run workflow**.
+
+## Se o site cair ao abrir ("Error running app")
+Rodada 28f: o plano grátis tem ~2,7 GB de memória para tudo. A base do site agora tem teto de **1.000 MB** aberta
+(os detalhes dos jogos mais antigos saem até caber; os placares de todas as partidas ficam) e é baixada já
+descompactada, sem cópia extra. No registro do Streamlit (Manage app → logs) aparecem linhas `[site] … memória … disco
+livre` a cada passo: se cair, a última linha diz onde. Se ainda cair, republique com um teto menor:
+`.\scripts\publicar_site.ps1 -MaxMB 700`.
 
 ## Site público (perfil A), opcional
 Faça um **segundo** app no Streamlit com `TIL_SITE_PERFIL = "A"` nos Secrets e publique a base pública com
@@ -93,10 +102,10 @@ atualizá-lo, republique do PC.
 ## Limites honestos
 - **Não é 24 h garantido.** O Streamlit hiberna o app depois de ~12 h sem visita. Quem abrir o link acorda o app (até
   alguns minutos na primeira vez). Não usamos "pings" para driblar isso.
-- **Não é a base inteira.** O site leva o catálogo inteiro de partidas, mas estatísticas e escalações só dos últimos
-  3 anos. Lances vêm das fontes públicas na hora. Jogos com lances só no seu PC (Wyscout local) não abrem no site. A
+- **Não é a base inteira.** O site leva o catálogo inteiro de partidas, mas estatísticas e escalações só dos meses
+  mais recentes que cabem no teto (o Scout é montado pelo robô com 3 anos). Lances vêm das fontes públicas na hora. Jogos com lances só no seu PC (Wyscout local) não abrem no site. A
   base inteira (19 GB) não cabe em nenhum serviço grátis sem cartão.
-- **Memória:** ~2,7 GB no plano grátis. Se o app cair por memória, republique com `-Anos 2` (ou 1).
+- **Memória:** ~2,7 GB no plano grátis. Se o app cair por memória, republique com `-MaxMB 700`.
 - **Contas com senha** (`TIL_CONTAS`) ficam num arquivo do servidor que o Streamlit apaga ao reiniciar. A senha única
   `TIL_SENHA` não tem esse problema.
 - O envio ao Hugging Face foi testado contra um servidor que imita o protocolo, não contra o HF real. Se o primeiro

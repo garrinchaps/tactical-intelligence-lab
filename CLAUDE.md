@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (≈193 testes verdes na v35).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (919 testes verdes na rodada 28j).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -107,7 +107,15 @@ viram média. Coordenadas no padrão StatsBomb 120×80, ataque para a direita.
   `bra.supercopa`, `kor.1`; Série C 2026 vazia. Comandos: `--only espn_temporada` (resultados + próximos jogos,
   ~1 pedido por liga/ano), `--only espn_resumos --limite N` (estatísticas + escalações + números por jogador, ~1 s
   cada, Brasil e Europa principal primeiro, continua de onde parou), `--only espn_elencos` (elenco atual + lesões).
-  A ESPN agora vem LIGADA por padrão (ENABLE_ESPN_PUBLIC_FEED=false desliga).
+  A ESPN agora vem LIGADA por padrão (ENABLE_ESPN_PUBLIC_FEED=false desliga). Rodada 28g: a NARRAÇÃO de cada jogo
+  (`commentary` do resumo) vira números por jogador e mapa de chutes aproximado (`--only espn_narracao --limite N`
+  completa jogos já baixados). Rodada 28h: API CORE da ESPN (`sports.core.api.espn.com`, `src/data_hub/sources/espn_core.py`)
+  — estatísticas Opta completas do time (xG, xGOT, xA, PPDA, entradas no terço final/área, recuperações por terço,
+  duelos…), ficha Opta de CADA jogador (~60 números: desarmes, interceptações, passes, terço final, toques na área,
+  conduções progressivas, xG/xA…), chutes com xG e posição EXATA, momentum e — em ligas com cobertura completa
+  (bra.1/bra.2/Libertadores/eng.1/arg.1… na temporada atual, ~1.300–1.900 lances por jogo) — os LANCES com coordenadas
+  (nível EVENTS: rede de passes, xT, perigo). Acerto do passe deduzido pela ação seguinte (a ESPN não publica).
+  `--only espn_detalhes --limite N` (~35 pedidos/~13 s por jogo, retomável, `source_state_core`).
 - Understat: deu 0 partidas porque o SITE ESTÁ FORA DO AR ("We will come back soon", conferido em 16/11/2026) — não é
   defeito do PC nem do conector.
 - **FotMob (rodada 5; desde 12/2026 responde HTTP 401 a tudo — API fechada, não contornar)**: JSON público do site (`/api/data/leagues`, `/api/data/matchDetails`), sem chave. ~100
@@ -1446,6 +1454,107 @@ Rodada 28e (06/12/2026, 846 testes verdes): `-Conferir` deu 400 três vezes com 
 um caractere de controle, não o token (provável causa do 400 original também). O script agora lê o token da ÁREA DE
 TRANSFERÊNCIA quando a caixa vem vazia/curta (copie no site e só aperte Enter; ou cole com o botão direito), tira
 caracteres de controle, exige "hf_" + ~37 caracteres e limpa a área de transferência; `hf_http` explica o formato errado.
+
+Rodada 28f (06/12/2026, 861 testes verdes) — site caía ~40 s depois de abrir ("Error running app"), atualização diária:
+- Causa provável: a base do site tinha 3,42 GB aberta (+ 646 MB compactada no disco ao mesmo tempo) no plano grátis do
+  Streamlit (~2,7 GB para tudo); a instalação ainda levava XGBoost + 200 MB de pacote NVIDIA.
+- ✅ Teto da base do site (`publicar_nucleo.shrink_to`, padrão 1.000 MB, `-MaxMB` no `publicar_site.ps1`): os detalhes
+  por partida mais antigos saem até caber; placares de TODAS as partidas ficam; relatório por tabela (dbstat).
+  O pacote leva também a base CHEIA (`trabalho.db.gz`, 3 anos) que só o robô diário baixa (`SITE_FILES`).
+- ✅ Download da base descompacta no caminho (`HFRepo.download_gunzip`: sha256 do compactado e do aberto durante o
+  download, nada de .gz no disco, cache devolvido com fadvise); `[site] … memória … disco livre` no registro a cada passo.
+- ✅ Site gasta menos memória no SQLite (`db.light_memory`: cache 8 MB, sem mmap, temp em arquivo, 2 conexões livres).
+- ✅ Requisitos da nuvem sem xgboost/google-genai/pytest/fastapi/uvicorn (`site_config_nuvem.CLOUD_DROP`); import do
+  XGBoost protegido em `supervised.py`.
+- ✅ Robô diário (`site_atualizar`): base cheia + artefatos → ESPN (temporada + resumos; às segundas elencos e
+  Transfermarkt; FotMob desligada, API fechada) → Rankings + fotografia do Scout refeitos (quando a base mudou ou a
+  fotografia tem 20 h+) → reenvia base cheia, base do teto e artefatos. Pacote antigo sem teto é refeito na 1ª execução.
+  Workflow com 330 min e opção "semanal" no disparo manual.
+- ✅ Telas de IA/ML escondidas (`src/ui/ai_visibility.py`, `TIL_MOSTRAR_IA=1` mostra): menu ⚙️ sem "IA do laboratório",
+  "Machine Learning" e "Analista técnico"; Assistente sem botão de treino, "Entendi como…", interruptores de IA/Gemini;
+  jogo sem a seção da rede neural; rótulos "da IA" trocados por nomes de futebol; nota de rodapé no menu ⚙️.
+- Rankings mantidos: a página só carrega quando aberta (tirar não diminui o peso da abertura).
+- Não verificável daqui: a memória real no Streamlit Cloud com a base de 1.000 MB e o Scout refeito no GitHub Actions.
+
+Rodada 28g (06/12/2026, 866 testes verdes) — "jogo de hoje (final da Copa do Brasil) só vai ter placar?":
+- Resposta honesta: não — a ESPN já trazia estatísticas do time (posse, chutes, passes, desarmes, interceptações, cortes,
+  faltas, escanteios, defesas…), escalação com posição e números por jogador (gols, assistências, chutes, faltas, cartões,
+  defesas). Faltam xG, nota e desarmes/passes POR JOGADOR (a ESPN não publica; FotMob fechada).
+- ✅ `src/data_hub/sources/espn_commentary.py`: lê a narração lance a lance (formato Opta, em inglês) → por jogador:
+  chances criadas, cruzamentos/enfiadas que viraram chute, chutes dentro/fora da área, de cabeça, bloqueados, na trave,
+  faltas sofridas, pênaltis sofridos/cometidos, impedimentos, escanteios cedidos; mapa de chutes com posição APROXIMADA
+  (centro da zona narrada) em `match_shots` com `source='espn_narracao'` e xg vazio. Nunca sobrescreve chave oficial da
+  ESPN; jogo com chutes de outra fonte não ganha os da narração. `parse_summary` já usa em todo resumo novo;
+  `EspnProvider.fetch_narrations` completa os antigos (`source_state_narr`, não repete). Robô diário roda
+  `--only espn_narracao`. Mapa da página do jogo: "posição aproximada, sem xG" (hover "xG não medido", nunca 0,00).
+- Fonte paga até R$ 30/mês com números por jogador: nenhuma (API-Football Pro ≈ US$ 19 ≈ R$ 105; Sportmonks mais caro).
+
+Rodada 28h (06/12/2026, 874 testes verdes) — "a ESPN tem tudo no player stats da partida":
+- O usuário estava certo: além do resumo, a ESPN publica na API core (pública, sem chave) a ficha Opta completa de cada
+  jogador, as estatísticas completas do time, xG por chute com coordenadas, momentum e os lances com coordenadas.
+- ✅ `espn_core.py` (conversão própria) + `EspnProvider.ingest_core/fetch_details` (cliente próprio `espn_core`, 0,35 s,
+  sem cópia em disco; só ACRESCENTA o que falta — número já gravado não muda; nomes da ESPN viram os da partida;
+  para depois de 5 recusas sem marcar nada). Jogo com ≥ 700 lances vira EVENTS (`service.load`: rota `espn`, nota
+  sobre o acerto do passe deduzido). Escanteio = 1º passe da bandeira depois de "Corner Awarded". Momentum no formato
+  da FotMob em `match_extra` (Assistente e página leem igual). Mapa de chutes "Finalizações e xG (ESPN, dados Opta)".
+- ✅ Automático: `sync_recent` completa os jogos dos últimos 10 dias (até `ESPN_CORE_AUTO`=40 por vez); robô do site
+  `espn_detalhes --limite 300` (`TIL_SITE_CORE`). Conferido ao vivo (Atlético-MG 0 x 2 Vasco): 1.457 lances, 96
+  estatísticas novas, 28 fichas, 24 chutes com xG, 13,5 s; xG/passes batem com o oficial (acerto deduzido 82% × 88%).
+- ✅ Bug da 28g: a narração gravava o nome longo do clube ("Atlético Mineiro") → o mesmo jogador em 2 linhas.
+  `espn_commentary.team_resolver` (palavras em comum) + `EspnProvider.fix_narration_teams` junta o que já foi gravado.
+- Sem dado na ESPN: recuperações lance a lance (só o total), pressões, dados físicos.
+
+Rodada 28h-b (06/12/2026, 876 testes verdes; SÓ no branch de trabalho, `main` continua no 28h — regra da Mesa para a
+missão do ChatGPT: revisão cruzada antes de juntar) — ASSIST-ENTITY-IDENTITY-001 (P0 da Mesa):
+- Causa: `event_cleaner` encurtava o nome de registro do StatsBomb ("Damián Emiliano Martínez" → "Damián Martínez");
+  o nome conhecido (`player_nickname`) fica nas ESCALAÇÕES, que não eram lidas. Agora `statsbomb.nicknames(match_id)`
+  (arquivo pequeno `statsbomb_apelidos_demo.json` para os 3 jogos do pacote, cópia local ou escalação pública com
+  cache) vale antes do encurtador, inclusive para lances já gravados no banco. "Dibu Martínez" (apelido) virou
+  "Emiliano Martínez" (súmula da FIFA). Testes antigos esperavam o nome errado ("Damián Martínez", "Randal Muani"):
+  agora "Emiliano Martínez" e "Randal Kolo" (nome publicado pelo StatsBomb). Teste novo falha no pai e passa.
+
+Rodada 28i (07/12/2026; SÓ no branch de trabalho, revisão cruzada antes da `main`) — itens da Mesa (ChatGPT: auditoria
+visual A1–A9, missão operacional, revisão da ESPN e mandato de evolução):
+- ✅ SCOUT-SNAPSHOT-COMPLETENESS-001 (`src/scout/completeness.py`): idade × cobertura × estado separados; cobertura =
+  jogadores com números no último ano por competição na base × no Scout (feminino/base fora, ≥ 25 jogadores, < 50% =
+  faltando), medida no processo de fundo (data/processed/scout_cobertura.json); fotografia nova só substitui a atual se
+  passar na validação (`snapshot.validate_candidate`, troca atômica, `meta.ultima_rejeicao`, espera 6 h); Scout com
+  universo incompleto lista as competições que faltam e esconde distribuição/craques/tetos ("0 de 0" acabou).
+- ✅ SIMULATION-SCOPE-001: simulação pelas chances com vitória/empate/derrota somando 100% (maiores restos), horizonte
+  90 ou 120 min (sem pênaltis), "estimativa contrafactual, não é o resultado".
+- ✅ ASSIST-COVERAGE-AND-INFERENCE-001: "quem criou mais perigo" em várias dimensões (`lab_ai/danger.py`: chutes, xG com
+  pênalti separado, passes para chute, xA, ações e conduções na área; diz o critério e quando outro critério muda o
+  líder; o que a fonte não mede fica de fora); o juiz aponta no texto o que a pergunta pediu e não foi coberto; desenho
+  nominal = hipótese conferida pelos corredores do terço final.
+- ✅ ESPN-CONTRACT-001: acerto de passe do time com texto em % (vinha "0.827"), porcentagem de jogador só com o próprio
+  denominador (0 duelos ≠ 0%); `espn_core.repair_units` conserta o já gravado — roda SOZINHO uma vez no processo de fundo
+  (`worker.run_repairs`, data/processed/reparos_feitos.json) e no início do `espn_detalhes`; contrato testado com
+  respostas reais reduzidas (tests/fixtures/espn_core); cobertura competição × temporada × tipo de dado no painel de
+  fontes (`espn.core_coverage`), acerto do passe dos lances marcado como INFERIDO.
+- ✅ SCOUT-AFFINITY-001 (`src/scout/affinity.py`): fricção por rivalidade (direta = intensidade; já jogou no rival = 40%;
+  volta ao comprador −0,15) entra na viabilidade (até −30, teto 40 com fricção ≥ 0,85) com fatores e incerteza; índice
+  por regra, nunca probabilidade inventada; clube fora da tabela = "sem dado".
+- ✅ P2: cartão da busca com fonte · licença · data de atualização (`license_policy.provenance_label`); Escalação diz
+  adversário, data, competição, amostra e elencos (`matchday_view.fixture_context`, sem rival genérico); Rankings com
+  nível da liga (aprendido × estimado), ± margem pela amostra (regra declarada) e data da avaliação.
+- Não feito daqui: medição real de velocidade (só no PC), motor de nota 0–10 por função sem FotMob, fila de cobertura
+  por prioridade (Brasil → Europa → América do Sul) com circuito; Rankings ficam até o Assistente ter paridade.
+
+Rodada 28j (07/12/2026; SÓ no branch de trabalho) — revisão cruzada do ChatGPT (rev. 283, "não fazer merge ainda") e erros do PC:
+- ✅ Scout caía com `NameError: votes` (Top 5/Três melhores; também na `main`) e o Comparar tinha `unit` indefinido;
+  coluna "Valor" do dossiê sempre texto (avisos do Arrow). Teste estático procura nomes indefinidos nessas funções.
+- ✅ Cobertura do Scout: competição com < 25 jogadores vira linha "amostra pequena" (nunca some) e impede "universo
+  completo"; casamento pelo id da FotMob (`stats_json.fotmob_id` × `fotmob_id` do universo), nome só como plano B.
+- ✅ Simulação: `_shares_100` devolve None com zero/NaN/infinito/negativo (antes "1% · 1% · 1%" ou erro); a linha some.
+- ✅ Reparo ESPN: fração só vira porcentagem com prova pelos totais do mesmo time (certos ÷ tentados); porcentagem baixa
+  legítima e linha sem totais não mudam (`sem_prova`).
+- ✅ xA dos lances rotulado "xA estimado" (xG do chute que veio do passe), com nota "não é o xA oficial".
+- ✅ Rivalidade: pesos documentados (docs/SCOUT_RIVALIDADE.md, escala editorial = hipótese), sem teto, desconto até 30
+  pontos, nunca veto nem "Fora da realidade".
+- ✅ Rankings: coluna "Faixa pela amostra (regra, não é IC)" com fórmula e "empate prático, sem teste estatístico".
+- Site: a branch `site` foi montada da `main` antiga (734f36b, antes das rodadas 28f–28j) — por isso instalava xgboost/
+  nvidia, sem o teto de 1 GB nem o modo de pouca memória, e o Scout caía por memória. Só se atualiza depois que o código
+  chegar à `main` (aguarda a revisão cruzada) e o `site-branch.yml` for disparado de novo.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

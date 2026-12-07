@@ -4,22 +4,17 @@ scipy>=1.11.0
 shapely>=2.0.0
 networkx>=3.2.0
 scikit-learn>=1.3.0
-xgboost>=2.0.0
 mplsoccer>=1.2.4
 matplotlib>=3.8.0
 plotly>=5.18.0
 streamlit>=1.46.0
 requests>=2.31.0
 python-dotenv>=1.0.0
-google-genai>=0.3.0
-pytest>=8.0.0
 joblib>=1.3.2
 openpyxl>=3.1.0
 httpx>=0.27.0
 reportlab>=4.0.0
 duckdb>=1.0.0
-fastapi>=0.115.0,<1
-uvicorn>=0.30.0
 PyJWT>=2.8.0,<3
 
 # huggingface_hub NÃO entra aqui: ele puxa a biblioteca de YAML (proibida no projeto e sem build no Python 3.15). Só o script
