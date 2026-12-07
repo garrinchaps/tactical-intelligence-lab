@@ -154,3 +154,38 @@ class StatsBombProvider:
             return self.client.get_json(f"{BASE}/three-sixty/{int(match_id)}.json", max_age_s=None)
         except Exception:
             return None
+
+
+# ------------------------------------------------- rodada 28h: nome pelo qual o jogador é conhecido
+_NICK_MEMO: Dict[int, Dict[str, str]] = {}
+
+
+def nicknames(match_id: int) -> Dict[str, str]:
+    """{nome completo de registro: nome conhecido} do jogo, pelas escalações do StatsBomb (`player_nickname`).
+    O encurtador "primeiro + último nome" transformava "Damián Emiliano Martínez" em "Damián Martínez" — o goleiro
+    da final de 2022 é Emiliano Martínez. Ordem: jogos do pacote de demonstração (arquivo pequeno no código), cópia
+    local do StatsBomb Open Data e, por último, o arquivo de escalações público (com cache em disco)."""
+    mid = int(match_id)
+    if mid in _NICK_MEMO:
+        return _NICK_MEMO[mid]
+    out: Dict[str, str] = {}
+    try:
+        demo = json.loads((Path(__file__).with_name("statsbomb_apelidos_demo.json")).read_text(encoding="utf-8"))
+        out = dict(demo.get(str(mid)) or {})
+    except Exception:                                      # noqa: BLE001
+        out = {}
+    if not out:
+        raw = _read_local(f"lineups/{mid}.json")
+        if raw is None:
+            try:
+                raw = PoliteHttpClient("statsbomb", db=None, min_interval_s=0.2).get_json(
+                    f"{BASE}/lineups/{mid}.json", max_age_s=None)
+            except Exception:                              # noqa: BLE001 — sem rede: fica o nome de registro
+                raw = None
+        for t in raw or []:
+            for p in (t or {}).get("lineup") or []:
+                nm, nick = p.get("player_name"), p.get("player_nickname")
+                if nm and nick and nick != nm:
+                    out[nm] = nick
+    _NICK_MEMO[mid] = out
+    return out

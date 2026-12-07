@@ -541,8 +541,9 @@ def h_explore(g: Game, q: str, team: str, memory) -> Optional[str]:
 
             ach = K.matchup(fa, fb, g.pt(att), g.pt(target))["achados"][:2]
             if ach:
-                md += f"\n\n**Pelo desenho ({fa} × {fb}):**\n" + "\n".join(
+                md += (f"\n\n**Pelo desenho nominal ({fa} × {fb}) — hipóteses, não fatos observados:**\n" + "\n".join(
                     f"- {a['titulo']}: {a.get('como_explorar') or a.get('porque') or ''}" for a in ach)
+                    + "\n- " + R.formation_hypothesis(g, fa, fb, ach[0]).split(". ", 1)[-1])
     except Exception:
         pass
     return md
@@ -1364,7 +1365,7 @@ STAT_COLS = [  # padrão da pergunta, coluna, rótulo, maior = "mais"
     (r"chances? criad|passes? (para|de) finaliza|passes? decisiv|passes?[- ]chave", "chances_created", "passes para finalização"),
     (r"intercept", "interceptions", "interceptações"),
     (r"recuper", "recoveries", "recuperações"),
-    (r"cri\w* (mais )?(chances?|perigo|jogadas?)|passes? (decisivos?|para finaliza)|assist", "chances_created",
+    (r"cri\w* (mais )?(chances?|jogadas?)|passes? (decisivos?|para finaliza)|assist", "chances_created",
      "passes para finalização"),
     (r"(sofreu|recebeu) (mais )?faltas?", "was_fouled", "faltas sofridas"),
     (r"(fez|cometeu|cometeram) (mais )?faltas?|mais faltoso|faltas? cometid", "foulsCommitted", "faltas cometidas"),
@@ -1379,6 +1380,10 @@ STAT_COLS = [  # padrão da pergunta, coluna, rótulo, maior = "mais"
 def h_stat_rank(g: Game, q: str, team: str, memory) -> Optional[str]:
     """'quem errou mais passes?' → ranking POR JOGADOR (antes respondia o total do time)."""
     fq = _fold(q)
+    from src.intelligence.lab_ai.danger import DANGER, h_danger
+
+    if DANGER.search(fq):                     # r28i: perigo tem várias faces — não só passes para finalização
+        return h_danger(g, q, team, memory)
     if not re.search(r"\bquem\b|qual jogador|quais jogadores|que jogador|jogador(es)? (que|com)", fq):
         return None
     p = _players(g)
@@ -1762,6 +1767,25 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
             fixed = CO.coverage_fix(g, question, body)
             if fixed != body:
                 r["markdown"] = fixed + (r["markdown"][len(body):] if r["markdown"].startswith(body) else "")
+            r = _coverage_note(question, r)
+    return r
+
+
+def _coverage_note(question: str, r: Dict[str, Any]) -> Dict[str, Any]:
+    """r28i (ASSIST-COVERAGE-AND-INFERENCE-001): confiança na INTENÇÃO ≠ cobertura da PERGUNTA. Quando a resposta não
+    trata de algo que a pergunta pediu, o próprio texto diz o que ficou de fora (antes só o painel dizia "cobre 65%")."""
+    from src.intelligence.lab_ai import answer_judge as J
+
+    md = r.get("markdown") or ""
+    miss = J.missing(question, md)
+    if not miss:
+        return r
+    r["fidelidade"] = round(J.score(question, md), 2)
+    r["nao_coberto"] = miss
+    note = (f"_Esta resposta cobre só parte da pergunta: não tratou de {', '.join(miss)} — reformule pedindo só "
+            f"isso para uma resposta própria._")
+    m = re.search(r"\n\n_Fonte:[^\n]*_\s*$", md)
+    r["markdown"] = (md[:m.start()] + "\n\n" + note + md[m.start():]) if m else (md + "\n\n" + note)
     return r
 
 

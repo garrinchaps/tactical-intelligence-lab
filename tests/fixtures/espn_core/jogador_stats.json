@@ -1,0 +1,762 @@
+{
+"_origem": "ESPN core API publica (sem chave), eng.1 evento 401879209; reduzido a nome/valor",
+"splits": {
+"categories": [
+{
+"name": "defensive",
+"stats": [
+{
+"name": "blockedShots",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "effectiveClearance",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "effectiveTackles",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "inneffectiveTackles",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "interceptions",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "tacklePct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "totalClearance",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "totalTackles",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "possWonAtt3rd",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "possWonDef3rd",
+"value": 2.0,
+"displayValue": "2"
+},
+{
+"name": "possWonMid3rd",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "ballRecovery",
+"value": 7.0,
+"displayValue": "7"
+},
+{
+"name": "outfielderBlock",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "timesTackled",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "defensiveInterventions",
+"value": 3.0,
+"displayValue": "3"
+}
+]
+},
+{
+"name": "general",
+"stats": [
+{
+"name": "appearances",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "avgRatingFromCorrespondent",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "avgRatingFromDataFeed",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "avgRatingFromEditor",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "avgRatingFromUser",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "dnp",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "draws",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "foulsCommitted",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "foulsSuffered",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "goalDifference",
+"value": -1.0,
+"displayValue": "-1"
+},
+{
+"name": "handBalls",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "losses",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "lostCorners",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "minutes",
+"value": 90.0,
+"displayValue": "90"
+},
+{
+"name": "ownGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "passPct",
+"value": 0.486,
+"displayValue": "0.5"
+},
+{
+"name": "redCards",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "starts",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "subIns",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "subOuts",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "suspensions",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "timeEnded",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "timeStarted",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "winPct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "wins",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "wonCorners",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "yellowCards",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "aerialsLost",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "aerialsWon",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "duelsLost",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "duelsWon",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "groundDuelsWon",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "duels",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "groundDuels",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "duelWinPct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "turnover",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "wonContest",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "totalContest",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "rescindedRedCard",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "secondYellow",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "touches",
+"value": 45.0,
+"displayValue": "45"
+},
+{
+"name": "aerialDuelPct",
+"value": 0.0,
+"displayValue": "0.0"
+}
+]
+},
+{
+"name": "goalKeeping",
+"stats": [
+{
+"name": "cleanSheet",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "crossesCaught",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "goalsConceded",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "partialCleenSheet",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "penaltyKickConceded",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "penaltyKickSavePct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "penaltyKicksFaced",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "penaltyKicksSaved",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "punches",
+"value": 1.0,
+"displayValue": "1"
+},
+{
+"name": "savePct",
+"value": 0.0075,
+"displayValue": ".008"
+},
+{
+"name": "saves",
+"value": 3.0,
+"displayValue": "3"
+},
+{
+"name": "shootOutKicksFaced",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shootOutKicksSaved",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shootOutSavePct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "shotsFaced",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "smothers",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "unclaimedCrosses",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "expectedGoalsConceded",
+"value": 0.952,
+"displayValue": "0.95"
+},
+{
+"name": "expectedGoalsNonPenaltyConceded",
+"value": 0.952,
+"displayValue": "0.95"
+},
+{
+"name": "expectedGoalsOnTargetConceded",
+"value": 1.308,
+"displayValue": "1.31"
+},
+{
+"name": "expectedGoalsOnTargetNonPenaltyConceded",
+"value": 1.308,
+"displayValue": "1.31"
+},
+{
+"name": "bigChanceSaves",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "accurateKeeperSweeper",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "goodHighClaim",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "totalKeeperSweeper",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "goalsPrevented",
+"value": 0.308,
+"displayValue": "0.31"
+},
+{
+"name": "expectedGoalsPrevented",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shotsOnGoalAgainst",
+"value": 4.0,
+"displayValue": "4"
+}
+]
+},
+{
+"name": "offensive",
+"stats": [
+{
+"name": "accurateCrosses",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "accurateLongBalls",
+"value": 11.0,
+"displayValue": "11"
+},
+{
+"name": "accuratePasses",
+"value": 17.0,
+"displayValue": "17"
+},
+{
+"name": "accurateThroughBalls",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "attemptsInBox",
+"value": 7.0,
+"displayValue": "7"
+},
+{
+"name": "attemptsOutBox",
+"value": 3.0,
+"displayValue": "3"
+},
+{
+"name": "crossPct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "freeKickGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "freeKickPct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "freeKickShots",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "gameWinningAssists",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "gameWinningGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "goalAssists",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "headedGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "inaccurateCrosses",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "inaccurateLongBalls",
+"value": 18.0,
+"displayValue": "18"
+},
+{
+"name": "inaccuratePasses",
+"value": 18.0,
+"displayValue": "18"
+},
+{
+"name": "inaccurateThroughBalls",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "leftFootedShots",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "longballPct",
+"value": 0.379,
+"displayValue": "0.4"
+},
+{
+"name": "offsides",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "penaltyKickGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "penaltyKickPct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "penaltyKickShots",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "penaltyKicksMissed",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "rightFootedShots",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "secondAssists",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shootOutGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shootOutMisses",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shootOutPct",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shotAssists",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shotPct",
+"value": 0.0,
+"displayValue": "0.0"
+},
+{
+"name": "shotsHeaded",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shotsOffTarget",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shotsOnPost",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "shotsOnTarget",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "throughBallPct",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "totalCrosses",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "totalGoals",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "totalLongBalls",
+"value": 29.0,
+"displayValue": "29"
+},
+{
+"name": "totalPasses",
+"value": 35.0,
+"displayValue": "35"
+},
+{
+"name": "totalShots",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "totalThroughBalls",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "expectedGoals",
+"value": 0.0,
+"displayValue": "0.00"
+},
+{
+"name": "expectedAssists",
+"value": 0.001,
+"displayValue": "0.00"
+},
+{
+"name": "expectedAssistsOpenPlay",
+"value": 0.0,
+"displayValue": "0.00"
+},
+{
+"name": "expectedAssistsSetPlay",
+"value": 0.0,
+"displayValue": "0.00"
+},
+{
+"name": "expectedGoalsFreeKick",
+"value": 0.0,
+"displayValue": "0.00"
+},
+{
+"name": "expectedGoalsNonPenalty",
+"value": 0.0,
+"displayValue": "0.00"
+},
+{
+"name": "expectedGoalsOpenPlay",
+"value": 0.0,
+"displayValue": "0.00"
+},
+{
+"name": "expectedGoalsSetPlay",
+"value": 0.0,
+"displayValue": "0.00"
+},
+{
+"name": "expectedGoalsOnTarget",
+"value": 0.0,
+"displayValue": "0.00"
+},
+{
+"name": "expectedGoalsOnTargetFreeKick",
+"value": 0.0,
+"displayValue": "0.00"
+},
+{
+"name": "expectedGoalsOnTargetNonPenalty",
+"value": 0.0,
+"displayValue": "0.00"
+},
+{
+"name": "bigChanceCreated",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "bigChanceMissed",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "finalThirdEntries",
+"value": 4.0,
+"displayValue": "4"
+},
+{
+"name": "penAreaEntries",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "progressiveCarries",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "successfulFinalThirdPasses",
+"value": 0.0,
+"displayValue": "0"
+},
+{
+"name": "totalFinalThirdPasses",
+"value": 4.0,
+"displayValue": "4"
+},
+{
+"name": "touchesInOppBox",
+"value": 0.0,
+"displayValue": "0"
+}
+]
+}
+]
+}
+}

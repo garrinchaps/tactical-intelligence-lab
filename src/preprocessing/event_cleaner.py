@@ -88,6 +88,20 @@ class EventPreprocessor:
         # Converte nomes cartoriais completos para o Nome Comum do futebol
         from src.ingestion.brazil_and_multi_source import PlayerNameNormalizer
 
+        # rodada 28h: StatsBomb (ids < 10 milhões) publica o nome conhecido nas escalações — vale antes do encurtador
+        # ("Damián Emiliano Martínez" → "Emiliano Martínez", e não "Damián Martínez")
+        try:
+            mids = pd.to_numeric(df.get("match_id"), errors="coerce").dropna().unique()
+            if len(mids) == 1 and 0 < int(mids[0]) < 10_000_000:
+                from src.data_hub.sources.statsbomb import nicknames
+
+                nick = nicknames(int(mids[0]))
+                if nick:
+                    for col in ("player_name", "pass_recipient_name"):
+                        if col in df.columns:
+                            df[col] = df[col].map(lambda x: nick.get(x, x) if isinstance(x, str) else x)
+        except Exception:                                  # noqa: BLE001 — sem escalação: segue o encurtador
+            pass
         if "player_name" in df.columns:
             df["player_name"] = df["player_name"].apply(
                 lambda x: PlayerNameNormalizer.to_common_name(x) if pd.notna(x) else x

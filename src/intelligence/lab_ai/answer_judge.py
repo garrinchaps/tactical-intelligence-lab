@@ -40,7 +40,7 @@ CONCEPTS: List[Tuple[str, str, float]] = [   # (padrão na pergunta, o que a res
     (r"transic|contra-?ataque", r"transi|contra-ataque", .8), (r"pressao|pression", r"press", .8),
     (r"melhorar|onde deveria", r"melhor", .5), (r"mudar|mudanca", r"mud|ajust", .6),
     (r"estilo|plano de jogo", r"estilo|plano", .6), (r"placar", r"placar|resultado|x \d", .5),
-    (r"rede neural", r"rede neural|lances", 1.0), (r"buraco|brecha", r"setor|espaço|buraco|miolo", 1.0),
+    (r"rede neural", r"rede neural|lances", 1.0), (r"perig|amea[cs]", r"xg|chute|finaliz|cri|perig", 1.0), (r"buraco|brecha", r"setor|espaço|buraco|miolo", 1.0),
     (r"efici", r"efici", .8), (r"lado|corredor", r"lado|corredor|esquerda|direita", .6),
 ]
 OFF_TOPIC = [(r"valor de mercado|€ ", r"valor|mercado|caro|preço|custa"),     # (marca na resposta, o que liberaria)
@@ -51,6 +51,20 @@ GENERIC = re.compile(r"Lances no recorte:|Para análises espaciais, escolha uma 
 def required(question: str) -> List[Tuple[str, float]]:
     fq = _fold(question)
     return [(ans, w) for qp, ans, w in CONCEPTS if re.search(qp, fq)]
+
+
+def missing(question: str, answer: str) -> List[str]:
+    """r28i (ASSIST-COVERAGE-AND-INFERENCE-001): o que a pergunta pediu e a resposta NÃO tratou — com as palavras da
+    própria pergunta (ex.: "desarmes", "escanteio"), para a resposta dizer isso no corpo, não só num painel."""
+    fq, fa = _fold(question), _fold(answer or "")
+    out: List[str] = []
+    for qp, ans, w in CONCEPTS:
+        m = re.search(qp, fq)
+        if m and w >= .8 and not re.search(ans, fa):
+            word = m.group(0).strip()
+            if word and word not in out:
+                out.append(word)
+    return out
 
 
 def score(question: str, answer: str, names: Iterable[str] = ()) -> float:

@@ -586,7 +586,18 @@ def result_card_html(m: dict, level_badge: str = "") -> str:
     h, a = m.get("home_team_name", ""), m.get("away_team_name", "")
     return (f'<div class="til-result"><div class="tm r">{_esc(pt(h))} {crest_img(h)}</div><div class="sc">{_score_of(m)}</div>'
             f'<div class="tm">{crest_img(a)} {_esc(pt(a))}</div><div class="meta">{_esc(m.get("competition_name", ""))}<br>'
-            f'{_esc(m.get("match_date", ""))} · {_esc(level_badge)}</div></div>')
+            f'{_esc(m.get("match_date", ""))} · {_esc(level_badge)}{_prov(m)}</div></div>')
+
+
+def _prov(m: dict) -> str:
+    """SEARCH-PROVENANCE-CARD-001: fonte, licença e última atualização em todo cartão de jogo."""
+    try:
+        from src.data_hub.license_policy import provenance_label
+
+        txt = provenance_label(m.get("data_source"), m.get("last_synced") or m.get("synced_at"))
+    except Exception:                                      # noqa: BLE001
+        txt = ""
+    return f'<br><span style="opacity:.7;font-size:.85em">{_esc(txt)}</span>' if txt else ""
 
 
 def form_html(results) -> str:

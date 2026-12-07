@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (874 testes verdes na rodada 28h).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (919 testes verdes na rodada 28j).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1503,6 +1503,58 @@ Rodada 28h (06/12/2026, 874 testes verdes) — "a ESPN tem tudo no player stats 
 - ✅ Bug da 28g: a narração gravava o nome longo do clube ("Atlético Mineiro") → o mesmo jogador em 2 linhas.
   `espn_commentary.team_resolver` (palavras em comum) + `EspnProvider.fix_narration_teams` junta o que já foi gravado.
 - Sem dado na ESPN: recuperações lance a lance (só o total), pressões, dados físicos.
+
+Rodada 28h-b (06/12/2026, 876 testes verdes; SÓ no branch de trabalho, `main` continua no 28h — regra da Mesa para a
+missão do ChatGPT: revisão cruzada antes de juntar) — ASSIST-ENTITY-IDENTITY-001 (P0 da Mesa):
+- Causa: `event_cleaner` encurtava o nome de registro do StatsBomb ("Damián Emiliano Martínez" → "Damián Martínez");
+  o nome conhecido (`player_nickname`) fica nas ESCALAÇÕES, que não eram lidas. Agora `statsbomb.nicknames(match_id)`
+  (arquivo pequeno `statsbomb_apelidos_demo.json` para os 3 jogos do pacote, cópia local ou escalação pública com
+  cache) vale antes do encurtador, inclusive para lances já gravados no banco. "Dibu Martínez" (apelido) virou
+  "Emiliano Martínez" (súmula da FIFA). Testes antigos esperavam o nome errado ("Damián Martínez", "Randal Muani"):
+  agora "Emiliano Martínez" e "Randal Kolo" (nome publicado pelo StatsBomb). Teste novo falha no pai e passa.
+
+Rodada 28i (07/12/2026; SÓ no branch de trabalho, revisão cruzada antes da `main`) — itens da Mesa (ChatGPT: auditoria
+visual A1–A9, missão operacional, revisão da ESPN e mandato de evolução):
+- ✅ SCOUT-SNAPSHOT-COMPLETENESS-001 (`src/scout/completeness.py`): idade × cobertura × estado separados; cobertura =
+  jogadores com números no último ano por competição na base × no Scout (feminino/base fora, ≥ 25 jogadores, < 50% =
+  faltando), medida no processo de fundo (data/processed/scout_cobertura.json); fotografia nova só substitui a atual se
+  passar na validação (`snapshot.validate_candidate`, troca atômica, `meta.ultima_rejeicao`, espera 6 h); Scout com
+  universo incompleto lista as competições que faltam e esconde distribuição/craques/tetos ("0 de 0" acabou).
+- ✅ SIMULATION-SCOPE-001: simulação pelas chances com vitória/empate/derrota somando 100% (maiores restos), horizonte
+  90 ou 120 min (sem pênaltis), "estimativa contrafactual, não é o resultado".
+- ✅ ASSIST-COVERAGE-AND-INFERENCE-001: "quem criou mais perigo" em várias dimensões (`lab_ai/danger.py`: chutes, xG com
+  pênalti separado, passes para chute, xA, ações e conduções na área; diz o critério e quando outro critério muda o
+  líder; o que a fonte não mede fica de fora); o juiz aponta no texto o que a pergunta pediu e não foi coberto; desenho
+  nominal = hipótese conferida pelos corredores do terço final.
+- ✅ ESPN-CONTRACT-001: acerto de passe do time com texto em % (vinha "0.827"), porcentagem de jogador só com o próprio
+  denominador (0 duelos ≠ 0%); `espn_core.repair_units` conserta o já gravado — roda SOZINHO uma vez no processo de fundo
+  (`worker.run_repairs`, data/processed/reparos_feitos.json) e no início do `espn_detalhes`; contrato testado com
+  respostas reais reduzidas (tests/fixtures/espn_core); cobertura competição × temporada × tipo de dado no painel de
+  fontes (`espn.core_coverage`), acerto do passe dos lances marcado como INFERIDO.
+- ✅ SCOUT-AFFINITY-001 (`src/scout/affinity.py`): fricção por rivalidade (direta = intensidade; já jogou no rival = 40%;
+  volta ao comprador −0,15) entra na viabilidade (até −30, teto 40 com fricção ≥ 0,85) com fatores e incerteza; índice
+  por regra, nunca probabilidade inventada; clube fora da tabela = "sem dado".
+- ✅ P2: cartão da busca com fonte · licença · data de atualização (`license_policy.provenance_label`); Escalação diz
+  adversário, data, competição, amostra e elencos (`matchday_view.fixture_context`, sem rival genérico); Rankings com
+  nível da liga (aprendido × estimado), ± margem pela amostra (regra declarada) e data da avaliação.
+- Não feito daqui: medição real de velocidade (só no PC), motor de nota 0–10 por função sem FotMob, fila de cobertura
+  por prioridade (Brasil → Europa → América do Sul) com circuito; Rankings ficam até o Assistente ter paridade.
+
+Rodada 28j (07/12/2026; SÓ no branch de trabalho) — revisão cruzada do ChatGPT (rev. 283, "não fazer merge ainda") e erros do PC:
+- ✅ Scout caía com `NameError: votes` (Top 5/Três melhores; também na `main`) e o Comparar tinha `unit` indefinido;
+  coluna "Valor" do dossiê sempre texto (avisos do Arrow). Teste estático procura nomes indefinidos nessas funções.
+- ✅ Cobertura do Scout: competição com < 25 jogadores vira linha "amostra pequena" (nunca some) e impede "universo
+  completo"; casamento pelo id da FotMob (`stats_json.fotmob_id` × `fotmob_id` do universo), nome só como plano B.
+- ✅ Simulação: `_shares_100` devolve None com zero/NaN/infinito/negativo (antes "1% · 1% · 1%" ou erro); a linha some.
+- ✅ Reparo ESPN: fração só vira porcentagem com prova pelos totais do mesmo time (certos ÷ tentados); porcentagem baixa
+  legítima e linha sem totais não mudam (`sem_prova`).
+- ✅ xA dos lances rotulado "xA estimado" (xG do chute que veio do passe), com nota "não é o xA oficial".
+- ✅ Rivalidade: pesos documentados (docs/SCOUT_RIVALIDADE.md, escala editorial = hipótese), sem teto, desconto até 30
+  pontos, nunca veto nem "Fora da realidade".
+- ✅ Rankings: coluna "Faixa pela amostra (regra, não é IC)" com fórmula e "empate prático, sem teste estatístico".
+- Site: a branch `site` foi montada da `main` antiga (734f36b, antes das rodadas 28f–28j) — por isso instalava xgboost/
+  nvidia, sem o teto de 1 GB nem o modo de pouca memória, e o Scout caía por memória. Só se atualiza depois que o código
+  chegar à `main` (aguarda a revisão cruzada) e o `site-branch.yml` for disparado de novo.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

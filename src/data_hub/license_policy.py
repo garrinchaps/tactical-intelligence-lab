@@ -133,3 +133,21 @@ def registry_rows(profile: Optional[str] = None) -> List[Dict[str, str]]:
         out.append({**r, "nivel": lv, "no_site": "sim" if shown else "não",
                     "credito": ATTRIBUTION.get(r["fonte"], "")})
     return out
+
+
+_SHORT = {r["fonte"]: r for r in REGISTRY}
+
+
+def provenance_label(source: Optional[str], synced: Optional[str] = None) -> str:
+    """SEARCH-PROVENANCE-CARD-001: 'Fonte · licença curta · atualizado em AAAA-MM-DD' para os cartões da busca.
+    Fonte fora do registro aparece pelo próprio código, com 'licença não conferida' (nunca uma licença inventada)."""
+    src = str(source or "").strip().lower()
+    if not src:
+        return ""
+    r = _SHORT.get(src)
+    name = (r["nome"].split(" (")[0] if r else src)
+    lic = (r["licenca"].split(";")[0].split(" (")[0] if r else "licença não conferida")
+    txt = f"{name} · {lic}"
+    if synced:
+        txt += f" · atualizado em {str(synced)[:10]}"
+    return txt

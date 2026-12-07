@@ -137,6 +137,29 @@ def _scheduled_sync_loop(db) -> None:
 _scout_state: Dict[str, Any] = {"ultima": None, "erro": None, "rodando": False}
 
 
+def _measure_old_cover(db, S) -> None:
+    """Fotografia em uso parcial/antiga: mede quais competições da base faltam nela (só uma vez por fotografia)."""
+    try:
+        from src.scout import completeness as C
+
+        m = S.meta() or {}
+        if S.SNAP_PATH.exists() and not m.get("parcial"):
+            return
+        old = S.SNAP_PATH if S.SNAP_PATH.exists() else S.newest_old()
+        prev = C.read_cover() or {}
+        tag = f"{old.name if old else ''}:{m.get('built_at')}"
+        if old is None or prev.get("fotografia") == tag:
+            return
+        import pandas as pd
+
+        data = pd.read_pickle(old)
+        u = data.get("universe") if isinstance(data, dict) else None
+        C.measure(db, u, tag)
+        del data, u
+    except Exception:
+        pass
+
+
 def _scout_snapshot_loop(db) -> None:
     """Refaz a fotografia do universo do Scout quando ela passa de SCOUT_SNAPSHOT_HOURS (confere a cada 15 min)."""
     from src.scout import snapshot as S
@@ -149,8 +172,9 @@ def _scout_snapshot_loop(db) -> None:
 
             if a is not None or S.newest_old() is not None:   # há fotografia (nova ou anterior): refaz com a tela parada
                 activity.wait_idle(_scout_state, "fase")
-            if a is None or a >= S.max_age_hours() or (S.meta() or {}).get("parcial"):   # rodada 27p: parcial também
+            if S.should_rebuild():               # rodada 27p: parcial também · r28i: sem laço após recusa
                 _scout_state["rodando"] = True
+                _measure_old_cover(db, S)        # r28i: a tela já lista as competições que faltam na antiga
                 m = S.rebuild(db)
                 _scout_state.update(ultima=m.get("built_at"), erro=None)
         except Exception as exc:
@@ -251,6 +275,46 @@ def _baselines_loop(db) -> None:
             time.sleep(1800)
 
 
+REPAIRS_PATH = Path("data/processed/reparos_feitos.json")
+REPAIRS = ("espn_unidades_r28i",)
+
+
+def run_repairs(db, path: Path = REPAIRS_PATH) -> Dict[str, Any]:
+    """Reparos de dados que rodam UMA vez, sozinhos, no processo de fundo (o usuário não precisa rodar nada).
+    Cada reparo é idempotente; falha (banco ocupado) fica para a próxima abertura."""
+    import json as _json
+
+    try:
+        done = _json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        done = {}
+    out: Dict[str, Any] = {}
+    for name in REPAIRS:
+        if name in done:
+            continue
+        try:
+            if name == "espn_unidades_r28i":
+                from src.data_hub.sources import espn_core as CORE
+
+                with db.connect() as conn:
+                    res = CORE.repair_units(conn)
+                    conn.commit()
+            else:
+                continue
+            done[name] = {"em": time.strftime("%Y-%m-%d %H:%M"), **res}
+            out[name] = res
+        except Exception as exc:                     # noqa: BLE001 — tenta de novo na próxima abertura
+            out[name] = {"erro": type(exc).__name__}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(_json.dumps(done, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Processo de fundo: FotMob, OpenPlay, sincronização e ao vivo.")
     ap.add_argument("--pai", type=int, default=0, help="PID do app; o processo encerra quando o app fecha")
@@ -269,6 +333,7 @@ def main(argv=None) -> int:
     PID_PATH.parent.mkdir(parents=True, exist_ok=True)
     PID_PATH.write_text(str(os.getpid()), encoding="utf-8")
     db = DataHubDB()
+    threading.Thread(target=run_repairs, args=(db,), daemon=True, name="til-reparos").start()
     A.start_threads(db)
     threading.Thread(target=_scheduled_sync_loop, args=(db,), daemon=True, name="til-autosync").start()
     threading.Thread(target=_scout_snapshot_loop, args=(db,), daemon=True, name="til-scout").start()

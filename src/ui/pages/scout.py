@@ -375,12 +375,44 @@ def _sim_radar(deltas, team):
         st.caption("Variação do XI: " + " · ".join(ups) + ". Projeção pela composição do time, não resultado de jogo.")
 
 
-def _overall_explainer():
+def _completeness_state(S, data) -> dict:
+    """r28i (SCOUT-SNAPSHOT-COMPLETENESS-001): idade × cobertura × estado, sem ler o banco no clique."""
+    from src.scout import completeness as C
+
+    m = S.meta() or {}
+    partial = bool(m.get("parcial") or (data or {}).get("parcial"))
+    cover = C.read_cover() if partial else None
+    return C.assess(m, data, cover, S.age_hours())
+
+
+def _completeness_banner(state: dict) -> None:
+    from src.scout import completeness as C
+
+    if state.get("completo"):
+        return
+    lines = ["**Universo incompleto** — " + "; ".join(state.get("motivos") or ["cobertura não medida"]) + "."]
+    if state.get("faltando"):
+        lines.append("Competições da base que faltam (jogadores no Scout / com números no último ano): "
+                     + C.names(state["faltando"]) + ".")
+    if state.get("amostra_pequena"):
+        lines.append("Competições com amostra pequena e pouca presença no Scout: " + C.names(state["amostra_pequena"]) + ".")
+    if not state.get("faltando") and not state.get("amostra_pequena") and not state.get("cobertura_medida"):
+        lines.append("A lista das competições que faltam aparece assim que o processo de fundo medir a base "
+                     "(acontece sozinho, com a tela parada).")
+    lines.append("Rankings, distribuição de notas e craques de referência abaixo valem só para os jogadores que "
+                 "estão nesta fotografia — não são conclusão sobre o mundo. A fotografia completa é refeita "
+                 "automaticamente em segundo plano.")
+    st.warning("\n\n".join(lines))
+
+
+def _overall_explainer(state: dict | None = None):
     """Rodada 20: como a nota 0–100 é feita + conferência com os craques de referência."""
     from src.scout import overall as O
 
     rep = O.load_report()
-    with st.expander("ℹ️ Como a nota (overall 0–100) é feita" + (f" — {rep['resumo']}" if rep else ""), expanded=False):
+    complete = (state or {}).get("completo", True)
+    head = "" if not rep else (f" — {rep['resumo']}" if complete else " — universo incompleto (sem conclusão sobre a escala)")
+    with st.expander("ℹ️ Como a nota (overall 0–100) é feita" + head, expanded=False):
         w = (rep or {}).get("pesos") or O.DEFAULT_WEIGHTS
         st.markdown("\n".join([
             f"- **Reputação ajustada pela idade ({w.get('wR', 0):.0%})** — valor de mercado (ou 80% do pico de 3 anos), "
@@ -412,7 +444,9 @@ def _overall_explainer():
             st.markdown("**Nossa nota × referência (maiores diferenças primeiro)**")
             styled_dataframe(ta[[c for c in ("Jogador", "Posição", "Nossa nota", "Referência", "Diferença", "Min. 12 meses")
                                  if c in ta]].head(40), hide_index=True, width="stretch")
-        if rep and rep.get("distribuicao"):
+        if rep and rep.get("distribuicao") and not complete:
+            st.caption("Distribuição de notas omitida: o universo desta fotografia está incompleto (ver aviso acima).")
+        elif rep and rep.get("distribuicao"):
             d = rep["distribuicao"]
             st.caption(f"No universo atual: {d.get('90+')} jogadores com 90+ · {d.get('87+')} com 87+ · {d.get('85+')} com "
                        f"85+ · {d.get('80+')} com 80+ · mediana {d.get('mediana')}.")
@@ -834,7 +868,7 @@ def _dossier(player, roster):
         ("xG/90", player.get("xg_p90")), ("xA/90", player.get("xa_p90")),
         ("Criação/90", player.get("chances_created_p90")), ("Ações defensivas/90", player.get("def_actions_p90")),
     ]
-    comparison_table(pd.DataFrame([{"Indicador": k, "Valor": "—" if v is None or pd.isna(v) else round(float(v), 3)}
+    comparison_table(pd.DataFrame([{"Indicador": k, "Valor": _fmt_cell(v)}
                                    for k, v in metrics]))
     if player.get("fontes_nota_externa"):
         st.caption("Fonte(s) da nota externa: " + str(player.get("fontes_nota_externa")))
@@ -862,6 +896,9 @@ def _dossier(player, roster):
                 f"taxa aproximada {_money(realism.get('taxa_estimada_eur'))}")
     for x in realism.get("motivos", []):
         st.write("• " + x)
+    _fr = realism.get("friccao_rivalidade")
+    if isinstance(_fr, dict) and _fr.get("friccao"):
+        st.caption("Rivalidade: " + str(_fr.get("incerteza") or ""))
     st.markdown(f"**Compatibilidade tática:** {fit.get('score','—')}% · {fit.get('label','sem dados')} · "
                 f"confiança {fit.get('confianca','—')}")
     if fit.get("evidencias"):
@@ -1112,6 +1149,17 @@ def _card_actions(player, plan_key, team, name, idx, rejected_key):
             st.rerun(scope="fragment")
 
 
+def _fmt_cell(v) -> str:
+    """Rodada 28j: coluna de texto inteira (número misturado com "—" fazia o Arrow reclamar a cada tela)."""
+    try:
+        if v is None or pd.isna(v):
+            return "—"
+        f = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    return f"{f:.0f}" if f.is_integer() else f"{f:.3f}".rstrip("0").rstrip(".")
+
+
 @st.fragment
 def _vote_box(team, name, idx, votes, role):
     # Protege a UI contra NaN, floats e formatos legados da coluna do DataFrame.
@@ -1243,15 +1291,13 @@ def render(_ctx=None):
             return
         if first:
             version = S.version()
-        if (S.meta() or {}).get("parcial") or data.get("parcial"):
-            st.warning("Esta fotografia do mercado é uma versão antiga reaproveitada: faltam os jogadores das ligas "
-                       "baixadas depois (Série B/C, sul-americanas). Com o app fechado, rode "
-                       "`python -m src.scout.snapshot` (ou espere o processo de fundo refazer).")
-        _overall_explainer()
+        state = _completeness_state(S, data)
+        _completeness_banner(state)
+        _overall_explainer(state)
         age = S.age_hours()
         if age is not None:
             st.caption(f"Mercado e histórico: fotografia de {age:.1f} h atrás (refeita em segundo plano a cada "
-                       f"{S.max_age_hours():g} h).")
+                       f"{S.max_age_hours():g} h). Idade e cobertura são coisas separadas: veja o aviso acima.")
     except Exception as exc:
         st.error(f"Erro ao carregar os dados de mercado: {exc}")
         return
@@ -1338,6 +1384,7 @@ def render(_ctx=None):
         foreign_count = int(sum(1 for n in likely["nacionalidade"].dropna().astype(str)
                                 if E.is_foreign_player(n, country) is True))
     financial["estrangeiros_atual"] = foreign_count
+    financial["clube"] = team                                   # r28i: fricção por rivalidade (SCOUT-AFFINITY-001)
     financial["nat_market"] = _nat_market(version, country, team_core(team), universe, roster)   # rodada 11
     rejected_key = "scout_rejected_" + _slug(team_core(team))
     st.session_state.setdefault(rejected_key, [])
@@ -1500,7 +1547,8 @@ def render(_ctx=None):
                                                        "motivo": next((n.get("motivo") for n in needs if n.get("papel") == role),
                                                                       "posição escolhida por você (reforço/concorrência)")}],
                                                      financial, roster, needs_key=("top3", role))
-                base_rank = E.apply_votes(_not_ours(base_rank, team, version, roster), votes)
+                # rodada 28j: `votes` só existia dentro de _compute_ranked (NameError na tela)
+                base_rank = E.apply_votes(_not_ours(base_rank, team, version, roster), E.player_votes(service.db, team))
                 filt3 = base_rank[base_rank["papel_alvo"] == role].copy() if not base_rank.empty else base_rank
                 filt3 = _apply_ai_filters(filt3, f3)
                 if nation != "Todas":

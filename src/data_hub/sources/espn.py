@@ -627,6 +627,14 @@ class EspnProvider:
                 say(f"  narração: {fixed} linhas de jogador movidas para o nome do time da partida")
         except Exception:                                  # noqa: BLE001
             pass
+        try:                                               # ESPN-CONTRACT-001: unidades da rodada 28h
+            from src.data_hub.sources import espn_core as _C
+
+            with self.db.connect() as conn:
+                _C.repair_units(conn)
+                conn.commit()
+        except Exception:                                  # noqa: BLE001
+            pass
         with self.db.connect() as conn:
             self._core_table(conn)
             todo = conn.execute(
@@ -790,3 +798,35 @@ class EspnProvider:
                     except Exception:
                         out["errors"] += 1
         return out
+
+
+def core_coverage(db, since_year: Optional[int] = None):
+    """ESPN-CONTRACT-001 — cobertura por competição × temporada × tipo de dado (só leitura, uma consulta agregada).
+
+    Colunas: jogos encerrados · com estatísticas do time · tentados na API core · com fichas de jogador · com chutes
+    com xG · com lances (nível EVENTS). Tudo contado pelo banco; nada estimado."""
+    import pandas as pd
+
+    since_year = since_year or date.today().year - 1
+    sql = (
+        "SELECT json_extract(m.extra_json, '$.espn_league') AS liga, substr(m.match_date, 1, 4) AS temporada, "
+        "COUNT(*) AS jogos, "
+        "SUM(EXISTS(SELECT 1 FROM match_team_stats t WHERE t.match_id = m.match_id)) AS com_estatisticas, "
+        "SUM(EXISTS(SELECT 1 FROM source_state_core c WHERE c.match_id = m.match_id)) AS tentados_core, "
+        "SUM(EXISTS(SELECT 1 FROM source_state_core c WHERE c.match_id = m.match_id AND c.jogadores > 0)) AS com_fichas, "
+        "SUM(EXISTS(SELECT 1 FROM match_shots s WHERE s.match_id = m.match_id AND s.xg IS NOT NULL)) AS com_chutes_xg, "
+        "SUM(m.data_level = 'EVENTS') AS com_lances "
+        "FROM matches m WHERE m.data_source = 'espn' AND m.home_score IS NOT NULL AND m.match_date >= ? "
+        "GROUP BY liga, temporada ORDER BY temporada DESC, jogos DESC")
+    with db.connect() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS source_state_core (match_id INTEGER PRIMARY KEY, tentado_em TEXT, "
+                     "lances INTEGER, jogadores INTEGER)")
+        try:
+            df = pd.read_sql_query(sql, conn, params=(f"{since_year}-01-01",))
+        except Exception:                                  # noqa: BLE001 — base sem a tabela de chutes
+            df = pd.read_sql_query(sql.replace(
+                "SUM(EXISTS(SELECT 1 FROM match_shots s WHERE s.match_id = m.match_id AND s.xg IS NOT NULL))", "NULL"),
+                conn, params=(f"{since_year}-01-01",))
+    if not df.empty:
+        df.insert(0, "competicao", df["liga"].map(lambda x: LEAGUE_NAMES.get(x, x)))
+    return df
