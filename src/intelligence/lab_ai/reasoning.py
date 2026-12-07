@@ -1555,10 +1555,59 @@ def scenario(g: Game) -> Optional[str]:
         if fa and fb:
             top = K.matchup(fa, fb, g.pt(a), g.pt(b))["achados"][:1]
             if top:
-                bits.append(f"Pelo desenho ({fa} × {fb}), o ponto estrutural mais forte: {top[0]['titulo']}.")
+                bits.append(formation_hypothesis(g, fa, fb, top[0]))
     except Exception:
         pass
     return " ".join(bits) if bits else None
+
+
+_ZONE_RX = [("meia", re.compile(r"meia-?espa|entrelinhas d[oa]s lados|lados dele")),
+            ("lados", re.compile(r"\blados?\b|corredor|costas d[oa]s? (alas?|laterais)|\bala\b|amplitude|ponta")),
+            ("meio", re.compile(r"\bmeio\b|entrelinhas|zona 14|superioridade no meio|por dentro"))]
+
+
+def _final_third_zones(g: Game, team: str) -> Optional[Dict[str, float]]:
+    """% das ações do time no terço final por faixa (lados / meia-espaços / meio), pelos lances. None sem lances."""
+    e = g.events
+    if e is None or e.empty or "x" not in e or "team_name" not in e:
+        return None
+    t = e[(e["team_name"] == team) & e["type_name"].isin(["Pass", "Carry", "Shot", "Dribble", "Ball Receipt*"])]
+    x = pd.to_numeric(t["x"], errors="coerce")
+    y = pd.to_numeric(t["y"], errors="coerce")
+    ok = (x >= 80) & y.notna()
+    if ok.sum() < 40:
+        return None
+    y = y[ok]
+    side = ((y < 18) | (y > 62)).mean()
+    half = (((y >= 18) & (y < 30)) | ((y > 50) & (y <= 62))).mean()
+    return {"lados": float(side), "meia": float(half), "meio": float(1 - side - half), "n": int(ok.sum())}
+
+
+def formation_hypothesis(g: Game, fa: str, fb: str, achado: Dict[str, Any]) -> str:
+    """ASSIST-COVERAGE-AND-INFERENCE-001 (r28i): o desenho NOMINAL (escalação) sugere uma hipótese — não prova que a
+    zona ficou livre. Com lances, cita o sinal observado (onde o time realmente atuou no terço final) e diz se apoia,
+    contraria ou é inconclusivo; sem lances, diz que não dá para conferir em campo."""
+    title = str(achado.get("titulo") or "")
+    head = f"Hipótese pelo desenho nominal ({fa} × {fb}), não fato observado: {title}."
+    ft = _fold(title)
+    zone = next((z for z, rx in _ZONE_RX if rx.search(ft)), None)
+    att = None
+    m = re.match(r"\s*([^:]+?) com a bola", title)
+    if m:
+        att = next((t for t in g.teams if _fold(g.pt(t)) == _fold(m.group(1)) or _fold(t) == _fold(m.group(1))), None)
+    if zone is None or att is None:
+        return head + (" Sem lances com coordenadas, não dá para conferir em campo." if not g.has_events else "")
+    z = _final_third_zones(g, att)
+    if z is None:
+        return head + " Sem lances com coordenadas suficientes, não dá para conferir em campo."
+    base = {"lados": .40, "meia": .30, "meio": .30}[zone]
+    share = z[zone]
+    verdict = ("o sinal APOIA a hipótese" if share >= base + .07 else
+               "o sinal CONTRARIA a hipótese" if share <= base - .10 else "o sinal é inconclusivo")
+    label = {"lados": "pelos lados", "meia": "pelos meia-espaços", "meio": "pelo meio"}[zone]
+    return (head + f" Nos lances, {100 * share:.0f}% das {z['n']} ações de {g.pt(att)} no terço final foram {label} "
+            f"(lados {100 * z['lados']:.0f}% · meia-espaços {100 * z['meia']:.0f}% · meio {100 * z['meio']:.0f}%) — "
+            f"{verdict}; ocupação não prova que o espaço estava livre.")
 
 
 def r_scenario(g: Game, q: str, focus: str) -> Answer:

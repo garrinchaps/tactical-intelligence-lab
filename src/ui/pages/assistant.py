@@ -61,8 +61,10 @@ def _intent_box(i: int, brain: dict, question: str) -> None:
     if str(y).startswith("tema:"):
         labels[y] = "🎯 Leitura direta do tema da pergunta"
     fid = brain.get("fidelidade")
-    with st.expander(f"🧭 Entendi como: {labels.get(y, y)} · confiança {100 * float(brain.get('confianca') or 0):.0f}%"
-                     + (f" · cobre {100 * float(fid):.0f}% do que foi perguntado" if fid is not None else ""),
+    # r28i (ASSIST-COVERAGE-AND-INFERENCE-001): certeza sobre o TIPO de pergunta ≠ quanto a resposta cobre dela
+    with st.expander(f"🧭 Entendi como: {labels.get(y, y)} · certeza sobre o tipo de pergunta "
+                     f"{100 * float(brain.get('confianca') or 0):.0f}%"
+                     + (f" · a resposta cobre ~{100 * float(fid):.0f}% do que foi pedido" if fid is not None else ""),
                      expanded=False):
         flag = f"_as_intent_fixed_{i}"
         if st.session_state.get(flag):
