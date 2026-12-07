@@ -1565,6 +1565,9 @@ Rodada 28k (07/12/2026, 922 testes verdes) — autorização ampliada do Matheus
   `DataHubDB` (aberta pela recuperação dos dias perdidos) segurava a base em WAL. `db.close_pool()` +
   `site_atualizar.finalize_db` (fecha o pool, tenta de novo e, se ainda houver alguém, compacta por `VACUUM INTO` com
   conferência de integridade; diário antigo guardado à parte, nunca aplicado à cópia).
+- ✅ Prova: `site-atualizar.yml` disparado à mão na main eff5f33 (run 47754247598) terminou VERDE em 2 h 32: +53 partidas,
+  +73.674 linhas de estatística (ESPN temporada/resumos/narração/Opta, elencos, Transfermarkt), Rankings e Scout refeitos
+  (46.381 jogadores), base e artefatos reenviados ao dataset; o fechamento da base passou de primeira.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
