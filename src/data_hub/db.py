@@ -239,6 +239,28 @@ def _release_conn(db: "DataHubDB") -> None:
         pass
 
 
+def close_pool(db_path=None) -> int:
+    """Rodada 28k: fecha as conexões LIVRES do pool (todas, ou só as do arquivo dado). O robô do site chama antes de
+    mudar o modo do diário e compactar — uma conexão parada no pool deixava o arquivo "locked" no fim de 2 h de trabalho."""
+    key = str(Path(db_path).resolve()) if db_path else None
+    closed = 0
+    with _POOL_LOCK:
+        keys = [key] if key else list(_POOL)
+        for k in keys:
+            for conn in _POOL.pop(k, []) or []:
+                try:
+                    conn.close()
+                    closed += 1
+                except sqlite3.Error:
+                    pass
+    held = getattr(_TLS, "held", None) or {}
+    for k in ([key] if key else list(held)):
+        cur = held.get(k)
+        if cur is not None and cur[1] <= 0:
+            held.pop(k, None)
+    return closed
+
+
 FROZEN_SETTLE_S = 3 * 3600
 
 

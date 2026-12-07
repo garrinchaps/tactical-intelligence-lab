@@ -93,6 +93,59 @@ def _scout_age_h(man: dict) -> float:
         return 1e9
 
 
+def finalize_db(db: Path, tries: int = 5, wait_s: float = 3.0) -> str:
+    """Rodada 28k: deixa a base sem diário pendente e compactada antes de montar o pacote.
+
+    Em 06/12 o robô trabalhou 2 h 30 e caiu AQUI com "database is locked": uma conexão do próprio processo (pool do
+    `DataHubDB`, aberto pela recuperação dos dias perdidos) segurava o arquivo em modo WAL, e sair do WAL exige ser a
+    única conexão. Agora: fecha o pool, tenta algumas vezes e, se ainda houver alguém, copia a base com `VACUUM INTO`
+    (cópia nova, sem WAL, que funciona com outras conexões só lendo) e troca o arquivo. Nunca joga fora o trabalho do dia.
+    Devolve "normal" ou "copia"."""
+    import gc
+
+    from src.data_hub.db import close_pool
+
+    close_pool()
+    gc.collect()
+    last = None
+    for i in range(tries):
+        try:
+            with closing_connect(db, timeout=30) as c:
+                c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                mode = c.execute("PRAGMA journal_mode=DELETE").fetchone()[0]
+                if str(mode).lower() != "delete":
+                    raise sqlite3.OperationalError(f"modo do diário continuou {mode}")
+                c.execute("VACUUM")
+            return "normal"
+        except sqlite3.OperationalError as exc:
+            last = exc
+            print(f"  base ocupada ({exc}); tentativa {i + 1}/{tries}", flush=True)
+            close_pool()
+            gc.collect()
+            time.sleep(wait_s)
+    tmp = db.with_name(db.name + ".compacta.tmp")
+    tmp.unlink(missing_ok=True)
+    with closing_connect(db, timeout=60) as c:
+        try:
+            c.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        except sqlite3.Error:
+            pass
+        c.execute("VACUUM INTO ?", (str(tmp),))
+    with closing_connect(tmp) as c:
+        if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            tmp.unlink(missing_ok=True)
+            raise sqlite3.DatabaseError(f"cópia compactada não passou na conferência (erro anterior: {last})")
+        c.execute("PRAGMA journal_mode=DELETE")
+    close_pool()
+    os.replace(tmp, db)
+    for suf in ("-wal", "-shm"):                   # diário da base ANTIGA não pode ser aplicado à cópia nova
+        p = Path(str(db) + suf)
+        if p.exists():
+            os.replace(p, p.with_name(p.name + ".antes-compactar"))
+    print("  base compactada por cópia (VACUUM INTO) — havia conexão aberta", flush=True)
+    return "copia"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Atualiza a base do site (GitHub Actions).")
     ap.add_argument("--sem-enviar", action="store_true")
@@ -168,10 +221,7 @@ def main(argv=None) -> int:
         return 0
     if diff:
         print("Tabelas que mudaram: " + ", ".join(diff))
-    with closing_connect(db) as c:                 # arquivo menor e sem diário pendente antes de compactar
-        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        c.execute("PRAGMA journal_mode=DELETE")
-        c.execute("VACUUM")
+    finalize_db(db)
     SP.build(None, man.get("anos_com_detalhes", 3), with_artifacts=scout_ok, out_dir=work, origin="github-actions",
              nucleo_ready=db, profile=str(man.get("perfil") or "B"), max_mb=man.get("teto_mb"))
     if not a.sem_enviar:
