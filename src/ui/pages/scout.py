@@ -894,6 +894,9 @@ def _dossier(player, roster):
                 f"taxa aproximada {_money(realism.get('taxa_estimada_eur'))}")
     for x in realism.get("motivos", []):
         st.write("• " + x)
+    _fr = realism.get("friccao_rivalidade")
+    if isinstance(_fr, dict) and _fr.get("friccao"):
+        st.caption("Rivalidade: " + str(_fr.get("incerteza") or ""))
     st.markdown(f"**Compatibilidade tática:** {fit.get('score','—')}% · {fit.get('label','sem dados')} · "
                 f"confiança {fit.get('confianca','—')}")
     if fit.get("evidencias"):
@@ -1368,6 +1371,7 @@ def render(_ctx=None):
         foreign_count = int(sum(1 for n in likely["nacionalidade"].dropna().astype(str)
                                 if E.is_foreign_player(n, country) is True))
     financial["estrangeiros_atual"] = foreign_count
+    financial["clube"] = team                                   # r28i: fricção por rivalidade (SCOUT-AFFINITY-001)
     financial["nat_market"] = _nat_market(version, country, team_core(team), universe, roster)   # rodada 11
     rejected_key = "scout_rejected_" + _slug(team_core(team))
     st.session_state.setdefault(rejected_key, [])
