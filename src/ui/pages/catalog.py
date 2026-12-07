@@ -314,6 +314,25 @@ def _health_panel() -> None:
                     st.caption(f"Resultado: {j['result']}")
         if any(j["running"] for j in jobs.values()):
             st.button("🔄 Atualizar o painel", key="hp_refresh")
+    with st.expander("📡 ESPN: cobertura por competição e temporada (o que já veio de cada tipo de dado)"):
+        if st.button("Contar agora", key="hp_espn_cov"):
+            from src.data_hub.sources.espn import core_coverage
+
+            try:
+                cov = core_coverage(svc.db)
+            except Exception as exc:                       # noqa: BLE001
+                error_state("Não foi possível contar a cobertura da ESPN", exc)
+                cov = None
+            if cov is not None and not cov.empty:
+                comparison_table(cov.drop(columns=["liga"]).rename(columns={
+                    "competicao": "Competição", "temporada": "Ano", "jogos": "Jogos encerrados",
+                    "com_estatisticas": "Com estatísticas do time", "tentados_core": "Pedidos à API completa",
+                    "com_fichas": "Com ficha de cada jogador", "com_chutes_xg": "Com chutes e xG",
+                    "com_lances": "Com lances (coordenadas)"}),
+                    "Contado no banco, sem estimativa. Acerto do passe nos lances da ESPN é INFERIDO pelo laboratório "
+                    "(a ESPN não publica se o passe chegou); posição dos chutes da narração é APROXIMADA.")
+            elif cov is not None:
+                st.caption("Nenhum jogo da ESPN no período.")
     with st.expander("📜 Ver logs de sincronização (últimas 60 linhas)"):
         lines = health.tail_log()
         st.code("\n".join(lines) if lines else "Sem log ainda (data/sync_log.txt).")

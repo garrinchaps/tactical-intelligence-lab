@@ -102,8 +102,8 @@ def team_stat_rows(stats_json: Dict[str, Any], team: str) -> List[Dict[str, Any]
         key = TEAM_MAP.get(k) or (TEAM_EXTRA.get(k) or (None,))[0]
         if not key or key in seen:
             continue
-        if k == "possessionPct" and v <= 1.0:
-            v = v * 100
+        if k in ("possessionPct", "passPct") and v <= 1.0:
+            v = v * 100                                  # ESPN: posse em 0–100, mas passPct do time em fração (0,827)
         r = stat_row(team, key, round(v, 3))
         if r:
             rows.append(r)
@@ -153,6 +153,49 @@ NOISE = {"appearances", "avgRatingFromCorrespondent", "avgRatingFromDataFeed", "
          "attemptsInBox", "attemptsOutBox", "lostCorners"}
 
 
+def repair_units(conn) -> Dict[str, int]:
+    """ESPN-CONTRACT-001: conserta o que a rodada 28h gravou com unidade errada — acerto de passe do TIME com o
+    texto em fração ("0.827" em vez de 82,7) e porcentagem de jogador sem denominador (0 duelos virava 0% de duelos ganhos).
+    Idempotente: só mexe em jogos da ESPN e em valores impossíveis (acerto de passe ≤ 1%)."""
+    import json as _json
+
+    out = {"times": 0, "jogadores": 0}
+    cur = conn.execute(
+        "UPDATE match_team_stats SET value = ROUND(value * 100, 1), display_value = CAST(ROUND(value * 100, 1) AS TEXT) "
+        "WHERE stat_key = 'pass_accuracy_pct' AND value IS NOT NULL AND value <= 1 "
+        "AND match_id IN (SELECT match_id FROM matches WHERE data_source = 'espn')")
+    out["times"] = cur.rowcount or 0
+    # o valor já era convertido em boxscore.stat_row, mas o texto exibido ficava "0.827"
+    cur = conn.execute(
+        "UPDATE match_team_stats SET display_value = CAST(value AS TEXT) WHERE stat_key = 'pass_accuracy_pct' "
+        "AND value > 1 AND display_value GLOB '0.*' "
+        "AND match_id IN (SELECT match_id FROM matches WHERE data_source = 'espn')")
+    out["times"] += cur.rowcount or 0
+    rows = conn.execute(
+        "SELECT p.match_id, p.team_name, p.player_name, p.stats_json FROM match_player_stats p "
+        "JOIN matches m ON m.match_id = p.match_id WHERE m.data_source = 'espn' "
+        "AND (p.stats_json LIKE '%duels_won_pct%' OR p.stats_json LIKE '%accurate_passes_pct%')").fetchall()
+    for mid, team, name, js in rows:
+        try:
+            st = _json.loads(js or "{}")
+        except ValueError:
+            continue
+        changed = False
+        if "duels_won_pct" in st and ("duel_won" in st or "duel_lost" in st) \
+                and not ((st.get("duel_won") or 0) + (st.get("duel_lost") or 0)):
+            st.pop("duels_won_pct")
+            changed = True
+        if "accurate_passes_pct" in st and st.get("accurate_passes_total") is not None \
+                and not st.get("accurate_passes_total"):
+            st.pop("accurate_passes_pct")
+            changed = True
+        if changed:
+            conn.execute("UPDATE match_player_stats SET stats_json = ? WHERE match_id = ? AND team_name = ? AND "
+                         "player_name = ?", (dumps(st), mid, team, name))
+            out["jogadores"] += 1
+    return out
+
+
 def player_stat_dict(stats_json: Dict[str, Any], is_gk: bool) -> Dict[str, Any]:
     cats = flat_stats(stats_json)
     out: Dict[str, Any] = {}
@@ -171,9 +214,22 @@ def player_stat_dict(stats_json: Dict[str, Any], is_gk: bool) -> Dict[str, Any]:
             elif k in PCT_FROM_RATIO:
                 continue
     gen = cats.get("general", {})
-    for ok, tot, key in (("passPct", None, "accurate_passes_pct"), ("duelWinPct", None, "duels_won_pct")):
-        if gen.get(ok) is not None and (gen.get("totalPasses") or gen.get("duels") or cats.get("offensive", {}).get("totalPasses")):
-            out[key] = round(100 * gen[ok], 1)
+    off = cats.get("offensive", {})
+    # ESPN-CONTRACT-001: cada porcentagem só existe com o SEU denominador > 0 (0 duelos ≠ 0% de duelos ganhos)
+    passes = gen.get("totalPasses") or off.get("totalPasses")
+    if passes:
+        acc = gen.get("accuratePasses", off.get("accuratePasses"))
+        out["accurate_passes_pct"] = round(100 * acc / passes, 1) if acc is not None else \
+            (round(100 * gen["passPct"], 1) if gen.get("passPct") is not None else None)
+        if out["accurate_passes_pct"] is None:
+            out.pop("accurate_passes_pct")
+    duels = gen.get("duels")
+    if duels:
+        won = gen.get("duelsWon")
+        if won is not None:
+            out["duels_won_pct"] = round(100 * won / duels, 1)
+        elif gen.get("duelWinPct") is not None:
+            out["duels_won_pct"] = round(100 * gen["duelWinPct"], 1)
     if gen.get("aerialsWon") is not None and gen.get("aerialsLost") is not None:
         out["aerials_won_total"] = gen["aerialsWon"] + gen["aerialsLost"]
     if gen.get("minutes") is not None:

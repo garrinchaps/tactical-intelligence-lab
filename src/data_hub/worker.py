@@ -275,6 +275,46 @@ def _baselines_loop(db) -> None:
             time.sleep(1800)
 
 
+REPAIRS_PATH = Path("data/processed/reparos_feitos.json")
+REPAIRS = ("espn_unidades_r28i",)
+
+
+def run_repairs(db, path: Path = REPAIRS_PATH) -> Dict[str, Any]:
+    """Reparos de dados que rodam UMA vez, sozinhos, no processo de fundo (o usuário não precisa rodar nada).
+    Cada reparo é idempotente; falha (banco ocupado) fica para a próxima abertura."""
+    import json as _json
+
+    try:
+        done = _json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        done = {}
+    out: Dict[str, Any] = {}
+    for name in REPAIRS:
+        if name in done:
+            continue
+        try:
+            if name == "espn_unidades_r28i":
+                from src.data_hub.sources import espn_core as CORE
+
+                with db.connect() as conn:
+                    res = CORE.repair_units(conn)
+                    conn.commit()
+            else:
+                continue
+            done[name] = {"em": time.strftime("%Y-%m-%d %H:%M"), **res}
+            out[name] = res
+        except Exception as exc:                     # noqa: BLE001 — tenta de novo na próxima abertura
+            out[name] = {"erro": type(exc).__name__}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(_json.dumps(done, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Processo de fundo: FotMob, OpenPlay, sincronização e ao vivo.")
     ap.add_argument("--pai", type=int, default=0, help="PID do app; o processo encerra quando o app fecha")
@@ -293,6 +333,7 @@ def main(argv=None) -> int:
     PID_PATH.parent.mkdir(parents=True, exist_ok=True)
     PID_PATH.write_text(str(os.getpid()), encoding="utf-8")
     db = DataHubDB()
+    threading.Thread(target=run_repairs, args=(db,), daemon=True, name="til-reparos").start()
     A.start_threads(db)
     threading.Thread(target=_scheduled_sync_loop, args=(db,), daemon=True, name="til-autosync").start()
     threading.Thread(target=_scout_snapshot_loop, args=(db,), daemon=True, name="til-scout").start()
