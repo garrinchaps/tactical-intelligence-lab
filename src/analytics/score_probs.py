@@ -3,7 +3,8 @@ Rodada 25b — probabilidades do jogo: placares (como o gráfico do Sofascore), 
 classificação (ou título, se for final).
 
 Como é calculado (estimativa, não certeza):
-  * força de cada time nos últimos 20 jogos com estatísticas: gols esperados A FAVOR e CONTRA (xG da FotMob/ESPN;
+  * força de cada time nos últimos 40 jogos com estatísticas (rodada 28m: eram 20), com PESO pelo tempo — o jogo mais
+    recente vale 1, o 12º vale metade, o 24º um quarto — gols esperados A FAVOR e CONTRA (xG da FotMob/ESPN;
     sem xG, os gols), 70% xG + 30% gols, puxada para a média com poucos jogos;
   * gols esperados do jogo: ataque de um × defesa do outro ÷ média, com vantagem de mando (+10% / −10%);
   * placares por Poisson com a correção de Dixon-Coles para 0×0, 1×0, 0×1 e 1×1 (empates baixos são mais comuns do que
@@ -47,7 +48,10 @@ def outcome(m: np.ndarray) -> Dict[str, float]:
     return {"mandante": home, "empate": float(np.trace(m)), "visitante": away}
 
 
-def team_strength(db, names: Sequence[str], n: int = 20, before: Optional[str] = None) -> Dict[str, Any]:
+HALF_LIFE = 12      # jogos: o peso cai pela metade a cada 12 jogos para trás
+
+
+def team_strength(db, names: Sequence[str], n: int = 40, before: Optional[str] = None) -> Dict[str, Any]:
     from src.analytics import team_history as TH
 
     m = TH._matches(db, list(names), n=n, before=before)
@@ -59,19 +63,25 @@ def team_strength(db, names: Sequence[str], n: int = 20, before: Optional[str] =
     ga = pd.Series(np.where(home, v["away_score"], v["home_score"]), index=v.index).astype(float)
     xf = pd.to_numeric(v.get("f_xg"), errors="coerce") if "f_xg" in v else pd.Series(np.nan, index=v.index)
     xa = pd.to_numeric(v.get("c_xg"), errors="coerce") if "c_xg" in v else pd.Series(np.nan, index=v.index)
-    att = (.7 * xf.fillna(gf) + .3 * gf).mean()
-    dfn = (.7 * xa.fillna(ga) + .3 * ga).mean()
-    return {"jogos": int(len(v)), "ataque": float(att), "defesa": float(dfn), "com_xg": int(xf.notna().sum()),
-            "competicoes": v["competition_name"].dropna().unique().tolist()}
+    order = pd.to_datetime(v.get("match_date"), errors="coerce").rank(ascending=False, method="first").fillna(1) - 1 \
+        if "match_date" in v else pd.Series(range(len(v)), index=v.index, dtype=float)
+    w = np.power(.5, order.to_numpy(dtype=float) / HALF_LIFE)
+    att = float(np.average((.7 * xf.fillna(gf) + .3 * gf).to_numpy(dtype=float), weights=w))
+    dfn = float(np.average((.7 * xa.fillna(ga) + .3 * ga).to_numpy(dtype=float), weights=w))
+    n_eff = float(w.sum() ** 2 / (w ** 2).sum())          # quantos jogos "valem" depois do peso
+    return {"jogos": int(len(v)), "jogos_efetivos": round(n_eff, 1), "ataque": att, "defesa": dfn,
+            "com_xg": int(xf.notna().sum()), "competicoes": v["competition_name"].dropna().unique().tolist()}
 
 
 def expected_goals(home: Dict[str, Any], away: Dict[str, Any], neutral: bool = False) -> Dict[str, float]:
     base = 1.35                                   # gols por time por jogo (média de futebol profissional)
     def shrink(x, n):
-        w = min(1.0, (n or 0) / 12)
+        w = min(1.0, (n or 0) / 12)          # n = jogos efetivos (com o peso do tempo) quando houver
         return base + (x - base) * w if x == x else base
-    ha, hd = shrink(home.get("ataque", base), home.get("jogos")), shrink(home.get("defesa", base), home.get("jogos"))
-    aa, ad = shrink(away.get("ataque", base), away.get("jogos")), shrink(away.get("defesa", base), away.get("jogos"))
+    nh = home.get("jogos_efetivos", home.get("jogos"))
+    na = away.get("jogos_efetivos", away.get("jogos"))
+    ha, hd = shrink(home.get("ataque", base), nh), shrink(home.get("defesa", base), nh)
+    aa, ad = shrink(away.get("ataque", base), na), shrink(away.get("defesa", base), na)
     adv = 1.0 if neutral else HOME_ADV
     lh = max(.15, ha * ad / base * adv)
     la = max(.15, aa * hd / base / adv)

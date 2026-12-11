@@ -698,10 +698,10 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
         b.caption(f"Gols esperados: {home} {xg['mandante']:.2f} × {xg['visitante']:.2f} {away} · mais de 2,5 gols "
                   f"{100 * r['over_2_5']:.0f}% · ambos marcam {100 * r['ambos_marcam']:.0f}%")
         bs = r.get("base") or {}
-        st.caption("ESTIMATIVA: força de cada time nos últimos 20 jogos com estatísticas (70% gols esperados + 30% gols, "
+        st.caption("ESTIMATIVA: força de cada time nos últimos 40 jogos com estatísticas, os mais recentes pesando mais (o 12º vale metade) — 70% gols esperados + 30% gols, "
                    "puxada para a média com poucos jogos), mando de campo ±10%, placares por Poisson com correção de "
                    "Dixon-Coles para placares baixos. Base: " + " · ".join(
-                       f"{k}: {v.get('jogos', 0)} jogos ({v.get('com_xg', 0)} com xG)" for k, v in bs.items()) +
+                       f"{k}: {v.get('jogos', 0)} jogos, ≈{v.get('jogos_efetivos', v.get('jogos', 0))} efetivos ({v.get('com_xg', 0)} com xG)" for k, v in bs.items()) +
                    ". Não considera desfalques nem a escalação do dia.")
 
 
