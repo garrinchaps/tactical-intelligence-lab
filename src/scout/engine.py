@@ -1785,18 +1785,18 @@ def diagnose_club(db, aliases: Sequence[str], roster: Optional[pd.DataFrame] = N
                           "motivo": "laterais com qualidade de apoio podem dar saída, amplitude e progressão",
                           "evidencias": build_evidence})
     squad = roster if roster is not None else pd.DataFrame()
-    if not squad.empty:
-        counts = squad["papel"].value_counts().to_dict() if "papel" in squad else {}
-        avg = squad.groupby("papel")["qualidade"].mean().to_dict() if "qualidade" in squad and "papel" in squad else {}
+    if not squad.empty and "papel" in squad:
         for role in (sorted(used) if used else ("GK", "CB", "LB", "RB", "DM", "CM", "AM", "LW", "RW", "ST")):
-            count = int(counts.get(role, 0))
-            q = _num(avg.get(role))
-            shortage = 100 if count == 0 else 72 if count == 1 else 38 if count == 2 else 0
+            dep = depth_status(squad, role)
+            q = dep["qualidade_media"]
+            shortage = {"carente": 90 if dep["opcoes"] else 100, "raso": 50, "profundo": 0}[dep["nivel"]]
             low_quality = max(0, 65 - q) * 1.05 if q is not None else 8
+            if dep["prefere_jovem"]:
+                shortage += 18
             if shortage + low_quality >= 45:
                 needs.append({"papel": role, "urgencia": min(100, shortage * .58 + low_quality * .42),
-                              "motivo": f"profundidade atual: {count} atleta(s) cadastrados nesta função" +
-                                        (f"; qualidade média estimada {q:.0f}/100" if q is not None else "; desempenho individual com pouca cobertura")})
+                              "motivo": dep["texto"] + (f"; qualidade média {q:.0f}/100" if q is not None else ""),
+                              "profundidade": dep})
     # rodada 11: carência só nas posições que o time USA. Se o técnico não joga com meia central, "meia central" não é
     # carência — a necessidade vira a função equivalente do desenho dele (volante ou meia ofensivo).
     if used:
@@ -1851,6 +1851,51 @@ def diagnose_club(db, aliases: Sequence[str], roster: Optional[pd.DataFrame] = N
         "estilo": style, "treinador": coach,
         "ultima_partida": _safe_str(matches["match_date"].max()) if not matches.empty else None,
     }
+
+
+YOUNG_AGE = 21          # rodada 28m: "jovem" na regra de profundidade do usuário
+CERTAIN_GAP = 6         # certeza = qualidade até 6 pontos abaixo do melhor da função e 22+ anos (ou titular)
+
+
+def depth_status(squad: pd.DataFrame, role: str) -> Dict[str, Any]:
+    """Rodada 28m — regra do usuário para a profundidade de UMA posição:
+    profundo = 3 certezas, ou 2 certezas + 1 jovem, ou 1 certeza + 2 jovens; raso = 2 opções; carente = 1 ou nenhuma.
+    Certeza = jogador pronto (qualidade perto do melhor da função, 22+ anos). Jovem = até 21 anos.
+    `prefere_jovem` = nenhum jovem na posição e todos com 27+ (ex.: os 3 laterais-esquerdos do Cruzeiro) — a próxima
+    contratação deve ser jovem. Zagueiros: avisa quando não há canhoto (o lado esquerdo da dupla fica improvisado)."""
+    g = squad[squad["papel"] == role] if "papel" in squad else squad.iloc[0:0]
+    n = int(len(g))
+    qual = pd.to_numeric(g.get("qualidade", pd.Series(dtype=float)), errors="coerce")
+    age = pd.to_numeric(g.get("idade", pd.Series(dtype=float)), errors="coerce")
+    best = qual.max() if qual.notna().any() else None
+    young = int((age <= YOUNG_AGE).sum())
+    allq = pd.to_numeric(squad.get("qualidade", pd.Series(dtype=float)), errors="coerce").dropna().sort_values(ascending=False)
+    club_ref = float(allq.head(11).median()) - 4 if len(allq) >= 6 else None     # titular típico do PRÓPRIO elenco
+    bar = max(best - CERTAIN_GAP, club_ref) if (best is not None and club_ref is not None) else (
+        best - CERTAIN_GAP if best is not None else None)
+    certain = int(((qual >= bar) & ~(age <= YOUNG_AGE)).sum()) if bar is not None else 0
+    if certain >= 3 or (certain >= 2 and young >= 1) or (certain >= 1 and young >= 2):
+        level = "profundo"
+    elif n >= 2:
+        level = "raso"
+    else:
+        level = "carente"
+    old_only = n > 0 and young == 0 and age.notna().all() and bool((age >= 27).all())
+    label = ROLE_LABELS.get(role, role) if "ROLE_LABELS" in globals() else role
+    txt = (f"{label}: {level.upper()} — {n} opção(ões): {certain} certeza(s), {young} jovem(ns) até {YOUNG_AGE} anos")
+    if old_only:
+        txt += "; todos com 27+ anos — prioridade para um JOVEM"
+    notes = []
+    if role == "CB" and n >= 2:
+        foot = next((c for c in ("pe", "pe_preferido", "foot", "preferred_foot") if c in g.columns), None)
+        if foot:
+            f = g[foot].astype(str).str.lower()
+            if not f.str.contains("esq|left").any():
+                notes.append("nenhum zagueiro canhoto: o lado esquerdo da zaga fica com um destro improvisado")
+    if notes:
+        txt += "; " + "; ".join(notes)
+    return {"nivel": level, "opcoes": n, "certezas": certain, "jovens": young, "prefere_jovem": old_only,
+            "qualidade_media": float(qual.mean()) if qual.notna().any() else None, "texto": txt, "avisos": notes}
 
 
 def roles_used(db, aliases: Sequence[str], n: int = 20, min_share: float = .15) -> set:

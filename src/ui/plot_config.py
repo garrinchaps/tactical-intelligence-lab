@@ -11,6 +11,34 @@ from __future__ import annotations
 NO_TOOLS = {"displayModeBar": False, "scrollZoom": False, "doubleClick": False, "showTips": False}
 
 
+def polar_hover(scale_max: float) -> str:
+    """Rodada 28m: o radar mostrava 'r=100 θ=Finalização' sem explicação."""
+    if scale_max <= 10.5:
+        unit = "%{r:.1f} de 10"
+    elif scale_max <= 20.5:
+        unit = "%{r:.0f} de 20 (atributo 1–20 medido nos jogos)"
+    else:
+        unit = ("%{r:.0f} de 100 — percentil: melhor que %{r:.0f}% dos jogadores da mesma posição "
+                "(100 = o melhor da régua)")
+    return "<b>%{theta}</b><br>" + unit + "<extra>%{fullData.name}</extra>"
+
+
+def explain_polar(fig) -> None:
+    try:
+        rng = getattr(fig.layout.polar.radialaxis, "range", None)
+        top = float(rng[1]) if rng else None
+    except Exception:
+        top = None
+    for tr in fig.data:
+        if getattr(tr, "type", "") != "scatterpolar" or getattr(tr, "hovertemplate", None):
+            continue
+        try:
+            vals = [float(v) for v in (tr.r or []) if v is not None]
+        except Exception:
+            vals = []
+        tr.hovertemplate = polar_hover(top if top else (max(vals) if vals else 100))
+
+
 def lock_figure(figure):
     try:
         import plotly.graph_objects as go
@@ -19,6 +47,7 @@ def lock_figure(figure):
         fig.update_layout(dragmode=False)
         fig.update_xaxes(fixedrange=True)
         fig.update_yaxes(fixedrange=True)
+        explain_polar(fig)
         return fig
     except Exception:
         return figure

@@ -800,6 +800,7 @@ def _fotmob_compare(pa, na, pb, nb, recorte: str) -> None:
     elif gk_a != gk_b:
         st.caption("⚠️ Um goleiro contra um jogador de linha: só os números em comum fazem sentido.")
     wins = {n1: 0, n2: 0}
+    by_group: dict = {}
     tabs = st.tabs(["📋 Resumo", "🎯 Aproveitamento (%)"] + list(groups) + ["🎭 Funções (estilo FM)"])
     with tabs[-1]:                                       # rodada 27r: encaixe por função tática
         try:
@@ -826,6 +827,9 @@ def _fotmob_compare(pa, na, pb, nb, recorte: str) -> None:
         for r in rows:
             if r["a"] != r["b"]:
                 wins[n1 if (r["a"] > r["b"]) != r["lower_is_better"] else n2] += 1
+                gw = group_weight(g, pa.get("posicao") or pb.get("posicao") or "")
+                by_group.setdefault(g, {n1: 0.0, n2: 0.0})
+                by_group[g][n1 if (r["a"] > r["b"]) != r["lower_is_better"] else n2] += gw
         with tab:
             if rows:
                 duel_bars(rows, n1, n2, f"{g} — {unit}")
@@ -837,10 +841,70 @@ def _fotmob_compare(pa, na, pb, nb, recorte: str) -> None:
             else:
                 st.caption("A fonte não publica esses números para os jogos deles (não é zero).")
     na_, nb_ = A.get("nota_fotmob"), B.get("nota_fotmob")
-    st.markdown(f'<div class="til-card" style="min-height:auto"><div class="label">Placar dos indicadores (FotMob)'
-                + (f" · nota média FotMob {na_} × {nb_}" if na_ and nb_ else "") + '</div>'
-                f'<div class="value" style="font-size:1.6rem"><span style="color:#22D3EE">{n1} {wins[n1]}</span> × '
-                f'<span style="color:#EF4444">{wins[n2]} {n2}</span></div></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="til-card" style="min-height:auto">{compare_verdict(n1, n2, by_group, A, B, pa, pb, unit)}'
+                f'<div style="color:#7C8BA5;font-size:.75rem;margin-top:6px">Indicadores vencidos: {n1} {wins[n1]} × '
+                f'{wins[n2]} {n2}' + (f" · nota média FotMob {na_} × {nb_}" if na_ and nb_ else "") + '</div></div>',
+                unsafe_allow_html=True)
+
+
+_GROUP_W = {   # rodada 28m: peso de cada bloco por família de posição (o que decide a função)
+    "atk": {"⚽ Ataque": 3.0, "🎯 Criação e passe": 2.0, "🏃 Progressão": 1.5, "🛡️ Defesa e duelos": .6, "📡 Físico (só ligas que medem)": .5},
+    "mid": {"⚽ Ataque": 1.2, "🎯 Criação e passe": 3.0, "🏃 Progressão": 2.0, "🛡️ Defesa e duelos": 1.8, "📡 Físico (só ligas que medem)": .5},
+    "def": {"⚽ Ataque": .5, "🎯 Criação e passe": 1.2, "🏃 Progressão": 1.2, "🛡️ Defesa e duelos": 3.0, "📡 Físico (só ligas que medem)": .6},
+}
+
+
+def _family(pos: str) -> str:
+    p = str(pos or "").lower()
+    if any(k in p for k in ("gk", "goleiro", "keeper")):
+        return "gk"
+    if any(k in p for k in ("cb", "zague", "lb", "rb", "lateral", "back", "def", "wb", "ala")):
+        return "def"
+    if any(k in p for k in ("st", "cf", "atac", "centroav", "forward", "winger", "ponta", "lw", "rw", "fw")):
+        return "atk"
+    return "mid"
+
+
+def group_weight(group: str, pos: str) -> float:
+    fam = _family(pos)
+    if fam == "gk":
+        return 1.0
+    return _GROUP_W[fam].get(group, 1.0)
+
+
+def compare_verdict(n1: str, n2: str, by_group: dict, A: dict, B: dict, pa: dict, pb: dict, unit: str) -> str:
+    """Rodada 28m: no lugar do 'placar de indicadores' (que somava gol e falta com o mesmo peso), um VEREDITO de quem é
+    melhor para a função no recorte escolhido — blocos pesados pela posição, com o que cada um faz melhor e a ressalva
+    de amostra."""
+    tot = {n1: 0.0, n2: 0.0}
+    lead_groups = {n1: [], n2: []}
+    for g, w in by_group.items():
+        tot[n1] += w[n1]
+        tot[n2] += w[n2]
+        if abs(w[n1] - w[n2]) > .01:
+            lead_groups[n1 if w[n1] > w[n2] else n2].append(g.split(" ", 1)[-1].lower())
+    s = tot[n1] + tot[n2]
+    if not s:
+        return "<b>Veredito:</b> sem números em comum suficientes para comparar os dois."
+    share = tot[n1] / s
+    pos = pa.get("posicao") or pb.get("posicao") or "função"
+    if abs(share - .5) < .06:
+        head = f"<b>Veredito ({pos}):</b> equilíbrio — nenhum dos dois é claramente melhor nos números {unit}."
+    else:
+        win = n1 if share > .5 else n2
+        head = (f"<b>Veredito ({pos}):</b> <b>{win}</b> é melhor para a função no recorte "
+                f"({max(share, 1 - share) * 100:.0f}% do peso dos indicadores que importam na posição).")
+    det = []
+    for who in (n1, n2):
+        if lead_groups[who]:
+            det.append(f"{who} leva em {', '.join(lead_groups[who][:3])}")
+    mins = [x.get("minutos") or 0 for x in (A, B)]
+    warn = ""
+    if min(mins) < 450:
+        warn = f" ⚠️ Amostra pequena ({min(mins):.0f} min de um deles): leitura provisória."
+    ja, jb = A.get("jogos"), B.get("jogos")
+    base = f" Base: {n1} {ja} jogo(s) · {n2} {jb} jogo(s)."
+    return head + (" " + "; ".join(det) + "." if det else "") + base + warn
 
 
 def role_verdict(xa: dict, xb: dict, n1: str, n2: str, w: dict, dims: dict, role_name: str, ra: dict, rb: dict) -> str:

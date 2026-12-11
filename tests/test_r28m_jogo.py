@@ -178,3 +178,35 @@ def test_rankings_fora_do_menu(monkeypatch):
     assert [p.url_path for p in V.main_menu([P("scout"), P("rankings")])] == ["scout"]
     monkeypatch.setenv("TIL_MOSTRAR_RANKINGS", "1")
     assert len(V.main_menu([P("scout"), P("rankings")])) == 2
+
+
+def test_profundidade_pela_regra_do_usuario():
+    from src.scout.engine import depth_status
+
+    sq = pd.DataFrame([
+        {"papel": "LB", "qualidade": 72, "idade": 28}, {"papel": "LB", "qualidade": 70, "idade": 29},
+        {"papel": "LB", "qualidade": 68, "idade": 31},
+        {"papel": "CB", "qualidade": 75, "idade": 27}, {"papel": "CB", "qualidade": 60, "idade": 19},
+        {"papel": "ST", "qualidade": 78, "idade": 26}, {"papel": "ST", "qualidade": 62, "idade": 20},
+        {"papel": "ST", "qualidade": 58, "idade": 19},
+        {"papel": "GK", "qualidade": 70, "idade": 30},
+    ])
+    lb = depth_status(sq, "LB")
+    assert lb["nivel"] == "profundo" and lb["prefere_jovem"]
+    assert depth_status(sq, "CB")["nivel"] == "raso"
+    assert depth_status(sq, "ST")["nivel"] == "profundo"          # 1 certeza + 2 jovens
+    assert depth_status(sq, "GK")["nivel"] == "carente"
+    assert depth_status(sq, "RB")["nivel"] == "carente" and depth_status(sq, "RB")["opcoes"] == 0
+
+
+def test_club_xi_generic_positions_stay_in_sector():
+    import pandas as pd
+    from src.scout.club_xi import best_xi, fit
+    assert fit("F", "RB") == 0.0 and fit("M", "CB") == 0.0 and fit("D", "CB") > 0.5
+    r = pd.DataFrame([{"nome": "Kaio", "posicao": "F", "papel": "ST", "qualidade": 80},
+                      {"nome": "Gerson", "posicao": "M", "qualidade": 78},
+                      {"nome": "Z1", "posicao": "CB", "qualidade": 70}, {"nome": "Z2", "posicao": "D", "qualidade": 69},
+                      {"nome": "GK", "posicao": "G", "qualidade": 70}])
+    xi = best_xi(r).dropna(subset=["nome"])
+    slot = dict(zip(xi["nome"], xi["slot"]))
+    assert slot["Kaio"] == "ST" and slot["Gerson"] in ("DM", "CM", "AM") and slot["GK"] == "GK"
