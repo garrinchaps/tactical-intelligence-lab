@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (925 testes verdes na rodada 28l).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (950 testes verdes na rodada 28m).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1578,6 +1578,45 @@ Rodada 28l (07/12/2026, 925 testes verdes) — "o site caiu de novo na aba Scout
   `warmup._plan` no site só pré-carrega base + mercado do Scout (Rankings, índice e recentes abrem quando a tela pede).
   Depois: pico 2.122 MB, estável ~1,8 GB, Scout/Rankings/Assistente/Buscar/Escalação/Comparar sem erro.
 - Rankings continuam no menu (a Mesa só permite tirar quando o Assistente tiver paridade).
+
+Rodada 28m (11/12/2026, 950 testes verdes) — lista grande do usuário (reclamações com prints) + tickets P0 da Mesa:
+- Sondagem na base REAL do site sem publicar dado (`scripts/sondagem_dados.py`, opção `sondagem=sim` no
+  `site-diagnostico.yml`; só contagens e nomes). Escalação com Barcelona NÃO caiu no teste (11 s, 1,6 GB).
+- ✅ Jogo: gols da ESPN em todas as grafias (`espn_core.norm_type`: pênalti, gol contra, "Goal - Header"…) — o gol do
+  Barça × City sumia; linha do tempo canônica (`quality.canon_timeline_event`): pênalti com ⚽ e vermelho com 🟥 (era "•"
+  e amarelo); Assistente junta gols de lances + linha do tempo + mapa de chutes (`reasoning.reconcile_goals`) e, com
+  fonte incompleta, diz "registram só N gol(s)… não vou inventar" (era "1 gol: Raphinha 78'" num 2 × 1); "autores dos
+  marcadores" = gols. Mapa de chutes: a irmã com MAIS chutes (`match_center.pick_shot_set`), aviso de mapa incompleto
+  contra o total oficial e "xG não medido" no lugar de 0,00 (Grêmio × Palmeiras).
+- ✅ Pré-jogo: "escancarado" só com ≥ 5 jogos de cada lado; < 3 jogos = "🔎 indício" (`matchups.sample_guard`; Cruzeiro ×
+  Villa Nova com 1 jogo); previsão com 40 jogos pesados pelo tempo (o 12º vale metade, `score_probs.HALF_LIFE`); provável
+  XI pela competição do próximo jogo (60% dos jogos dessa competição nos últimos 150 dias — sub-20 no Mineiro).
+- ✅ Site: Rankings fora do menu (`ai_visibility.main_menu`, `TIL_MOSTRAR_RANKINGS=1` mostra), abertura sem a 2ª tela de
+  carregamento, versão do site visível (arquivo `SITE_VERSION` gravado pelo `site-branch.yml`), `autosync.enabled()`
+  fecha (False) no site mesmo com erro (crítica do ChatGPT), horário de Brasília em todo lugar (`src/ui/brt.py`, UTC−3,
+  00:00 = "horário não confirmado").
+- ✅ Competições: nomes e temporadas unificados (`src/data_hub/comp_names.py`: Champions 2004/05 = UEFA Champions League,
+  "2026/2027" = "2026-27", Brazil Serie A = Brasileirão); tabela com UM jogo por confronto (`competition.league_dedupe` —
+  39 jogos no Brasileirão) e o mesmo time escrito de dois jeitos numa linha; copas em "🏁 Confrontos" (ida e volta somadas,
+  `knockout_ties`), formato liga/mata/misto. Painel do clube = LIGA da temporada inteira com seletor de competição
+  (`team_report.team_competitions/team_ranks(comp, season)`; antes a competição do último jogo). Escudos: id oficial da
+  FotMob antes da cópia local (PSG, Atleti).
+- ✅ Scout: profundidade pela regra do usuário (`engine.depth_status`: profundo = 2 certezas + 1 jovem / 3 certezas / 1 + 2
+  jovens; raso = 2; carente ≤ 1; todos 27+ sem jovem → prefere jovem); jovem com potencial alto vira "aposta"
+  (`attributes.future_score/contract_kind`; Carrizo pot. 89 era "Não recomendado") e "nan" sumiu da ficha; clube vendedor
+  na 2ª divisão +6 na viabilidade; liga do clube pelos PRÓPRIOS jogos quando o país difere (`engine._own_league`: Batioja
+  no Fortaleza FC da Colômbia aparecia na Série B); apelido × nome de registro no mesmo clube com a mesma idade
+  (Pedro Luccas = Pedro Morisco). Valem na próxima fotografia (robô diário refaz).
+- ✅ Comparar: placar de baixo virou VEREDITO por função (`compare.compare_verdict`, pesos por família); radar explica a
+  escala ao passar o mouse (`plot_config.explain_polar`, acabou o "r=100" cru); jogos do atleta = clube mostrado e maior
+  fonte (`search_all.club_games`; Vitinho com 1.336 somava homônimos e fontes); clube × clube com melhor XI por posição
+  REAL (`club_xi.pos_code`: G/D/M/F só no próprio setor — Kaio Jorge na lateral e Gerson na zaga acabaram) e médias de
+  jogo feitas e sofridas (`compare.team_stat_means`, 24 números); encaixe por função em escala esticada (`roles.fit`).
+- ✅ Fontes: subtarefas da ESPN dentro da ESPN e FotMob "🔒 fechada pela fonte" (`health.parent_source/CLOSED_SOURCES`).
+- Não feito / limitação honesta: suspensão por briga e sub-20 em estadual não vêm em fonte aberta (só o vermelho e as
+  escalações); Victor Hugo do Atlético-MG: o universo tem o volante de 22 anos (FotMob) e o zagueiro veterano — o de
+  18 anos não aparece com clube nas fontes; desenho com e sem bola, estudo de escolas táticas e respostas mais profundas do
+  Assistente ficam para a próxima rodada.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

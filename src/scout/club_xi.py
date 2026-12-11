@@ -34,8 +34,37 @@ NEAR = {
 }
 
 
+# rodada 28m: posição GENÉRICA (G/D/M/F da API-Football, "Defender"...) não é posição — antes valia .3 em tudo e o
+# húngaro punha Kaio Jorge na lateral e Gerson na zaga. Genérica só encaixa no próprio setor e sempre abaixo da precisa.
+GENERIC = {"G": {"GK": 1.0}, "D": {"CB": .7, "RB": .65, "LB": .65, "RWB": .6, "LWB": .6},
+           "M": {"DM": .7, "CM": .72, "AM": .68, "RM": .6, "LM": .6},
+           "F": {"ST": .72, "RW": .65, "LW": .65, "AM": .5}}
+WORDS = {"GOALKEEPER": "G", "GOLEIRO": "G", "DEFENDER": "D", "DEFENSOR": "D", "MIDFIELDER": "M", "MEIO-CAMPO": "M",
+         "MEIO CAMPO": "M", "FORWARD": "F", "ATTACKER": "F", "ATACANTE": "F", "CENTRE-BACK": "CB", "CENTER BACK": "CB",
+         "ZAGUEIRO": "CB", "LEFT-BACK": "LB", "LATERAL-ESQUERDO": "LB", "RIGHT-BACK": "RB", "LATERAL-DIREITO": "RB",
+         "DEFENSIVE MIDFIELD": "DM", "VOLANTE": "DM", "CENTRAL MIDFIELD": "CM", "ATTACKING MIDFIELD": "AM",
+         "MEIA": "AM", "LEFT WINGER": "LW", "RIGHT WINGER": "RW", "PONTA-ESQUERDA": "LW", "PONTA-DIREITA": "RW",
+         "CENTRE-FORWARD": "ST", "CENTROAVANTE": "ST", "STRIKER": "ST", "GK": "GK"}
+
+
+def pos_code(row) -> str:
+    """Melhor posição conhecida: a primeira PRECISA entre papel/posição; senão a genérica (G/D/M/F)."""
+    generic = ""
+    for col in ("papel", "posicao", "posicao_principal", "position"):
+        v = str((row.get(col) if hasattr(row, "get") else "") or "").strip().upper()
+        v = WORDS.get(v, v)
+        if v in FAMILY:
+            return v
+        if v in GENERIC and not generic:
+            generic = v
+    return generic
+
+
 def fit(pos: str, slot: str) -> float:
     pos, slot = str(pos or "").upper(), str(slot or "").upper()
+    pos = WORDS.get(pos, pos)
+    if pos in GENERIC:
+        return GENERIC[pos].get(slot, 0.0)
     if pos == slot:
         return 1.0
     if "GK" in (pos, slot):
@@ -43,7 +72,10 @@ def fit(pos: str, slot: str) -> float:
     v = NEAR.get((pos, slot)) or NEAR.get((slot, pos))
     if v:
         return v
-    return .75 if FAMILY.get(pos) == FAMILY.get(slot) else .3
+    if not pos:
+        return .2
+    return .75 if FAMILY.get(pos) == FAMILY.get(slot) else (.15 if {FAMILY.get(pos), FAMILY.get(slot)} & {"DEF", "ST"}
+                                                         and FAMILY.get(pos) != FAMILY.get(slot) else .3)
 
 
 def club_rows(u: pd.DataFrame, club: str) -> pd.DataFrame:
@@ -68,7 +100,7 @@ def best_xi(rows: pd.DataFrame, formation: str = "4-3-3", by: str = "qualidade")
     if r.empty:
         return pd.DataFrame({"slot": slots, "posicao_pt": [SLOT_PT.get(s, s) for s in slots]})
     val = pd.to_numeric(r[by], errors="coerce").to_numpy(float)
-    pos = r["posicao"].fillna("").astype(str).str.upper().tolist()
+    pos = [pos_code(row) for row in r.to_dict("records")]
     M = np.array([[val[i] * fit(pos[i], s) for s in slots] for i in range(len(r))])
     from scipy.optimize import linear_sum_assignment
 

@@ -195,7 +195,33 @@ def contract_score(player: Dict[str, Any], starter: Optional[float] = None) -> O
         v -= 12
     if age is not None and age >= 32:
         v -= 2 * (age - 31)                     # contrato de veterano: valor cai rápido
+    fut = future_score(player, ref)
+    if fut is not None and fut > v:             # rodada 28m: promessa com potencial alto não é "Não recomendado"
+        v = fut
     return float(np.clip(v, 1, 100))
+
+
+def future_score(player: Dict[str, Any], ref: float = 70.0) -> Optional[float]:
+    """Rodada 28m — valor de APOSTA: jovem (≤ 23) cujo potencial passa o titular de hoje. O Maher Carrizo (potencial 89)
+    saía "Não recomendado" porque só se olhava o overall de hoje contra o titular. Potencial = titular → 58;
+    cada ponto acima +2,5; cada ano acima de 19 −1,5; teto 85 (aposta nunca vale mais que reforço pronto)."""
+    age, pot = _num(player.get("idade")), _num(player.get("potencial")) or _num(player.get("potencial_teto"))
+    if age is None or pot is None or age > 23 or pot < ref:
+        return None
+    v = 58 + 2.5 * (pot - ref) - 1.5 * max(0.0, age - 19)
+    real = player.get("realismo")
+    if isinstance(real, dict) and real.get("patamar"):
+        v -= 12
+    return float(np.clip(v, 1, 85))
+
+
+def contract_kind(player: Dict[str, Any], starter: Optional[float] = None) -> str:
+    """"aposta" quando a nota vem do potencial (jovem), "reforço" quando vem do nível de hoje."""
+    ref = starter if starter is not None else 70.0
+    fut = future_score(player, ref)
+    q = _num(player.get("qualidade"))
+    now = None if q is None else 66 + 3.6 * (q - ref)
+    return "aposta" if fut is not None and (now is None or fut > now) else "reforço"
 
 
 def verdict(score: Any) -> Tuple[Optional[int], str]:

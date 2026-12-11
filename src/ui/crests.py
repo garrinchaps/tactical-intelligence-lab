@@ -128,6 +128,12 @@ def _fotmob_id(name: str) -> Optional[int]:
 
 
 def crest_url(name: str, use_local: bool = True) -> str:
+    # rodada 28m: o id oficial da FotMob vem ANTES do cache local — a cópia local antiga (cache_crests) tinha o escudo
+    # errado de alguns clubes (PSG, Atlético de Madrid) e mandava sempre.
+    if not nation_code(name):
+        fid0 = _fotmob_id(name)
+        if fid0:
+            return f"https://images.fotmob.com/image_resources/logo/teamlogo/{fid0}.png"
     if use_local:
         loc = _local(name)
         if loc:

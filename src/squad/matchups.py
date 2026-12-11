@@ -621,6 +621,30 @@ def _identity_memo(db, names, n: int = 15) -> Dict[str, Any]:
     return _ID_MEMO[key]
 
 
+MIN_GAMES_HOT = 5      # rodada 28m: "escancarado" só com 5+ jogos medidos de CADA time
+MIN_GAMES_CLAIM = 3    # abaixo disso a leitura é só um indício
+
+
+def sample_guard(items: List[Dict[str, Any]], n_me: int, n_rv: int) -> List[Dict[str, Any]]:
+    """Rodada 28m: o Cruzeiro × Villa Nova tinha 1 jogo e dizia "escancarado". Com amostra pequena o nível desce
+    (escancarado → claro → indício) e a base diz quantos jogos sustentam a leitura."""
+    n = min(int(n_me or 0), int(n_rv or 0))
+    out = []
+    for f in items or []:
+        f = dict(f)
+        if n < MIN_GAMES_CLAIM:
+            f["nivel"] = "indicio"
+        elif n < MIN_GAMES_HOT and f.get("nivel") == "escancarado":
+            f["nivel"] = "claro"
+        if n < MIN_GAMES_HOT:
+            aviso = (f"amostra pequena: {n_me} jogo(s) medidos do nosso time e {n_rv} do rival — hipótese a conferir, "
+                     f"não padrão")
+            f["base"] = (str(f.get("base") or "") + (" · " if f.get("base") else "") + aviso)
+            f["amostra_pequena"] = True
+        out.append(f)
+    return out
+
+
 def analyze(db, me: str, rival: str, my_names, rv_names, my_xi, rv_xi, formation: str = "",
             rival_formation: str = "") -> Dict[str, Any]:
     ref = reference(db)
@@ -656,8 +680,11 @@ def analyze(db, me: str, rival: str, my_names, rv_names, my_xi, rv_xi, formation
     protect = _diverse(team_protect[:2] + combos["proteger"] + protect + team_protect[2:])
     style = style_findings(db, my_names, rv_names, me, rival)
     style += [x for x in shots["proteger"]]
+    n_me = int(ms["jogos"].max()) if not ms.empty and "jogos" in ms else 0
+    n_rv = int(rs["jogos"].max()) if not rs.empty and "jogos" in rs else 0
+    force, protect, style = (sample_guard(x, n_me, n_rv) for x in (force, protect, style))
     return {"forcar": force, "proteger": protect, "estilo": [s for s in style if s["tipo"] == "estilo"],
-            "evitar": [s for s in style if s["tipo"] == "estilo_contra"],
+            "evitar": [s for s in style if s["tipo"] == "estilo_contra"], "amostra": {"nosso": n_me, "rival": n_rv},
             "base": (f"régua: {len(ref)} jogadores com ≥ 450 min nos últimos 12 meses" if not ref.empty
                      else "sem régua de jogadores ainda (precisa de jogos com números por jogador)"),
             "sem_numeros": not (len(ms) and len(rs))}

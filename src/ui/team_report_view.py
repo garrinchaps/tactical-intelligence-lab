@@ -23,7 +23,7 @@ def _data(names: tuple, version: str) -> Dict[str, Any]:
     r = TR.report(db, list(names), 20)
     rk = r.get("ranks") or {}
     if "tabela" in rk:
-        rk["tabela"] = rk["tabela"].head(30)
+        rk["tabela"] = rk["tabela"].head(40)
     try:
         from src.squad.matchday import roster
 
@@ -32,6 +32,17 @@ def _data(names: tuple, version: str) -> Dict[str, Any]:
         ro = pd.DataFrame()
     r["elenco"] = ro
     return r
+
+
+@st.cache_data(show_spinner=False, ttl=6 * 3600, max_entries=64)
+def _ranks(names: tuple, version: str, comp: str, season: str) -> Dict[str, Any]:
+    from src.analytics import team_report as TR
+    from src.ui.context import get_service
+
+    rk = TR.team_ranks(get_service().db, list(names), comp, season)
+    if "tabela" in rk:
+        rk["tabela"] = rk["tabela"].head(40)
+    return rk
 
 
 def _youth_star(names: Sequence[str]) -> Optional[Dict[str, Any]]:
@@ -155,6 +166,12 @@ def render_dashboard(team: str, names: Sequence[str], version: str, key: str) ->
     with st.spinner("Montando o painel do clube…"):
         d = _data(tuple(names), version)
     rk, cal, pl = d.get("ranks") or {}, d.get("calendario") or {}, d.get("jogadores") or {}
+    comps = rk.get("competicoes") or []
+    if len(comps) > 1:                       # rodada 28m: escolher a competição (liga por padrão)
+        labels = [f"{c['competicao']} · {c['temporada']} ({c['jogos']} jogos)" for c in comps]
+        i = st.selectbox("Competição", range(len(comps)), format_func=lambda k: labels[k], key=f"{key}_comp")
+        if i:
+            rk = _ranks(tuple(names), version, comps[i]["competicao"], str(comps[i]["temporada"]))
     a, b, c = st.columns([1.15, 1.25, 1.0])
     with a:
         fm.panel(f"Classificação · {rk.get('competicao', '—')}", fm.CYAN, str(rk.get("temporada") or ""))
@@ -164,7 +181,7 @@ def render_dashboard(team: str, names: Sequence[str], version: str, key: str) ->
             rows = "".join(
                 f'<tr style="{"background:#0E3B2E;font-weight:800" if (r.time in mine or r["#"] == rk.get("posicao")) else ""}">'
                 f'<td>{r["#"]}</td><td>{fm._e(r.time)}</td><td>{r.J}</td><td>{r.V}</td><td>{r.E}</td><td>{r.D}</td>'
-                f'<td>{r.SG:+d}</td><td><b>{r.P}</b></td></tr>' for _, r in tab.head(20).iterrows())
+                f'<td>{r.SG:+d}</td><td><b>{r.P}</b></td></tr>' for _, r in tab.head(40).iterrows())
             st.markdown('<table class="fm-facts"><thead><tr><th>#</th><th>Equipe</th><th>J</th><th>V</th><th>E</th><th>D</th>'
                         f'<th>SG</th><th>PTS</th></tr></thead><tbody>{rows}</tbody></table>', unsafe_allow_html=True)
         else:
@@ -176,8 +193,10 @@ def render_dashboard(team: str, names: Sequence[str], version: str, key: str) ->
         for r in (cal.get("resultados") or [])[::-1]:
             items.append((dot.get(r["resultado"], "•"), f"{r['data'][8:10]}/{r['data'][5:7]} · {r['local']} · {r['adversario']}  {r['placar']}"))
             subs.append(r["competicao"])
+        from src.ui.brt import to_brt
+
         for r in cal.get("proximos") or []:
-            items.append(("📅", f"{r['data'][8:10]}/{r['data'][5:7]} {r['data'][11:16]} · {r['local']} · {r['adversario']}"))
+            items.append(("📅", f"{to_brt(r['data'], short=True)} · {r['local']} · {r['adversario']}"))
             subs.append(r["competicao"])
         fm.icon_list(items, "neutral", sub_items=subs)
         nxt = (cal.get("proximos") or [None])[0]
@@ -187,7 +206,7 @@ def render_dashboard(team: str, names: Sequence[str], version: str, key: str) ->
             fm.panel("Próximo jogo", fm.CYAN, nxt["competicao"])
             st.markdown(f'<div class="fm-verdict" style="border-color:#1E2A44;background:#0F1626"><div class="t" style="font-size:1.15rem">'
                         f'{fm._e(team if nxt["local"] == "C" else nxt["adversario"])} × {fm._e(nxt["adversario"] if nxt["local"] == "C" else team)}'
-                        f'<br><small style="color:#94A3B8">{fm._e(nxt["data"])} (UTC)</small></div></div>', unsafe_allow_html=True)
+                        f'<br><small style="color:#94A3B8">{fm._e(to_brt(nxt["data"]))}</small></div></div>', unsafe_allow_html=True)
             if len(inj):
                 fm.icon_list([("🩹", f"{r.get('name') or r.get('nome')} — {r['lesao']}") for _, r in inj.head(5).iterrows()],
                              "con", f"Notícias da equipe — {team}")

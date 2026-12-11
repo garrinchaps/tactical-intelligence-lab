@@ -13,12 +13,57 @@ from src.ui.names import pt
 PAGE = 25
 
 
+import re as _re
+
+# rodada 28m (TIL-COMP-003): copas eliminatórias não têm tabela de pontos — mostram os confrontos
+_KNOCKOUT = _re.compile(r"(copa do brasil|copa del rey|fa cup|efl cup|carabao|league cup|dfb.?pokal|coupe de france|"
+                        r"coppa italia|taca de portugal|ta[cç]a da liga|supercopa|super cup|supercoppa|supercup|recopa|"
+                        r"community shield|copa argentina|knvb|beker|copa de la liga|copa chile|copa colombia|"
+                        r"us open cup|emperor|trof[eé]u)", _re.I)
+_MIXED = _re.compile(r"(champions|libertadores|sudamericana|sul.?americana|europa league|conference league|"
+                     r"club world|mundial de clubes|world cup|copa do mundo|euro|copa am[eé]rica|nations)", _re.I)
+
+
+def comp_format(name: str) -> str:
+    """'liga' (pontos corridos), 'mata' (só mata-mata) ou 'misto' (fase de liga/grupos + mata-mata)."""
+    n = str(name or "")
+    if _KNOCKOUT.search(n):
+        return "mata"
+    if _MIXED.search(n):
+        return "misto"
+    return "liga"
+
+
+def league_dedupe(m: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 28m (TIL-TABLE-001): em pontos corridos cada mandante × visitante acontece UMA vez por temporada. A mesma
+    partida vinda de duas fontes com datas/nomes diferentes (open-matchday × ESPN) dava 39 jogos no Brasileirão.
+    Fica a versão mais rica (lances > estatísticas > placar), depois a mais recente."""
+    if m is None or m.empty:
+        return m
+    from src.ui.pages.search_all import LEVEL_ORDER, _team_canon
+
+    canon = _team_canon()
+    d = m.assign(_h=[canon(x) for x in m["home_team_name"]], _a=[canon(x) for x in m["away_team_name"]],
+                 _lv=m["data_level"].map(LEVEL_ORDER).fillna(9))
+    d = d.sort_values(["_lv", "match_date"], ascending=[True, False])
+    return d.drop_duplicates(["_h", "_a"]).drop(columns=["_h", "_a", "_lv"])
+
+
 def standings(m: pd.DataFrame) -> pd.DataFrame:
-    """Tabela de pontos (3/1/0) a partir dos placares; uma linha por partida já deduplicada."""
+    """Tabela de pontos (3/1/0) a partir dos placares; uma linha por partida já deduplicada. O mesmo clube escrito de
+    jeitos diferentes pelas fontes vira UMA linha (nome mais frequente)."""
+    from src.ui.pages.search_all import _team_canon
+
+    canon = _team_canon()
+    names: dict = {}
+    for x in list(m["home_team_name"]) + list(m["away_team_name"]):
+        names.setdefault(canon(x), {}).setdefault(x, 0)
+        names[canon(x)][x] += 1
+    show = {k: max(v.items(), key=lambda kv: kv[1])[0] for k, v in names.items()}
     rows = []
     for r in m.dropna(subset=["home_score", "away_score"]).itertuples():
         hs, as_ = int(r.home_score), int(r.away_score)
-        for team, gf, ga in ((r.home_team_name, hs, as_), (r.away_team_name, as_, hs)):
+        for team, gf, ga in ((show[canon(r.home_team_name)], hs, as_), (show[canon(r.away_team_name)], as_, hs)):
             rows.append({"time": team, "J": 1, "V": int(gf > ga), "E": int(gf == ga), "D": int(gf < ga), "GP": gf, "GC": ga})
     if not rows:
         return pd.DataFrame(columns=["time", "P", "J", "V", "E", "D", "GP", "GC", "SG"])
@@ -75,6 +120,44 @@ def standings_html(tab: pd.DataFrame, m: pd.DataFrame) -> str:
             f"<table style='width:100%;border-collapse:collapse;font-size:.92rem'>{head}{''.join(rows)}</table></div>{legend}")
 
 
+def knockout_ties(m: pd.DataFrame) -> list:
+    """Confrontos do mata-mata: ida e volta somadas (mesmos dois times na mesma temporada). Sem pênaltis na fonte, o
+    agregado empatado fica 'decidido nos pênaltis ou fora da base'."""
+    from src.ui.pages.search_all import _team_canon
+
+    canon = _team_canon()
+    ties: dict = {}
+    for r in m.dropna(subset=["home_score", "away_score"]).sort_values("match_date").itertuples():
+        key = tuple(sorted((canon(r.home_team_name), canon(r.away_team_name))))
+        t = ties.setdefault(key, {"times": [r.home_team_name, r.away_team_name], "jogos": [], "gols": {}, "fase": "",
+                                  "data": str(r.match_date)[:10]})
+        t["jogos"].append(f"{str(r.match_date)[:10]}: {r.home_team_name} {int(r.home_score)} x {int(r.away_score)} {r.away_team_name}")
+        for tm, g in ((r.home_team_name, r.home_score), (r.away_team_name, r.away_score)):
+            t["gols"][canon(tm)] = t["gols"].get(canon(tm), 0) + int(g)
+        t["fase"] = str(getattr(r, "round_name", "") or t["fase"] or "")
+    out = []
+    for key, t in ties.items():
+        a, b = t["times"]
+        ga, gb = t["gols"].get(canon(a), 0), t["gols"].get(canon(b), 0)
+        win = a if ga > gb else b if gb > ga else None
+        out.append({**t, "agregado": f"{a} {ga} x {gb} {b}", "classificado": win})
+    return sorted(out, key=lambda x: x["data"], reverse=True)
+
+
+def knockout_view(m: pd.DataFrame) -> None:
+    ties = knockout_ties(m)
+    if not ties:
+        empty_state("Sem placares dos confrontos", icon="🏁")
+        return
+    st.caption("Copa eliminatória: não existe tabela de pontos. Cada confronto soma ida e volta (quando houver). "
+               "Empate no agregado = decidido nos pênaltis ou o placar dos pênaltis não está na base.")
+    for t in ties:
+        winner = (f"✅ classificado: **{t['classificado']}**" if t["classificado"]
+                  else "⚖️ empate no agregado (pênaltis/fora da base)")
+        st.markdown(f"**{t['fase'] or 'Confronto'}** · {t['agregado']} — {winner}  \n"
+                    + "  \n".join(f"<small>{j}</small>" for j in t["jogos"]), unsafe_allow_html=True)
+
+
 def render(_ctx=None) -> None:
     from src.ui.context import cached_catalog
     from src.ui.pages.search_all import one_per_game
@@ -84,10 +167,19 @@ def render(_ctx=None) -> None:
     if not name:
         empty_state("Nenhuma competição escolhida", "Use o 🔎 Buscar e clique na competição.", "🏆")
         return
-    allm = cached_catalog("competition_name = ?", (name,), include_score_only=True)
+    # rodada 28m (TIL-COMP-002): todos os nomes da mesma competição ("Champions League 2004/05" × "UEFA Champions League")
+    from src.data_hub.comp_names import same_competition, season_key
+
+    try:
+        cat = cached_catalog(include_score_only=True)
+        names = same_competition(cat["competition_name"].dropna().unique(), name) or [name]
+        allm = cat[cat["competition_name"].isin(names)].copy()
+    except Exception:
+        allm = cached_catalog("competition_name = ?", (name,), include_score_only=True)
     if allm.empty:
         empty_state("Competição sem jogos na base", icon="🏆")
         return
+    allm["season_name"] = allm["season_name"].map(season_key)
     seasons = sorted(allm["season_name"].dropna().astype(str).unique(), reverse=True)
     want = nav.param("season")
     st.markdown(f"## 🏆 {name}")
@@ -99,7 +191,7 @@ def render(_ctx=None) -> None:
     k[1].metric("Com todos os lances (✅)", int((allm["data_level"] == "EVENTS").sum()))
     k[2].metric("Com estatísticas (📊)", int((allm["data_level"] == "BOXSCORE").sum()))
     k[3].metric("Times", len(set(allm["home_team_name"]) | set(allm["away_team_name"])))
-    t1, t2 = st.tabs(["🗓️ Jogos com dados", "📋 Classificação"])
+    t1, t2 = st.tabs(["🗓️ Jogos com dados", "🏁 Confrontos" if comp_format(name) == "mata" else "📋 Classificação"])
     with t1:
         if rich.empty:
             empty_state("Nesta temporada só há placares", "Nenhuma fonte aberta traz estatísticas ou lances destes jogos.", "🗓️")
@@ -119,7 +211,14 @@ def render(_ctx=None) -> None:
                 st.session_state[pk] = shown + PAGE
                 st.rerun()
     with t2:
-        tab = standings(allm)
+        fmt = comp_format(name)
+        if fmt == "mata":
+            knockout_view(allm)
+            return
+        tab = standings(league_dedupe(allm) if fmt == "liga" else allm)
+        if fmt == "misto":
+            st.caption("Competição com fase de liga/grupos e mata-mata: a tabela abaixo soma TODOS os jogos da temporada; "
+                       "os confrontos eliminatórios estão logo depois.")
         if tab.empty:
             empty_state("Sem placares para montar a tabela", icon="📋")
         else:

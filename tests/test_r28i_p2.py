@@ -21,7 +21,8 @@ def test_contexto_do_jogo_e_sem_rival_generico():
     a = {"jogos": [1] * 12, "dias_desde_ultima_escalacao": 4, "fonte_elenco": "FotMob"}
     b = {"jogos": [1] * 9, "dias_desde_ultima_escalacao": 6, "fonte_elenco": "ESPN"}
     txt = " ".join(MV.fixture_context("Cruzeiro", "Atlético-MG", f, a, b))
-    assert "Atlético-MG" in txt and "2026-12-10" in txt and "21:30" in txt and "Brasileirão" in txt
+    # rodada 28m: horário de Brasília (21:30 UTC = 18:30) e data no formato brasileiro
+    assert "Atlético-MG" in txt and "10/12/2026" in txt and "18:30 (Brasília)" in txt and "Brasileirão" in txt
     assert "12 jogo(s)" in txt and "9 jogo(s)" in txt and "FotMob" in txt
     assert "hipotético" in " ".join(MV.fixture_context("Cruzeiro", "Bahia", None, a, b))
     assert "Sem adversário" in MV.fixture_context("Cruzeiro", "Cruzeiro", f, a, b)[0]

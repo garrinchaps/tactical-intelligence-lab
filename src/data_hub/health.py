@@ -38,7 +38,10 @@ def source_health(db, now: Optional[datetime] = None) -> pd.DataFrame:
                                     params=(now.date().isoformat(),))
         except Exception:
             use = pd.DataFrame(columns=["source", "requests"])
-    sources = sorted(set(runs["source"]) | set(lv["source"].dropna()))
+    # rodada 28m: subtarefas (espn_resumos, espn_narracao, espn_detalhes, espn_elencos, fotmob_jogos…) entram na FONTE
+    # delas — antes cada uma aparecia sozinha e as semanais ficavam "desatualizadas" com a ESPN funcionando.
+    runs = runs.assign(source=runs["source"].map(parent_source))
+    sources = sorted(set(runs["source"]) | set(lv["source"].dropna().map(parent_source)))
     rows = []
     for s in sources:
         r = runs[runs["source"] == s]
@@ -50,6 +53,8 @@ def source_health(db, now: Optional[datetime] = None) -> pd.DataFrame:
         st = (last["status"] if last is not None else None) or ""
         if s == "simulated":
             status = "🧪 exemplos internos (fora das análises reais)"
+        elif s in CLOSED_SOURCES:
+            status = CLOSED_SOURCES[s]
         elif last is None:
             status = "— nunca sincronizada"
         elif st == "DESATIVADA":
@@ -60,7 +65,7 @@ def source_health(db, now: Optional[datetime] = None) -> pd.DataFrame:
             status = "🕒 desatualizada"
         else:
             status = "⚠️ com falhas"
-        l = lv[lv["source"] == s].set_index("data_level")["n"]
+        l = lv[lv["source"].map(parent_source) == s].groupby("data_level")["n"].sum()
         used = int(use.loc[use["source"] == s, "requests"].sum()) if not use.empty else 0
         quota = QUOTAS.get(s)
         errs = r[~r["status"].isin(["OK", "DESATIVADA"])].head(1)
@@ -72,6 +77,20 @@ def source_health(db, now: Optional[datetime] = None) -> pd.DataFrame:
                      "sucessos (últimas 10)": f"{ok_recent}/{min(len(r), 10)}" if not r.empty else "—",
                      "erro mais recente": _err_text(errs, st)})
     return pd.DataFrame(rows)
+
+
+CLOSED_SOURCES = {"fotmob": "🔒 fechada pela fonte (API recusa pedidos desde 12/2026; os dados já baixados continuam)",
+                  "understat": "🔒 site fora do ar (os dados já baixados continuam)"}
+_PARENTS = ("espn", "fotmob", "transfermarkt", "openplay", "statsbomb", "wikidata")
+
+
+def parent_source(name) -> str:
+    """'espn_resumos' → 'espn'; 'fotmob_tudo' → 'fotmob'; o resto fica igual."""
+    s = str(name or "")
+    for p in _PARENTS:
+        if s == p or s.startswith(p + "_"):
+            return p
+    return s
 
 
 # rodada 19: fonte das PARTIDAS → tarefas de sincronização que as gravam

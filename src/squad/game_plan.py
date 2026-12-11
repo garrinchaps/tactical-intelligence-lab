@@ -70,7 +70,7 @@ def plan_text(team: str, rival: str, mu: Dict[str, Any], fm: str = "", fr: str =
     avoid = list(mu.get("evitar") or [])
     if not (att or sty or prot or avoid):
         return None
-    w = {"escancarado": 2.0, "claro": 1.0}
+    w = {"escancarado": 2.0, "claro": 1.0, "indicio": 0.4}
     by_side: Dict[str, float] = {}
     for x in att:
         by_side[_side(x.get("papel_atacante"))] = by_side.get(_side(x.get("papel_atacante")), 0) + w.get(

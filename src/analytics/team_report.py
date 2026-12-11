@@ -294,28 +294,59 @@ def results_and_fixtures(db, names: Sequence[str], n: int = 4) -> Dict[str, Any]
     return {"resultados": res, "proximos": nxt}
 
 
-def team_ranks(db, names: Sequence[str]) -> Dict[str, Any]:
-    """Gols marcados/sofridos e pontos na competição/temporada mais recente do time, com a colocação."""
-    from src.ui.context import get_service  # noqa: F401 (import tardio só para garantir o catálogo em memória)
-    from src.ui.pages.competition import standings
+def team_competitions(cat: pd.DataFrame, names: Sequence[str], days: int = 400) -> List[Dict[str, Any]]:
+    """Rodada 28m: competições do time no último ano (nome canônico, temporada, jogos e formato), a LIGA primeiro."""
+    from src.data_hub.comp_names import comp_key, season_key
+    from src.ui.pages.competition import comp_format
 
-    cat = db.catalog_memo(db.stable_version())
     mine = cat[(cat["home_team_name"].isin(names) | cat["away_team_name"].isin(names)) & cat["home_score"].notna()]
     if mine.empty:
+        return []
+    last = pd.to_datetime(mine["match_date"], errors="coerce").max()
+    mine = mine[pd.to_datetime(mine["match_date"], errors="coerce") >= last - pd.Timedelta(days=days)]
+    out: Dict[tuple, Dict[str, Any]] = {}
+    for r in mine.sort_values("match_date", ascending=False).itertuples():
+        k = (comp_key(r.competition_name), season_key(r.season_name))
+        d = out.setdefault(k, {"competicao": r.competition_name, "temporada": r.season_name, "jogos": 0,
+                               "ultimo": str(r.match_date)[:10], "formato": comp_format(r.competition_name)})
+        d["jogos"] += 1
+    rank = {"liga": 0, "misto": 1, "mata": 2}
+    return sorted(out.values(), key=lambda d: (rank.get(d["formato"], 3), -d["jogos"], d["ultimo"][::-1]))
+
+
+def team_ranks(db, names: Sequence[str], comp: Optional[str] = None, season: Optional[str] = None) -> Dict[str, Any]:
+    """Gols marcados/sofridos e pontos na competição/temporada do time, com a colocação. Rodada 28m: por padrão a LIGA
+    do time na temporada atual (antes era a competição do ÚLTIMO jogo — uma copa ou o estadual), a temporada INTEIRA de
+    todas as grafias do nome da competição e uma partida por confronto (`league_dedupe`)."""
+    from src.data_hub.comp_names import comp_key, season_key
+    from src.ui.context import get_service  # noqa: F401 (import tardio só para garantir o catálogo em memória)
+    from src.ui.pages.competition import comp_format, league_dedupe, standings
+
+    cat = db.catalog_memo(db.stable_version())
+    comps = team_competitions(cat, names)
+    if not comps:
         return {}
-    last = mine.sort_values("match_date", ascending=False).iloc[0]
-    comp, season = last["competition_name"], last["season_name"]
-    m = cat[(cat["competition_name"] == comp) & (cat["season_name"] == season) & cat["home_score"].notna()]
-    m = m.sort_values("match_date", ascending=False).head(1200)        # uma temporada tem no máximo ~400 jogos
+    pick = None
+    if comp:
+        pick = next((c for c in comps if comp_key(c["competicao"]) == comp_key(comp)
+                     and (season is None or season_key(c["temporada"]) == season_key(season))), None)
+    pick = pick or comps[0]
+    comp, season = pick["competicao"], pick["temporada"]
+    ck, sk = comp_key(comp), season_key(season)
+    mask = cat["home_score"].notna() & (cat["competition_name"].map(comp_key) == ck) & \
+        (cat["season_name"].map(season_key) == sk)
+    m = cat[mask].sort_values("match_date", ascending=False).head(1500)
     m = unify_names(m)
+    if comp_format(comp) == "liga":
+        m = league_dedupe(m)
     rep = m.attrs.get("rep", {})
     t = standings(m)
     if t.empty:
-        return {}
+        return {"competicoes": comps}
     mine_names = set(names) | {m_.get(n, n) for m_ in (rep,) for n in names}
     row = t[t["time"].isin(mine_names)]
     if row.empty:
-        return {}
+        return {"competicoes": comps}
     r = row.iloc[0]
     n_t = len(t)
     jj = t["J"].replace(0, np.nan)
@@ -323,10 +354,10 @@ def team_ranks(db, names: Sequence[str]) -> Dict[str, Any]:
     gc_rank = 1 + int(((t["GC"] / jj) < r["GC"] / max(r["J"], 1)).sum())
     def lab(k):
         return "Melhor" if k == 1 else "Pior" if k == n_t else f"{k}º melhor"
-    hist = position_history(m, set(names) | {m.attrs.get("rep", {}).get(x, x) for x in names})
+    hist = position_history(m, set(names) | {rep.get(x, x) for x in names}) if comp_format(comp) == "liga" else []
     return {"historico_posicao": hist, "competicao": comp, "temporada": season, "posicao": int(r["#"]), "times": n_t, "pontos": int(r["P"]),
             "jogos": int(r["J"]), "gols_pro": int(r["GP"]), "gols_pro_rank": lab(gp_rank), "gols_contra": int(r["GC"]),
-            "gols_contra_rank": lab(gc_rank), "tabela": t}
+            "gols_contra_rank": lab(gc_rank), "tabela": t, "competicoes": comps, "formato": comp_format(comp)}
 
 
 def main_competition(db, names: Sequence[str], days: int = 400) -> str:

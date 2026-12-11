@@ -12,7 +12,8 @@ import numpy as np
 import pandas as pd
 from typing import Any, Dict, List, Optional
 
-LEVEL = {"escancarado": ("#F59E0B", "🔥 ESCANCARADO"), "claro": ("#22D3EE", "✅ CLARO")}
+LEVEL = {"escancarado": ("#F59E0B", "🔥 ESCANCARADO"), "claro": ("#22D3EE", "✅ CLARO"),
+         "indicio": ("#94A3B8", "🔎 INDÍCIO (pouca amostra)")}
 
 
 def hero(team: str, rival: str, when: str = "", comp: str = "", status: str = "", team_home: Optional[bool] = True) -> str:
@@ -48,8 +49,9 @@ def fixture_context(team: str, rival: str, fixture: Optional[Dict[str, Any]], mi
         return ["Sem adversário definido: escolha o próximo jogo ou um rival para o jogo hipotético."]
     out = [f"**Adversário:** {rv}"]
     if fixture:
-        k = str(fixture.get("kickoff") or "")
-        out.append(f"**Data:** {k[:10]}" + (f" às {k[11:16]}" if len(k) >= 16 else ""))
+        from src.ui.brt import to_brt
+
+        out.append(f"**Data:** {to_brt(fixture.get('kickoff'))}")
         if fixture.get("competition"):
             out.append(f"**Competição:** {fixture['competition']}")
         src = fixture.get("source") or fixture.get("fonte")

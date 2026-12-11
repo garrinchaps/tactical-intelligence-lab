@@ -520,8 +520,12 @@ def _style_tab(name: str, names: List[str]) -> None:
     fx = d.get("proximos")
     if fx is not None and not fx.empty:
         st.markdown("#### 📅 Próximos jogos (ESPN/FotMob)")
-        comparison_table(fx[["kickoff", "home", "away", "competition"]].rename(columns={
-            "kickoff": "Início (UTC)", "home": "Mandante", "away": "Visitante", "competition": "Competição"}))
+        from src.ui.brt import to_brt
+
+        _fx = fx[["kickoff", "home", "away", "competition"]].copy()
+        _fx["kickoff"] = _fx["kickoff"].map(to_brt)
+        comparison_table(_fx.rename(columns={
+            "kickoff": "Início (Brasília)", "home": "Mandante", "away": "Visitante", "competition": "Competição"}))
         f0 = fx.iloc[0]
         rival = f0["away"] if f0["home"] in names else f0["home"]
         if st.button(f"🔎 Analisar o próximo jogo ({f0['home']} x {f0['away']})", type="primary", key=f"club_next_{name}"):
