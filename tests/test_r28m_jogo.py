@@ -306,3 +306,9 @@ def test_merge_identity_nickname_same_club_same_age():
     out = merge_identity_gaps(u)
     assert len(out) == 2 and "Pedro Morisco" not in set(out["nome"])
     assert out.loc[out["nome"] == "Pedro Luccas", "valor_mercado_eur"].iloc[0] == 3e6
+
+
+def test_health_groups_subtasks_and_closed_fotmob():
+    from src.data_hub.health import parent_source, CLOSED_SOURCES
+    assert parent_source("espn_resumos") == "espn" and parent_source("fotmob_tudo") == "fotmob"
+    assert parent_source("espnx") == "espnx" and "fotmob" in CLOSED_SOURCES
