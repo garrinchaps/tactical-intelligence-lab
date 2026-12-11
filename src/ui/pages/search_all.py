@@ -256,7 +256,26 @@ def find_players(q: str, version: str, n: int = 8) -> pd.DataFrame:
         g["clube"] = cur2
     except Exception:
         pass
+    g["jogos"] = [club_games(hit, c, cl) for c, cl in zip(g["core"], g["clube"])]
     return g
+
+
+def club_games(hit: pd.DataFrame, person: str, club: str) -> int:
+    """Rodada 28m: jogos de UM atleta — antes somava todas as fontes (o mesmo jogo 2–3 vezes) e todos os homônimos
+    com o mesmo núcleo de nome (o "Vitinho" chegava a 1.336 jogos). Agora: só as linhas do clube mostrado e, entre as
+    fontes, a que tem mais jogos (nunca a soma). Sem linha do clube: a maior fonte de um único clube."""
+    from src.data_lake.ids import team_core
+
+    h = hit[(hit["pessoa"] if "pessoa" in hit else hit["core"]) == person]
+    h = h[h["fonte"] != "Transfermarkt"] if "fonte" in h else h
+    if h.empty:
+        return 0
+    cc = team_core(str(club or ""))
+    mine = h[[team_core(str(x or "")) == cc for x in h["clube"]]] if cc else h.iloc[0:0]
+    if not mine.empty:
+        return int(pd.to_numeric(mine["jogos"], errors="coerce").fillna(0).groupby(mine["fonte"]).sum().max())
+    per = pd.to_numeric(h["jogos"], errors="coerce").fillna(0)
+    return int(per.groupby([h["fonte"], h["clube"].astype(str)]).sum().max())
 
 
 def find_matches(q: str) -> pd.DataFrame:

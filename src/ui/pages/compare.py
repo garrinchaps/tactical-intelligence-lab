@@ -554,7 +554,7 @@ def _player_pick(label: str, key: str):
             o["clube"] = cur
     r = st.selectbox("Escolha", opts, key=f"{key}_pick", label_visibility="collapsed",
                      format_func=lambda x: f"{x['nome']}" + (f" · {x['clube']}" if x.get("clube") else "")
-                     + (f" · {int(x['jogos'])} jogos indexados" if pd.notna(x.get("jogos")) and x.get("jogos") else ""))
+                     + (f" · {int(x['jogos'])} jogos pelo clube" if pd.notna(x.get("jogos")) and x.get("jogos") else ""))
     idx = player_index(version)
     names = idx.loc[(idx["pessoa"] == r["core"]) & (idx["fonte"].str.startswith("eventos")), "nome"].unique().tolist()
     return r, names

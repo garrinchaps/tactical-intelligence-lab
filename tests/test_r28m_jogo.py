@@ -210,3 +210,31 @@ def test_club_xi_generic_positions_stay_in_sector():
     xi = best_xi(r).dropna(subset=["nome"])
     slot = dict(zip(xi["nome"], xi["slot"]))
     assert slot["Kaio"] == "ST" and slot["Gerson"] in ("DM", "CM", "AM") and slot["GK"] == "GK"
+
+
+def test_club_games_no_homonym_sum():
+    import pandas as pd
+    from src.ui.pages.search_all import club_games
+    hit = pd.DataFrame([
+        {"pessoa": "vitinho", "clube": "Botafogo", "fonte": "fotmob", "jogos": 60},
+        {"pessoa": "vitinho", "clube": "Botafogo", "fonte": "espn", "jogos": 55},
+        {"pessoa": "vitinho", "clube": "Burnley", "fonte": "fotmob", "jogos": 40},
+        {"pessoa": "vitinho", "clube": "Ituano", "fonte": "fotmob", "jogos": 900}])
+    assert club_games(hit, "vitinho", "Botafogo") == 60
+
+
+def test_young_high_potential_not_rejected():
+    from src.scout import attributes as AT
+    p = {"qualidade": 64, "potencial": 89, "idade": 19}
+    v, txt = AT.verdict(AT.contract_score(p, 80))
+    assert v >= 70 and txt != "Não recomendado"
+    assert AT.contract_kind(p, 80) == "aposta"
+    from src.ui.player_fm import _txt
+    assert _txt(float("nan")) == "" and _txt("nan") == ""
+
+
+def test_pick_shot_set_most_complete():
+    import pandas as pd
+    from src.ui.pages.match_center import pick_shot_set
+    sh = pd.DataFrame({"match_id": [1, 1, 2, 2, 2, 2], "xg": [None, None, .1, .2, .3, .05]})
+    assert set(pick_shot_set(sh)["match_id"]) == {2}

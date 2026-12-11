@@ -221,6 +221,34 @@ OUT_PT = {"Goal": "gol", "AttemptSaved": "defendida", "Saved": "defendida", "Mis
           "Post": "trave", "Blocked": "bloqueada"}
 
 
+def pick_shot_set(sh: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 28m: entre as versões da MESMA partida (irmãs de outras fontes), fica o mapa mais completo — mais chutes,
+    com xG medido como desempate. Antes valia a primeira linha (no Grêmio × Palmeiras, 1 chute por time e xG 0,00
+    contra 9 × 15 nas estatísticas)."""
+    if sh.empty or "match_id" not in sh:
+        return sh
+    xg = pd.to_numeric(sh.get("xg"), errors="coerce")
+    score = sh.assign(_x=xg.notna()).groupby("match_id").agg(n=("match_id", "size"), x=("_x", "sum"))
+    best = score.sort_values(["n", "x"], ascending=False).index[0]
+    return sh[sh["match_id"] == best]
+
+
+def _official_shots(ctx: MatchContext) -> dict:
+    """Total de finalizações por time nas estatísticas oficiais da partida (núcleo do nome → total)."""
+    from src.data_lake.ids import team_core
+
+    out = {}
+    try:
+        stats = (ctx.bundle.boxscore or {}).get("team_stats", pd.DataFrame())
+        rows = stats[stats["stat_key"].isin(["total_shots", "Total Shots", "totalShots", "shots_total"])]
+        for t, v in zip(rows["team_name"], pd.to_numeric(rows["value"], errors="coerce")):
+            if pd.notna(v):
+                out[team_core(str(t))] = float(v)
+    except Exception:
+        pass
+    return out
+
+
 def _fotmob_shots(ctx: MatchContext, home: str) -> None:
     """Mapa de finalizações e xG da FotMob (quando a partida, ou a mesma partida na FotMob, tem o mapa de chutes)."""
     try:
@@ -232,13 +260,14 @@ def _fotmob_shots(ctx: MatchContext, home: str) -> None:
         return
     if sh.empty:
         return
-    sh = sh[sh["match_id"] == sh["match_id"].iloc[0]]
+    sh = pick_shot_set(sh)
     narr = bool((sh.get("source", pd.Series(dtype=str)).astype(str) == "espn_narracao").all())
     m = ctx.bundle.meta or {}
     from src.data_hub.service import _same
     from src.data_lake.ids import team_core
 
     hn = m.get("home_team_name", home)
+    official = _official_shots(ctx)
     shots = pd.DataFrame({"lado": ["h" if _same(team_core(t), team_core(hn)) else "a" for t in sh["team_name"]],
                           "x": sh["x"], "y": sh["y"],
                           "xg": pd.to_numeric(sh["xg"], errors="coerce") if narr else pd.to_numeric(sh["xg"], errors="coerce").fillna(0),
@@ -265,13 +294,26 @@ def _fotmob_shots(ctx: MatchContext, home: str) -> None:
         return
     fonte = "ESPN (dados Opta)" if (sh.get("source", pd.Series(dtype=str)).astype(str) == "espn_opta").any() else "FotMob"
     st.markdown(f"##### 📍 Finalizações e xG ({fonte})")
-    by = shots.groupby("equipe").agg(chutes=("xg", "size"), xg=("xg", "sum"), gols=("resultado", lambda r: int((r == "gol").sum())))
+    raw_xg = pd.to_numeric(sh["xg"], errors="coerce")
+    shots["_xg_ok"] = raw_xg.notna().values
+    by = shots.groupby("equipe").agg(chutes=("xg", "size"), xg=("xg", "sum"), medidos=("_xg_ok", "sum"),
+                                     gols=("resultado", lambda r: int((r == "gol").sum())))
+    gaps = []
     for col, (team, r) in zip(st.columns(len(by)), by.iterrows()):
+        tot = official.get(team_core(str(team)))
+        if tot is not None and tot > r["chutes"]:
+            gaps.append(f"{team}: {int(r['chutes'])} de {int(tot)}")
         with col:
+            if int(r["medidos"]) == 0:          # rodada 28m: sem xG na fonte = "não medido", nunca 0,00
+                metric_card(f"xG — {team}", "não medido", "", f"{int(r['chutes'])} chutes no mapa · {int(r['gols'])} gols")
+                continue
             metric_card(f"xG — {team}", f"{r['xg']:.2f}",
                         ctx.prov(f"fm_xg_{team}", f"xG {team}", round(float(r["xg"]), 2),
                                  f"soma do xG das finalizações (modelo publicado pela {fonte})", tier="DERIVED"),
                         f"{int(r['chutes'])} chutes · {int(r['gols'])} gols")
+    if gaps:
+        st.warning("Mapa INCOMPLETO — a fonte do mapa registrou menos finalizações que as estatísticas oficiais do jogo ("
+                   + "; ".join(gaps) + "). O xG acima é só dos chutes do mapa, não do jogo inteiro.")
     render_chart(charts.shot_map(shots, hn, f"Finalizações (tamanho = xG, ★ = gol) — fonte: {fonte}"), width="stretch")
 
 
