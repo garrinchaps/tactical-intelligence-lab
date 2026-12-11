@@ -314,6 +314,54 @@ def render(ctx: MatchContext) -> None:
     provenance_panel(ctx.registry)
 
 
+CLUB_STATS = {"possession_pct": ("Posse (%)", True), "xg": ("xG", True), "xg_contra": ("xG sofrido", False),
+              "shots_total": ("Finalizações", True), "shots_total_contra": ("Finalizações sofridas", False),
+              "shots_on_target": ("No alvo", True), "shots_on_target_contra": ("No alvo sofridas", False),
+              "big_chances": ("Grandes chances", True), "big_chances_contra": ("Grandes chances cedidas", False),
+              "key_passes": ("Passes para finalização", True), "passes_total": ("Passes", True),
+              "pass_accuracy_pct": ("Acerto de passe (%)", True), "crosses_total": ("Cruzamentos", True),
+              "long_balls_total": ("Bolas longas", True), "corners": ("Escanteios", True),
+              "dribbles_completed": ("Dribles certos", True), "aerials_won": ("Aéreos ganhos", True),
+              "tackles_won": ("Desarmes certos", True), "interceptions": ("Interceptações", True),
+              "clearances": ("Cortes", True), "saves": ("Defesas do goleiro", True), "fouls": ("Faltas cometidas", False),
+              "yellow_cards": ("Amarelos", False), "offsides": ("Impedimentos", False)}
+
+
+def team_stat_means(db, matches: pd.DataFrame, club: str, n: int = 20) -> Dict[str, Any]:
+    """Médias por jogo das estatísticas de equipe do clube (e do adversário, "_contra") nos `n` jogos mais recentes
+    que TÊM estatística. Só entra o jogo em que aquele número existe."""
+    from src.data_hub.service import _same
+    from src.data_lake.ids import team_core
+
+    if matches is None or matches.empty:
+        return {"jogos": 0, "medias": {}}
+    ids = matches["match_id"].astype(int).tolist()[:400]
+    ph = ",".join("?" * len(ids))
+    with db.connect() as conn:
+        st_ = pd.read_sql_query(f"SELECT match_id, team_name, stat_key, value FROM match_team_stats "
+                                f"WHERE match_id IN ({ph})", conn, params=ids)
+    if st_.empty:
+        return {"jogos": 0, "medias": {}}
+    have = set(st_["match_id"])
+    keep = [m for m in ids if m in have][:n]
+    side = {}
+    for r in matches[matches["match_id"].isin(keep)].itertuples():
+        side[r.match_id] = "h" if _same(team_core(str(r.home_team_name)), team_core(club)) else "a"
+    home = dict(zip(matches["match_id"], matches["home_team_name"]))
+    away = dict(zip(matches["match_id"], matches["away_team_name"]))
+    st_ = st_[st_["match_id"].isin(keep)].copy()
+    own_name = {m: (home if side.get(m) == "h" else away).get(m) for m in keep}
+    st_["own"] = [_same(team_core(str(t)), team_core(str(own_name.get(m) or ""))) for m, t in zip(st_["match_id"], st_["team_name"])]
+    st_["v"] = pd.to_numeric(st_["value"].astype(str).str.replace("%", "", regex=False), errors="coerce")
+    out = {}
+    for key in CLUB_STATS:
+        base, contra = (key[:-7], True) if key.endswith("_contra") else (key, False)
+        x = st_[(st_["stat_key"] == base) & (st_["own"] != contra)]["v"].dropna()
+        if len(x) >= 3:
+            out[key] = float(x.mean())
+    return {"jogos": len(keep), "medias": out}
+
+
 # =========================================================== página Comparar (todos os modos)
 def _club_vs_club() -> None:
     from src.ui.components import form_html
@@ -351,6 +399,22 @@ def _club_vs_club() -> None:
     duel_bars([{"label": r["indicador"], "a": r[ta], "b": r[tb], "fmt": "{:.0f}",
                 "lower_is_better": r["indicador"] in ("Derrotas", "Gols contra")} for r in rows if r["indicador"] != "Jogos"],
               ta, tb, "Últimos 38 jogos com placar (todas as competições)")
+    try:                                      # rodada 28m: muito mais números do que o retrospecto
+        ga, gb = team_stat_means(get_service().db, ma, ta), team_stat_means(get_service().db, mb, tb)
+        bars = []
+        for key, (lab, higher) in CLUB_STATS.items():
+            va, vb = ga["medias"].get(key), gb["medias"].get(key)
+            if va is None or vb is None:
+                continue
+            bars.append({"label": lab, "a": va, "b": vb, "fmt": "{:.1f}" if abs(max(va, vb)) < 100 else "{:.0f}",
+                         "lower_is_better": not higher})
+        if bars:
+            duel_bars(bars, ta, tb, f"Média por jogo com estatísticas ({ga['jogos']} × {gb['jogos']} jogos, "
+                                    f"até 20 mais recentes de cada)")
+            st.caption("Cada número é a média só dos jogos em que a fonte mediu aquele número (nunca zero no lugar de "
+                       "dado ausente). Sofridos = números do ADVERSÁRIO naqueles jogos.")
+    except Exception:
+        pass
     h2h = ma[((ma["home_team_name"] == ta) & (ma["away_team_name"] == tb)) | ((ma["home_team_name"] == tb) & (ma["away_team_name"] == ta))]
     st.markdown(f"##### Confronto direto: {len(h2h)} jogo(s) no catálogo")
     if not h2h.empty:

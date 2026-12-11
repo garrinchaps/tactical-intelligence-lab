@@ -2418,6 +2418,11 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
                 score = min(score, cap)
         except Exception:                                 # noqa: BLE001 — sem tabela, segue sem o fator
             fric = None
+    # rodada 28m: clube vendedor na 2ª divisão (ex.: rebaixado para a Série B) tende a vender e o atleta tende a querer
+    # sair — sinal a favor, nunca garantia.
+    second_div = _second_division(candidate.get("clube_liga") or candidate.get("ultima_competicao"))
+    if second_div and (quality or 0) >= 62:
+        score += 6
     if star_cap is not None:
         score = min(score, star_cap)
     score = int(round(float(np.clip(score, 0, 100))))
@@ -2434,13 +2439,24 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
     ] + ([f"Bom senso de patamar: {star_note}."] if star_note else []) + (
         [f"Rivalidade ({fric['nivel']}, índice {fric['friccao']:.2f}, hipótese editorial): " + "; ".join(fric["fatores"])
          + f". Desconto de {fric.get('desconto', 0):.0f} ponto(s) na viabilidade — não tira o nome da lista."]
-        if fric and fric.get("friccao") else [])
+        if fric and fric.get("friccao") else []) + (
+        ["Clube vendedor na 2ª divisão: costuma vender e o atleta costuma querer subir de patamar (+6, sinal, não certeza)."]
+        if second_div and (quality or 0) >= 62 else [])
     return {"score": score, "rotulo": label, "taxa_estimada_eur": fee, "base_taxa": price_basis,
             "meses_contrato": months_left, "oportunidade_emprestimo": loan_opportunity,
             "financeiro": round(finance), "porte": round(tier), "contrato": round(contract_score),
             "afinidade": affinity, "carreira": career, "penalidade_estrangeiros": foreign_penalty, "regra_estrangeiros": rule,
             "teto_patamar": star_cap, "patamar": star_note, "friccao_rivalidade": fric,
             "motivos": reasons}
+
+
+_SECOND_DIV = ("serie b", "série b", "championship", "segunda division", "segunda división", "laliga2", "laliga 2",
+               "serie b italia", "2. bundesliga", "ligue 2", "liga portugal 2", "primera nacional", "primera b")
+
+
+def _second_division(league) -> bool:
+    t = str(league or "").strip().lower()
+    return bool(t) and t not in ("nan", "none") and any(k in t for k in _SECOND_DIV)
 
 
 def tactical_compatibility(candidate: Dict[str, Any], style: Dict[str, Any]) -> Dict[str, Any]:

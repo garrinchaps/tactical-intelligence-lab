@@ -238,3 +238,29 @@ def test_pick_shot_set_most_complete():
     from src.ui.pages.match_center import pick_shot_set
     sh = pd.DataFrame({"match_id": [1, 1, 2, 2, 2, 2], "xg": [None, None, .1, .2, .3, .05]})
     assert set(pick_shot_set(sh)["match_id"]) == {2}
+
+
+def test_second_division_signal():
+    from src.scout.engine import _second_division
+    assert _second_division("Brasileirão Série B") and _second_division("Championship")
+    assert not _second_division("Brasileirão Série A") and not _second_division(float("nan"))
+
+
+def test_team_stat_means_own_and_against(tmp_path):
+    import sqlite3
+    import pandas as pd
+    from src.ui.pages.compare import team_stat_means
+
+    class DB:
+        def connect(self):
+            return sqlite3.connect(tmp_path / "t.db")
+    with sqlite3.connect(tmp_path / "t.db") as c:
+        c.execute("CREATE TABLE match_team_stats (match_id, team_name, stat_key, value)")
+        rows = []
+        for mid in (1, 2, 3):
+            rows += [(mid, "Cruzeiro", "shots_total", 10 + mid), (mid, "Rival", "shots_total", 5)]
+        c.executemany("INSERT INTO match_team_stats VALUES (?,?,?,?)", rows)
+    m = pd.DataFrame({"match_id": [3, 2, 1], "home_team_name": ["Cruzeiro", "Rival", "Cruzeiro"],
+                      "away_team_name": ["Rival", "Cruzeiro", "Rival"]})
+    r = team_stat_means(DB(), m, "Cruzeiro")
+    assert r["jogos"] == 3 and abs(r["medias"]["shots_total"] - 12) < 1e-9 and r["medias"]["shots_total_contra"] == 5
