@@ -26,6 +26,16 @@ ALIASES = {   # chave dobrada (sem acento, minúscula, sem temporada) → chave 
     "la liga": "laliga", "laliga": "laliga", "primera division": "laliga", "esp 1": "laliga",
     "copa del rey": "copa del rey", "spanish copa del rey": "copa del rey", "esp copa del rey": "copa del rey",
     "supercopa de espana": "supercopa de espana", "spanish supercopa": "supercopa de espana",
+    "brazil serie a": "brasileirao serie a", "brazilian serie a betano": "brasileirao serie a",
+    "brazil serie b": "brasileirao serie b", "brasileiro serie b": "brasileirao serie b",
+    "campeonato mineiro": "campeonato mineiro", "mineiro": "campeonato mineiro", "bra camp mineiro": "campeonato mineiro",
+    "brazil campeonato mineiro": "campeonato mineiro", "mineiro modulo i": "campeonato mineiro",
+    "paulista serie a1": "campeonato paulista", "campeonato paulista": "campeonato paulista",
+    "brazil campeonato paulista": "campeonato paulista", "carioca": "campeonato carioca",
+    "campeonato carioca": "campeonato carioca", "brazil campeonato carioca": "campeonato carioca",
+    "gaucho": "campeonato gaucho", "campeonato gaucho": "campeonato gaucho",
+    "fifa club world cup": "mundial de clubes", "fifa world cup club": "mundial de clubes",
+    "intercontinental cup": "copa intercontinental", "fifa intercontinental cup": "copa intercontinental",
 }
 _SEASON_RX = re.compile(r"\s*\b(19|20)\d{2}(\s*[/-]\s*(19|20)?\d{2})?\b\s*")
 

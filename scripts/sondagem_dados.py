@@ -16,7 +16,7 @@ sys.path.insert(0, os.getcwd())
 
 def q(conn, sql, params=()):
     try:
-        return conn.execute(sql, params).fetchall()
+        return [tuple(r) for r in conn.execute(sql, params).fetchall()]   # sqlite3.Row não imprime os valores
     except Exception as exc:                          # noqa: BLE001
         return [("ERRO", type(exc).__name__, str(exc)[:120])]
 
@@ -126,6 +126,23 @@ def main() -> int:
                 vc = u[col].astype(str)
                 print("\n-- clubes com 'Atl' e 'Mineiro|MG':", sorted(set(vc[vc.str.contains("Atl", case=False) &
                                                                            vc.str.contains("Mineiro|MG", case=False)]))[:20])
+            # L. nomes da ÚLTIMA escalação que o campinho não acha no Scout (vira "63*")
+            from src.data_lake.ids import player_core
+            from src.scout import snapshot as S
+            with db.connect() as c2:
+                for like in ("%Cruzeiro%", "%Atl%tico%Mineiro%", "%Atl%tico-MG%"):
+                    last = q(c2, "SELECT l.match_id, l.team_name, m.match_date, m.data_source FROM match_lineups l JOIN matches m "
+                                 "ON m.match_id=l.match_id WHERE l.team_name LIKE ? ORDER BY m.match_date DESC LIMIT 1", (like,))
+                    if not last or last[0][0] == "ERRO":
+                        print(f"\n### L {like}: sem escalação"); continue
+                    mid, tname, dt, src = last[0]
+                    names = [r[0] for r in q(c2, "SELECT player_name FROM match_lineups WHERE match_id=? AND team_name=?", (mid, tname))]
+                    miss = []
+                    for n in names:
+                        r = S.find_player(player_core(str(n)), [str(n)], tname)
+                        if not r or r.get("qualidade") != r.get("qualidade"):
+                            miss.append(n)
+                    print(f"\n### L {tname} ({dt[:10]}, {src}): {len(names)} nomes, sem nota no Scout: {miss}")
         else:
             print("\n### K. universo do Scout indisponível")
     except Exception as exc:                          # noqa: BLE001

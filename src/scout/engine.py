@@ -3263,6 +3263,18 @@ def fix_club_leagues(universe: pd.DataFrame) -> pd.DataFrame:
                 continue
             if _canon(new[i]) not in cnt:
                 new[i] = cnt.most_common(1)[0][0]
+    # rodada 28m: homônimos de PAÍSES diferentes com o mesmo núcleo ("Fortaleza FC" da Colômbia × Fortaleza do Brasil —
+    # Andy Batioja aparecia na Série B). Os próprios jogos da linha mandam: com ≥ 3 jogos de liga nacional pelo clube e
+    # um país diferente da liga atribuída, fica a liga dos jogos dele.
+    if "ultimos_jogos" in u:
+        from src.data_hub.gender import comp_country
+        for i in u.index:
+            own = _own_league(u.at[i, "ultimos_jogos"], club[i])
+            if not own:
+                continue
+            a, b = comp_country(own), comp_country(new[i])
+            if a and b and a != b:
+                new[i] = own
     u["clube_liga"] = new
     if "origem" in u:
         pais = u.get("clube_pais", pd.Series(None, index=u.index))
@@ -4388,6 +4400,14 @@ def merge_identity_gaps(u: pd.DataFrame) -> pd.DataFrame:
             continue
         cands = [j for j in by_club.get(club[i], []) if j != i and j not in drop and compatible(i, j)
                  and (tid[j] or pd.notna(age[j])) and name_match(d.at[i, "nome"], d.at[j, "nome"])]
+        if len(cands) != 1 and pd.notna(age[i]):
+            # rodada 28m: (c) apelido × nome de registro no MESMO clube ("Pedro Luccas" nos jogos × "Pedro Morisco" no
+            # cadastro): mesmo primeiro nome, mesma família, idade igual (± 2 meses), cadastro sem minutos e candidato
+            # único no clube.
+            first = core[i].split()[:1]
+            cands = [j for j in by_club.get(club[i], []) if j != i and j not in drop and compatible(i, j)
+                     and pd.notna(age[j]) and abs(age[i] - age[j]) <= .17 and mins[j] <= 0
+                     and first and core[j].split()[:1] == first and len(core[j].split()) >= 2]
         if len(cands) != 1:
             cands = []
             rare = [j for j in by_core.get(core[i], []) if j != i and j not in drop and club[j] != club[i] and compatible(i, j)]
@@ -4597,6 +4617,28 @@ def current_season_leagues(u: pd.DataFrame, min_games: int = 5, window_days: int
     _LAST_PLAYED.clear()
     _LAST_PLAYED.update(played)
     return out
+
+
+def _own_league(raw: Any, club: str, min_games: int = 3) -> str:
+    """Liga nacional mais jogada pela PRÓPRIA linha (jogos pelo clube dela, sem copas); vazio se < min_games."""
+    if not isinstance(raw, str) or len(raw) < 5 or not club:
+        return ""
+    try:
+        lst = json.loads(raw)
+    except Exception:                                       # noqa: BLE001
+        return ""
+    cc = _tc_memo(club)
+    cnt: Counter = Counter()
+    for g in lst if isinstance(lst, list) else []:
+        if not isinstance(g, dict):
+            continue
+        comp = _safe_str(g.get("competition_name"))
+        if comp and not is_cup_competition(comp) and _tc_memo(_safe_str(g.get("team_name"))) == cc:
+            cnt[comp] += 1
+    if not cnt:
+        return ""
+    top, n = cnt.most_common(1)[0]
+    return top if n >= min_games else ""
 
 
 _LAST_PLAYED: Dict[str, Counter] = {}   # núcleo do clube → competições (não copa) dos jogos do próprio clube na janela

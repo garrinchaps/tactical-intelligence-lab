@@ -264,3 +264,45 @@ def test_team_stat_means_own_and_against(tmp_path):
                       "away_team_name": ["Rival", "Cruzeiro", "Rival"]})
     r = team_stat_means(DB(), m, "Cruzeiro")
     assert r["jogos"] == 3 and abs(r["medias"]["shots_total"] - 12) < 1e-9 and r["medias"]["shots_total_contra"] == 5
+
+
+def test_team_competitions_league_first_and_aliases():
+    import pandas as pd
+    from src.analytics.team_report import team_competitions
+    cat = pd.DataFrame({"home_team_name": ["Cruzeiro", "Cruzeiro", "Atl", "Cruzeiro"],
+                        "away_team_name": ["Atl", "Fla", "Cruzeiro", "Bahia"], "home_score": [1, 2, 0, 1],
+                        "away_score": [0, 1, 0, 1], "match_date": ["2026-11-01", "2026-11-08", "2026-12-01", "2026-10-01"],
+                        "competition_name": ["Brasileirão Série A", "Brasileirão Série A", "Copa do Brasil", "Brazil Serie A"],
+                        "season_name": ["2026"] * 4})
+    c = team_competitions(cat, ["Cruzeiro"])
+    assert c[0]["formato"] == "liga" and c[0]["jogos"] == 3 and len(c) == 2
+
+
+def test_fix_club_leagues_keeps_own_country():
+    import json
+    import pandas as pd
+    from src.scout.engine import fix_club_leagues
+    br = json.dumps([{"competition_name": "Brasileirão Série B", "team_name": "Fortaleza", "match_date": f"2026-0{m}-10"}
+                     for m in range(1, 9)])
+    co = json.dumps([{"competition_name": "Colômbia — Primera A", "team_name": "Fortaleza FC", "match_date": f"2026-0{m}-11"}
+                     for m in range(1, 6)])
+    u = pd.DataFrame([{"nome": "A", "clube": "Fortaleza", "clube_liga": "Brasileirão Série B", "ultimos_jogos": br},
+                      {"nome": "B", "clube": "Fortaleza", "clube_liga": "Brasileirão Série B", "ultimos_jogos": br},
+                      {"nome": "Batioja", "clube": "Fortaleza FC", "clube_liga": "", "ultimos_jogos": co}])
+    out = fix_club_leagues(u)
+    assert out.loc[2, "clube_liga"] == "Colômbia — Primera A" and out.loc[0, "clube_liga"] == "Brasileirão Série B"
+
+
+def test_merge_identity_nickname_same_club_same_age():
+    import pandas as pd
+    from src.scout.engine import merge_identity_gaps
+    u = pd.DataFrame([
+        {"nome": "Pedro Luccas", "clube": "Coritiba", "papel": "GK", "idade": 22.9, "fotmob_id": 1509085,
+         "minutos_12m": 2500, "transfermarkt_id": None, "valor_mercado_eur": None},
+        {"nome": "Pedro Morisco", "clube": "Coritiba", "papel": "GK", "idade": 22.9, "fotmob_id": None,
+         "minutos_12m": 0, "transfermarkt_id": "974488", "valor_mercado_eur": 3e6},
+        {"nome": "Pedro Rangel", "clube": "Coritiba", "papel": "GK", "idade": 30.0, "fotmob_id": None,
+         "minutos_12m": 0, "transfermarkt_id": "1", "valor_mercado_eur": 1e5}])
+    out = merge_identity_gaps(u)
+    assert len(out) == 2 and "Pedro Morisco" not in set(out["nome"])
+    assert out.loc[out["nome"] == "Pedro Luccas", "valor_mercado_eur"].iloc[0] == 3e6
