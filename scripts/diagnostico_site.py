@@ -73,6 +73,23 @@ def _wait_idle(page, max_s: int) -> float:
     return time.time() - t0
 
 
+def _choose_team(page, team: str, max_s: int) -> None:
+    """Digita o time no primeiro campo de texto (ex.: 'Meu time'), aperta Enter e escolhe a 1ª opção da lista."""
+    box = page.locator("input[type='text']").first
+    box.fill(team)
+    box.press("Enter")
+    _wait_idle(page, max_s)
+    sel = page.locator("[data-testid='stSelectbox']").first
+    if sel.count():
+        sel.click()
+        time.sleep(1)
+        opt = page.locator("li[role='option']").first
+        if opt.count():
+            print("   escolhido:", opt.inner_text()[:60], flush=True)
+            opt.click()
+            _wait_idle(page, max_s)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--app", default=".")
@@ -117,8 +134,11 @@ def main(argv=None) -> int:
             for tela in [t.strip() for t in a.telas.split(",") if t.strip()]:
                 t1 = time.time()
                 try:
-                    pg.goto(f"http://localhost:8501/{tela}", timeout=60000)
+                    alvo, _, time_q = tela.partition(">")   # rodada 28m: "escalacao>Barcelona" escolhe o time
+                    pg.goto(f"http://localhost:8501/{alvo}", timeout=60000)
                     _wait_idle(pg, a.espera)
+                    if time_q:
+                        _choose_team(pg, time_q, a.espera)
                     est = _page_state(pg)
                 except Exception as exc:              # noqa: BLE001
                     est = f"ERRO: {type(exc).__name__}"
