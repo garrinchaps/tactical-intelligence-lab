@@ -365,6 +365,39 @@ def _box_insights(ctx: MatchContext, stats: pd.DataFrame, team: str, opp: str) -
             ctx.prov(f"insight_{cls}_{i}", t.split(":")[0], val, how)
 
 
+_TL_PT = {"Normal Goal": "Gol", "Penalty": "Gol de pênalti", "Own Goal": "Gol contra", "Header": "Gol de cabeça",
+          "Free-kick": "Gol de falta", "Yellow Card": "Cartão amarelo", "Red Card": "Cartão vermelho",
+          "Second Yellow card": "Segundo amarelo (expulso)"}
+
+
+def timeline_icon(event_type, detail) -> str:
+    """Rodada 28m: vermelho com 🟥 (antes todo cartão era 🟨) e gol de pênalti com ⚽ (antes "•")."""
+    et, det = str(event_type or "").lower(), str(detail or "").lower()
+    if et == "goal":
+        return "⚽"
+    if et == "penalty missed":
+        return "❌"
+    if et == "card":
+        return "🟥" if ("red" in det or "second" in det) else "🟨"
+    if "subst" in et:
+        return "🔁"
+    if "var" in et:
+        return "📺"
+    return "•"
+
+
+def timeline_text(event_type, detail) -> str:
+    et = str(event_type or "")
+    det = "" if detail is None or (isinstance(detail, float) and pd.isna(detail)) else str(detail)
+    if et == "Goal":
+        return _TL_PT.get(det, f"Gol ({det})" if det else "Gol")
+    if et == "Card":
+        return _TL_PT.get(det, det or "Cartão")
+    if et == "Penalty Missed":
+        return "Pênalti perdido" + (f" ({det.lower()})" if det else "")
+    return det or et
+
+
 def render_boxscore(ctx: MatchContext) -> None:
     b, m = ctx.bundle, ctx.bundle.meta or {}
     home, away = m.get("home_team_name", ""), m.get("away_team_name", "")
@@ -375,7 +408,7 @@ def render_boxscore(ctx: MatchContext) -> None:
     if tl is not None and not tl.empty and "event_type" in tl.columns:
         for e in tl[tl["event_type"] == "Goal"].itertuples():
             extra = f"+{int(e.extra_minute)}" if pd.notna(e.extra_minute) and e.extra_minute else ""
-            det = {"Penalty": " (pênalti)", "Own Goal": " (gol contra)"}.get(str(e.detail), "")
+            det = {"Penalty": " (pênalti)", "Own Goal": " (gol contra)", "Header": " (cabeça)"}.get(str(e.detail), "")
             line = f"{int(e.minute)}'{extra} {e.player_name}{det}" + (
                 f" (assist. {e.related_player})" if isinstance(e.related_player, str) and e.related_player and not det else "")
             (hg if e.team_name == home else ag).append(line)
@@ -414,16 +447,15 @@ def render_boxscore(ctx: MatchContext) -> None:
         if timeline.empty:
             source_gap("lances (gols, cartões, substituições)", ctx.bundle.source, icon="⏱️")
         else:
-            icon = {"goal": "⚽", "card": "🟨", "subst": "🔁", "var": "📺"}
             for r in timeline.itertuples():
                 minute = f"{int(r.minute)}'" if pd.notna(r.minute) else ""
                 if pd.notna(r.extra_minute) and r.extra_minute:
                     minute += f"+{int(r.extra_minute)}"
-                ic = next((v for k, v in icon.items() if k in str(r.event_type).lower()), "•")
+                ic = timeline_icon(r.event_type, r.detail)
                 extra = f" ({r.related_player})" if isinstance(r.related_player, str) and r.related_player.strip() else ""
                 who = r.player_name if isinstance(r.player_name, str) and r.player_name.strip() else None
                 team_txt = r.team_name if isinstance(r.team_name, str) and r.team_name.strip() else ""
-                desc = str(r.detail or r.event_type).replace("Normal Goal", "Gol")
+                desc = timeline_text(r.event_type, r.detail)
                 # fonte sem autor/time (ex.: open-matchday): mostra só o que existe, sem asteriscos vazios
                 st.markdown(f"`{minute:>6}` {ic} " + (f"**{who}**{extra} — " if who else "")
                             + (f"{team_txt} · " if team_txt else "") + desc

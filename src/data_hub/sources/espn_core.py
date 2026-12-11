@@ -277,6 +277,30 @@ PATTERN = {"Fast Break": "q_fastbreak", "From Corner": "q_fromcorner", "Set Piec
            "Free Kick": "q_directfreekick", "Penalty": "q_penalty"}
 
 
+def norm_type(it: Dict[str, Any]) -> str:
+    """Rodada 28m: a ESPN escreve o gol de vários jeitos ("Goal - Header", "Goal - Free-kick", "Penalty - Scored",
+    "Penalty - Saved"…). Antes esses lances eram DESCARTADOS (o Barcelona 2 x 1 City ficava com 1 gol nos lances).
+    Devolve o tipo canônico que o resto do conversor entende; marca pênalti em `it['penaltyKick']`."""
+    t = str((it.get("type") or {}).get("text") or "").strip()
+    low = t.lower()
+    if low.startswith("penalty"):
+        it.setdefault("penaltyKick", True)
+        if "scored" in low or "goal" in low:
+            return "Penalty Goal"
+        if "saved" in low:
+            return "Shot On Target"
+        if "missed" in low or "post" in low or "wide" in low:
+            return "Shot Hit Woodwork" if "post" in low else "Shot Off Target"
+        return t
+    if low.startswith("own goal") or (low.startswith("goal") and it.get("ownGoal")):
+        return "Own Goal"
+    if low.startswith("goal"):
+        return "Goal"
+    if it.get("scoringPlay") and t not in TYPE_RAW:
+        return "Own Goal" if it.get("ownGoal") else "Goal"
+    return t
+
+
 def _ref_id(d: Any, kind: str) -> str:
     ref = str((d or {}).get("$ref") or "")
     m = re.search(rf"/{kind}/(\d+)", ref)
@@ -312,7 +336,7 @@ def plays_frame(items: List[Dict[str, Any]], teams: Dict[str, str], athletes: Di
         return m.group(1).strip() if m else ""
 
     for i, it in enumerate(seq):
-        t = (it.get("type") or {}).get("text") or ""
+        t = norm_type(it)
         team = teams.get(_ref_id(it.get("team"), "teams"), "")
         parts = it.get("participants") or []
         period = int((it.get("period") or {}).get("number") or 1)
@@ -435,7 +459,7 @@ def shots_rows(items: List[Dict[str, Any]], teams: Dict[str, str], athletes: Dic
     out_map = {"Goal": "Goal", "Own Goal": "Goal", "Penalty Goal": "Goal", "Shot On Target": "Saved",
                "Shot Off Target": "Missed", "Shot Blocked": "Blocked", "Shot Hit Woodwork": "Post"}
     for it in items:
-        t = (it.get("type") or {}).get("text") or ""
+        t = norm_type(it)
         if t not in out_map or it.get("shootout"):
             continue
         x, y = it.get("fieldPositionX"), it.get("fieldPositionY")

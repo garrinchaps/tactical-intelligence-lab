@@ -114,7 +114,7 @@ def _pos_map(g: Game) -> Dict[str, str]:
 
 # ------------------------------------------------------------------------------------------------- gols
 def h_goals(g: Game, q: str, team: str, memory) -> Optional[str]:
-    goals = sorted([e for e in g.timeline if e.get("type") == "Goal"], key=lambda e: _f(e.get("minute")) or 999)
+    goals, missing = R.reconcile_goals(g)                 # rodada 28m: a lista tem de fechar com o placar
     if not goals:
         if (g.hs or 0) + (g.as_ or 0) == 0 and g.hs is not None:
             return f"**Resposta direta:** não houve gols — {g.score()}."
@@ -128,8 +128,10 @@ def h_goals(g: Game, q: str, team: str, memory) -> Optional[str]:
             sh += 1
         elif e.get("team") == g.away:
             sa += 1
-        bits = [f"**{minute(e.get('minute')) or 'minuto não informado'}** — {e.get('player') or 'autor não informado pela fonte'}"
-                f" ({g.pt(e.get('team') or '')})"]
+        who = e.get('player') or 'autor não informado pela fonte'
+        if str(e.get("detail") or "") == "Own Goal" and e.get("player") and e.get("player") != "gol contra":
+            who = f"{e.get('player')} (gol contra)"
+        bits = [f"**{minute(e.get('minute')) or 'minuto não informado'}** — {who} ({g.pt(e.get('team') or '')})"]
         rel = str(e.get("related") or "").strip()
         if rel and rel.lower() not in ("none", "nan"):
             bits.append("assistência: " + re.sub(r"(?i)^assist(ência)? (by|de)\s*", "", rel))
@@ -168,9 +170,18 @@ def h_goals(g: Game, q: str, team: str, memory) -> Optional[str]:
         bits.append(f"placar {sh} x {sa}")
         rows.append(" · ".join(bits))
     first = goals[0]
-    direct = f"{len(goals)} gol(s) em {g.score()}; o primeiro foi de {first.get('player') or '—'} aos {minute(first.get('minute'))}."
-    return _block(direct, rows, [], "minuto e autor como a fonte registra; a situação (contra-ataque, bola parada) e o xG vêm "
-                  "do mapa de chutes quando existe.")
+    total = int((g.hs or 0) + (g.as_ or 0)) if g.hs is not None and g.as_ is not None else None
+    if missing:
+        falta = "; ".join(f"{n} do {g.pt(t)}" for t, n in missing.items())
+        direct = (f"O placar foi {g.score()} ({total} gol(s)), mas os eventos desta fonte estão INCOMPLETOS: registram só "
+                  f"{len(goals)} gol(s). Sem minuto/autor registrado: {falta}. Não vou inventar quem fez.")
+        rows.append(f"⚠️ eventos incompletos — falta(m) {sum(missing.values())} gol(s) para fechar o placar ({falta}).")
+    else:
+        n = len(goals) if total is None else min(len(goals), total)
+        nomes = ", ".join(f"{e.get('player') or 'autor não informado'} {minute(e.get('minute'))}" for e in goals[:n])
+        direct = f"{n} gol(s) em {g.score()}: {nomes}."
+    return _block(direct, rows, [], "minuto e autor como a fonte registra, conferidos com o placar; a situação "
+                  "(contra-ataque, bola parada) e o xG vêm do mapa de chutes quando existe.")
 
 
 # ------------------------------------------------------------------------------------------------- jogador
@@ -1520,6 +1531,18 @@ def respond_cached(question: str, match_id: Any, force_intent: Optional[str] = N
     return respond(question, g.meta, g.events, {}, db=None, pt=pt, memory=memory, force_intent=force_intent, _game=g)
 
 
+# rodada 28m (TIL-MATCH-002): "autores dos marcadores", "quem balançou a rede", "goleadores" = pergunta de GOLS
+_SCORER_RX = re.compile(r"\b(marcador(es)?|goleador(es)?|autor(es)? d[oa]s? (gols?|marcador\w*|tentos?)|"
+                        r"balanc\w* (a|as) redes?|quem (marcou|fez|anotou|converteu) (os |o |um |o primeiro |o segundo )?(gols?|tentos?)|"
+                        r"quem (marcou|anotou)\??$|artilheir\w* d[oa] (jogo|partida)|quem fez os gols)")
+_SCORER_NOT = re.compile(r"\b(por ?que|como evitar|como (o|a) .* sofreu|xg|deveria|poderia|faltou|melhor|pior)\b")
+
+
+def is_scorer_question(question: str) -> bool:
+    q = _fold(question)
+    return bool(_SCORER_RX.search(q)) and not _SCORER_NOT.search(q)
+
+
 def _respond_core(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=None, pt: Callable[[str], str] = lambda x: x,
             memory: Optional[Dict[str, Any]] = None, min_conf: float = MIN_CONF, force_intent: Optional[str] = None,
             _game: Optional[Game] = None, _split_done: bool = False) -> Optional[Dict[str, Any]]:
@@ -1543,6 +1566,8 @@ def _respond_core(question: str, meta: Dict[str, Any], df, box, focus: str = "",
         src = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
         return {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": force_intent, "confianca": 1.0,
                 "team": team, "probs": {}}
+    if not force_intent and is_scorer_question(question):
+        force_intent = "gols"
     if force_intent:                                       # rodada 27r: interpretação escolhida pelo usuário
         h = HANDLERS.get(force_intent)
         if h is None:

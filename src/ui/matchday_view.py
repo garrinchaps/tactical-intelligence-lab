@@ -12,7 +12,8 @@ import numpy as np
 import pandas as pd
 from typing import Any, Dict, List, Optional
 
-LEVEL = {"escancarado": ("#F59E0B", "🔥 ESCANCARADO"), "claro": ("#22D3EE", "✅ CLARO")}
+LEVEL = {"escancarado": ("#F59E0B", "🔥 ESCANCARADO"), "claro": ("#22D3EE", "✅ CLARO"),
+         "indicio": ("#94A3B8", "🔎 INDÍCIO (pouca amostra)")}
 
 
 def hero(team: str, rival: str, when: str = "", comp: str = "", status: str = "", team_home: Optional[bool] = True) -> str:
