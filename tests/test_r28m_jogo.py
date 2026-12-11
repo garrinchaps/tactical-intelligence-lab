@@ -128,3 +128,53 @@ def test_autosync_falha_fechado_no_site(monkeypatch):
     monkeypatch.delenv("TIL_POUCA_MEMORIA", raising=False)
     monkeypatch.setenv("AUTO_SYNC", "1")
     assert autosync.enabled() is True
+
+
+def test_nomes_de_competicao_e_temporada():
+    from src.data_hub.comp_names import comp_key, same_competition, season_key
+
+    assert comp_key("Champions League 2004/2005") == comp_key("UEFA Champions League") == "champions league"
+    assert comp_key("UEFA Champions League Women") != "champions league"
+    assert season_key("2026/2027") == season_key("2026-27") == "2026/27"
+    assert same_competition(["Copa do Brasil", "Brazilian Cup", "Copa del Rey"], "Copa do Brasil") == ["Brazilian Cup", "Copa do Brasil"]
+
+
+def test_tabela_sem_jogo_repetido_e_copa_sem_tabela():
+    from src.ui.pages.competition import comp_format, knockout_ties, league_dedupe, standings
+
+    m = pd.DataFrame([
+        {"match_id": 1, "home_team_name": "Cruzeiro", "away_team_name": "Internacional", "home_score": 3, "away_score": 2,
+         "match_date": "2026-12-03", "data_level": "RESULT"},
+        {"match_id": 2, "home_team_name": "Cruzeiro", "away_team_name": "Internacional", "home_score": 3, "away_score": 2,
+         "match_date": "2026-12-04", "data_level": "BOXSCORE"},
+        {"match_id": 3, "home_team_name": "Internacional", "away_team_name": "Cruzeiro", "home_score": 0, "away_score": 0,
+         "match_date": "2026-07-01", "data_level": "RESULT"},
+    ])
+    d = league_dedupe(m)
+    assert len(d) == 2 and 2 in set(d["match_id"])
+    t = standings(d).set_index("time")
+    assert t.loc["Cruzeiro", "J"] == 2 and t.loc["Cruzeiro", "P"] == 4
+    assert comp_format("Copa do Brasil") == "mata" and comp_format("Brasileirão Série A") == "liga"
+    ties = knockout_ties(m.iloc[[0, 2]])
+    assert len(ties) == 1 and ties[0]["classificado"] == "Cruzeiro"
+
+
+def test_horario_de_brasilia():
+    from src.ui.brt import brt_date, to_brt
+
+    assert to_brt("2027-01-06 22:30") == "06/01/2027 19:30 (Brasília)"
+    assert "não confirmado" in to_brt("2027-01-07 00:00")
+    assert brt_date("2027-01-07T01:00Z") == "2027-01-06"
+
+
+def test_rankings_fora_do_menu(monkeypatch):
+    from src.ui import ai_visibility as V
+
+    class P:
+        def __init__(self, u):
+            self.url_path = u
+
+    monkeypatch.delenv("TIL_MOSTRAR_RANKINGS", raising=False)
+    assert [p.url_path for p in V.main_menu([P("scout"), P("rankings")])] == ["scout"]
+    monkeypatch.setenv("TIL_MOSTRAR_RANKINGS", "1")
+    assert len(V.main_menu([P("scout"), P("rankings")])) == 2

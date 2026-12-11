@@ -161,10 +161,18 @@ def competition_table(version: str, only, real: bool = True) -> pd.DataFrame:
     c = cached_catalog() if isinstance(only, str) else cached_catalog(include_score_only=not only)
     if c.empty:
         return pd.DataFrame(columns=["competicao", "jogos", "temporadas", "pais"])
-    g = c.groupby("competition_name")
-    return pd.DataFrame({"jogos": g.size(), "temporadas": g["season_name"].nunique(),
-                         "pais": g["country_name"].agg(lambda s: next((x for x in s if isinstance(x, str) and x), ""))}
-                        ).reset_index().rename(columns={"competition_name": "competicao"})
+    # rodada 28m: a mesma competição com nomes diferentes ("Champions League" × "UEFA Champions League") vira uma linha
+    from src.data_hub.comp_names import comp_key, display_names, season_key
+
+    counts = c["competition_name"].value_counts().to_dict()
+    show = display_names(counts)
+    c = c.assign(_k=c["competition_name"].map(comp_key), _s=c["season_name"].map(season_key))
+    g = c.groupby("_k")
+    out = pd.DataFrame({"jogos": g.size(), "temporadas": g["_s"].nunique(),
+                        "pais": g["country_name"].agg(lambda s: next((x for x in s if isinstance(x, str) and x), ""))}
+                       ).reset_index()
+    out["competicao"] = out["_k"].map(show)
+    return out.drop(columns=["_k"])
 
 
 def team_core_(n):

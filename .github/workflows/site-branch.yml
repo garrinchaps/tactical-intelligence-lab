@@ -54,7 +54,9 @@ jobs:
           python3 scripts/site_config_nuvem.py .streamlit/config.toml
           git config user.name "til-site-bot"
           git config user.email "til-site-bot@users.noreply.github.com"
+          printf '%s\n' "$SHA" > SITE_VERSION
           git add .streamlit/config.toml requirements.txt
+          git add -f SITE_VERSION
           TREE=$(git write-tree)
           if git fetch origin site 2>/dev/null; then PARENT="-p FETCH_HEAD"; else PARENT=""; fi
           COMMIT=$(git commit-tree "$TREE" $PARENT -m "site: ${SHA} + configuração da nuvem")

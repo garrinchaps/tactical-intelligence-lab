@@ -29,3 +29,23 @@ def menu_pages(pages: list) -> list:
     if show_ai():
         return list(pages)
     return [p for p in pages if getattr(p, "url_path", "") not in AI_PAGES]
+
+
+def show_rankings() -> bool:
+    """Rodada 28m: o usuário pediu (duas vezes) para tirar a aba Rankings do menu. A página continua existindo para os
+    links internos; volta ao menu com TIL_MOSTRAR_RANKINGS=1."""
+    v = os.getenv("TIL_MOSTRAR_RANKINGS", "")
+    if not v:
+        try:
+            import streamlit as st
+
+            v = str(st.secrets.get("TIL_MOSTRAR_RANKINGS", "") or "")
+        except Exception:
+            v = ""
+    return v.strip().lower() in ("1", "true", "sim", "yes")
+
+
+def main_menu(pages: list) -> list:
+    if show_rankings():
+        return list(pages)
+    return [p for p in pages if getattr(p, "url_path", "") != "rankings"]

@@ -191,12 +191,15 @@ def top_bar(focused: bool = False) -> None:
             st.rerun()
         st.markdown('<div class="til-glow"></div>', unsafe_allow_html=True)
         return
-    cols = st.columns([2.3] + [1.15] * len(MAIN) + [1.35])
+    from src.ui import ai_visibility as _aiv0            # rodada 28m: Rankings fora do menu (TIL_MOSTRAR_RANKINGS=1 volta)
+
+    menu = _aiv0.main_menu(MAIN)
+    cols = st.columns([2.3] + [1.15] * len(menu) + [1.35])
     _logo(cols[0])
-    for col, page in zip(cols[1:], MAIN):
+    for col, page in zip(cols[1:], menu):
         col.page_link(page, label=t(page.title), icon=page.icon, width="stretch")
     with cols[-1].popover(t("⚙️ Bastidores"), width="stretch"):
-        st.caption(t("Como tudo foi feito — separado do programa."))
+        st.caption(t("Como tudo foi feito — separado do programa.") + "  ·  " + _app_version())
         from src.ui import ai_visibility as _aiv          # rodada 28f: telas de IA/ML escondidas (nota no fim)
 
         for page in _aiv.menu_pages(BACKSTAGE):
@@ -281,6 +284,12 @@ def _app_version() -> str:
     """Branch + commit em uso (lidos do .git, sem rodar git): confirma na tela qual versão está aberta."""
     from pathlib import Path
 
+    try:                                                 # rodada 28m: no site, o commit da main que foi publicado
+        sv = Path("SITE_VERSION")
+        if sv.exists():
+            return f"versão do site: main · {sv.read_text(encoding='utf-8').strip()[:7]}"
+    except Exception:
+        pass
     try:
         head = Path(".git/HEAD").read_text(encoding="utf-8").strip()
         if head.startswith("ref:"):
@@ -326,7 +335,8 @@ def main() -> None:
     if not loading.splash_gate(warmup.start()):
         return
     _cover = st.empty()                                  # cobertura de carregamento (só aparece se passar de 0,35 s)
-    _cover.markdown(loading.overlay_html(getattr(page, "url_path", "") or ""), unsafe_allow_html=True)
+    if not st.session_state.pop("_skip_cover_once", False):   # rodada 28m: a abertura não aparece duas vezes
+        _cover.markdown(loading.overlay_html(getattr(page, "url_path", "") or ""), unsafe_allow_html=True)
     nav.register({"buscar": MAIN[1], "assistente": MAIN[0], "comparar": MAIN[2], "escalacao": MAIN[3],
                    "scout": MAIN[4], "rankings": MAIN[5], "treino": BACKSTAGE[0], **VIEWS})
     goto = st.session_state.pop("goto", None)            # pedidos antigos de "abrir em Jogos" viram a tela do jogo

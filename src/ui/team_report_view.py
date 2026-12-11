@@ -176,8 +176,10 @@ def render_dashboard(team: str, names: Sequence[str], version: str, key: str) ->
         for r in (cal.get("resultados") or [])[::-1]:
             items.append((dot.get(r["resultado"], "•"), f"{r['data'][8:10]}/{r['data'][5:7]} · {r['local']} · {r['adversario']}  {r['placar']}"))
             subs.append(r["competicao"])
+        from src.ui.brt import to_brt
+
         for r in cal.get("proximos") or []:
-            items.append(("📅", f"{r['data'][8:10]}/{r['data'][5:7]} {r['data'][11:16]} · {r['local']} · {r['adversario']}"))
+            items.append(("📅", f"{to_brt(r['data'], short=True)} · {r['local']} · {r['adversario']}"))
             subs.append(r["competicao"])
         fm.icon_list(items, "neutral", sub_items=subs)
         nxt = (cal.get("proximos") or [None])[0]
@@ -187,7 +189,7 @@ def render_dashboard(team: str, names: Sequence[str], version: str, key: str) ->
             fm.panel("Próximo jogo", fm.CYAN, nxt["competicao"])
             st.markdown(f'<div class="fm-verdict" style="border-color:#1E2A44;background:#0F1626"><div class="t" style="font-size:1.15rem">'
                         f'{fm._e(team if nxt["local"] == "C" else nxt["adversario"])} × {fm._e(nxt["adversario"] if nxt["local"] == "C" else team)}'
-                        f'<br><small style="color:#94A3B8">{fm._e(nxt["data"])} (UTC)</small></div></div>', unsafe_allow_html=True)
+                        f'<br><small style="color:#94A3B8">{fm._e(to_brt(nxt["data"]))}</small></div></div>', unsafe_allow_html=True)
             if len(inj):
                 fm.icon_list([("🩹", f"{r.get('name') or r.get('nome')} — {r['lesao']}") for _, r in inj.head(5).iterrows()],
                              "con", f"Notícias da equipe — {team}")

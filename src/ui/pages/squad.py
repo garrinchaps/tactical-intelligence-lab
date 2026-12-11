@@ -720,7 +720,9 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
                         "hipotético para montar contra qualquer adversário.", "📅",
                         "python -m src.data_hub.sync --only espn_temporada")
             return
-        labels = [f"{r.kickoff[:10]} {r.kickoff[11:16]} · {r.home} x {r.away} · {r.competition}" for r in fx.itertuples()]
+        from src.ui.brt import to_brt
+
+        labels = [f"{to_brt(r.kickoff, short=True)} · {r.home} x {r.away} · {r.competition}" for r in fx.itertuples()]
         lab = st.selectbox("Próximo jogo", labels, key=f"nx_pick_{team}")
         f = fx.iloc[labels.index(lab)]
         rival = f["away"] if f["home"] in me["names"] else f["home"]
@@ -787,7 +789,9 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
     xr, fr = M.official_xi(b, off_rv) if off_rv else M.xi_for(b, None, "provavel")
     weak = M.sector_weaknesses(b, rival)
     form_me = st.session_state.get("nx_form") or None
-    when = f"{str(f['kickoff'])[:10]} {str(f['kickoff'])[11:16]}" if f is not None else "jogo hipotético"
+    from src.ui.brt import to_brt
+
+    when = to_brt(f["kickoff"]) if f is not None else "jogo hipotético"
     comp_txt = str(f["competition"]) if f is not None else ""
     home_is_team = True
     if f is not None:

@@ -49,8 +49,9 @@ def fixture_context(team: str, rival: str, fixture: Optional[Dict[str, Any]], mi
         return ["Sem adversário definido: escolha o próximo jogo ou um rival para o jogo hipotético."]
     out = [f"**Adversário:** {rv}"]
     if fixture:
-        k = str(fixture.get("kickoff") or "")
-        out.append(f"**Data:** {k[:10]}" + (f" às {k[11:16]}" if len(k) >= 16 else ""))
+        from src.ui.brt import to_brt
+
+        out.append(f"**Data:** {to_brt(fixture.get('kickoff'))}")
         if fixture.get("competition"):
             out.append(f"**Competição:** {fixture['competition']}")
         src = fixture.get("source") or fixture.get("fonte")
