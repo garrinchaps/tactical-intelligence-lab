@@ -814,7 +814,10 @@ def _dossier(player, roster):
         from src.ui import fm, player_fm
 
         role = _display_text(player.get("papel_alvo"), _display_text(player.get("papel"), ""))
-        v, txt = AT.verdict(AT.contract_score(player, _starter_quality(roster).get(role)))
+        _st = _starter_quality(roster).get(role)
+        v, txt = AT.verdict(AT.contract_score(player, _st))
+        if AT.contract_kind(player, _st) == "aposta":      # rodada 28m: jovem avaliado pelo potencial
+            txt += " — como aposta (pelo potencial, não pelo nível de hoje)"
         fm.verdict_card(v, txt)
         player_fm.overview(player, key=f"dos_{_slug(player.get('nome'))}_{_slug(player.get('papel_alvo'))}")
         player_fm.squad_compare(player, roster, key=f"dosc_{_slug(player.get('nome'))}")

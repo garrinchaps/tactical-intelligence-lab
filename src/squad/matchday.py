@@ -271,6 +271,17 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
             if nr:
                 tm_roles.setdefault(player_core(r.nome), nr)
     G, G5 = max(len(games), 1), max(len(last5), 1)
+    # rodada 28m: o time escala DIFERENTE conforme a competição (Cruzeiro com o sub-20 no Mineiro, reservas na copa).
+    # Com 2+ jogos da MESMA competição do próximo jogo nos últimos 150 dias, 60% da chance de ser titular vem desses jogos.
+    comp_games: List[Any] = []
+    if target_competition and not lu.empty and "competition_name" in lu:
+        from src.data_hub.comp_names import comp_key
+
+        ck = comp_key(target_competition)
+        d0 = pd.to_datetime(lu["data"], errors="coerce")
+        same = lu[(lu["competition_name"].map(comp_key) == ck) & (d0 >= d0.max() - pd.Timedelta(days=150))]
+        comp_games = same["match_id"].drop_duplicates().tolist()
+    comp_set = set(comp_games) if len(comp_games) >= 2 else set()
     out = []
     for p in sorted(names):
         st = starters[starters["jogador"] == p] if not lu.empty else starters
@@ -287,6 +298,8 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
         g5, a5 = (int(s5["gols"]), int(s5["assistencias"])) if s5 is not None else (0, 0)
         share = n_start / G
         prob = 0.5 * share + 0.35 * start5 / G5 + 0.15 * float(started_last)
+        if comp_set:
+            prob = 0.6 * (int(st["match_id"].isin(comp_set).sum()) / len(comp_set)) + 0.4 * prob
         out.append({"nome": p, "papel": role, "lado": SIDE.get(role or "", ""), "setor": SECTOR.get(role or "", "") or {"D?": "defesa", "M?": "meio", "F?": "ataque"}.get(role or "", ""),
                     "titular_temporada": n_start, "jogos_temporada": G, "titular_ult5": start5, "titular_ultimos": n_start,
                     "comecou_ultimo": started_last, "jogos_relacionado": int(apps["match_id"].nunique()) if len(apps) else 0,

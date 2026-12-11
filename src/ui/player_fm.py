@@ -14,6 +14,19 @@ import streamlit as st
 from src.ui import fm
 
 
+
+def _txt(v) -> str:
+    """Rodada 28m: NaN/None/"nan" viram vazio (o dossiê mostrava "nan" na nacionalidade do Carrizo)."""
+    if v is None:
+        return ""
+    try:
+        if isinstance(v, float) and v != v:
+            return ""
+    except Exception:
+        pass
+    t = str(v).strip()
+    return "" if t.lower() in ("nan", "none", "nat", "<na>") else t
+
 def _num(x: Any) -> Optional[float]:
     try:
         v = float(x)
@@ -52,13 +65,13 @@ def header(row: Dict[str, Any]) -> None:
         from src.scout.engine import ROLE_LABELS
     except Exception:
         ROLE_LABELS = {}
-    role = str(row.get("papel_alvo_label") or ROLE_LABELS.get(str(row.get("papel") or ""), row.get("papel") or ""))
-    bits = [role, str(row.get("clube") or ""),
-            f"{int(age)} anos" if age else "idade n/d", str(row.get("nacionalidade") or "nacionalidade n/d")]
+    role = _txt(row.get("papel_alvo_label")) or ROLE_LABELS.get(_txt(row.get("papel")), _txt(row.get("papel")))
+    bits = [role, _txt(row.get("clube")),
+            f"{int(age)} anos" if age else "idade n/d", _txt(row.get("nacionalidade")) or "nacionalidade n/d"]
     h = _num(row.get("altura_cm"))
     if h:
         bits.append(f"{h:.0f} cm")
-    pe = str(row.get("pe") or "")
+    pe = _txt(row.get("pe"))
     if pe:
         bits.append({"right": "pé direito", "left": "pé esquerdo", "both": "ambidestro"}.get(pe.lower(), pe))
     c1, c2, c3 = st.columns([2.2, 1.4, 1.4])

@@ -272,7 +272,9 @@ def fit(metrics: Dict[str, float], ref_fam: Dict[str, np.ndarray], role: str, mi
         return {"funcao": role, "nome": spec["nome"], "fm": spec["fm"], "encaixe": None, "cobertura": 0.0}
     raw = sum(ds[d]["pct"] * wt for d, wt in have.items()) / sum(have.values())
     shrink = minutes / (minutes + 900) if minutes else .3
-    score = 50 + (raw - 50) * shrink * (.6 + .4 * cov)
+    # rodada 28m: a média de percentis puxa todo mundo para o meio (P90 em finalização e P65 no resto dá ~72) — um
+    # atacante de profundidade claro (Kaio Jorge) ficava em 74. Escala esticada (×1,5) e a cobertura só pesa abaixo de 50%.
+    score = float(np.clip(50 + (raw - 50) * 1.5 * shrink * min(1.0, .5 + cov), 1, 99))
     if not natural:
         score -= OUT_OF_POSITION
     strengths = sorted([(ds[d]["rotulo"], ds[d]["pct"]) for d in have if ds[d]["pct"] >= 70], key=lambda x: -x[1])

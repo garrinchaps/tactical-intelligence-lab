@@ -314,6 +314,54 @@ def render(ctx: MatchContext) -> None:
     provenance_panel(ctx.registry)
 
 
+CLUB_STATS = {"possession_pct": ("Posse (%)", True), "xg": ("xG", True), "xg_contra": ("xG sofrido", False),
+              "shots_total": ("Finalizações", True), "shots_total_contra": ("Finalizações sofridas", False),
+              "shots_on_target": ("No alvo", True), "shots_on_target_contra": ("No alvo sofridas", False),
+              "big_chances": ("Grandes chances", True), "big_chances_contra": ("Grandes chances cedidas", False),
+              "key_passes": ("Passes para finalização", True), "passes_total": ("Passes", True),
+              "pass_accuracy_pct": ("Acerto de passe (%)", True), "crosses_total": ("Cruzamentos", True),
+              "long_balls_total": ("Bolas longas", True), "corners": ("Escanteios", True),
+              "dribbles_completed": ("Dribles certos", True), "aerials_won": ("Aéreos ganhos", True),
+              "tackles_won": ("Desarmes certos", True), "interceptions": ("Interceptações", True),
+              "clearances": ("Cortes", True), "saves": ("Defesas do goleiro", True), "fouls": ("Faltas cometidas", False),
+              "yellow_cards": ("Amarelos", False), "offsides": ("Impedimentos", False)}
+
+
+def team_stat_means(db, matches: pd.DataFrame, club: str, n: int = 20) -> Dict[str, Any]:
+    """Médias por jogo das estatísticas de equipe do clube (e do adversário, "_contra") nos `n` jogos mais recentes
+    que TÊM estatística. Só entra o jogo em que aquele número existe."""
+    from src.data_hub.service import _same
+    from src.data_lake.ids import team_core
+
+    if matches is None or matches.empty:
+        return {"jogos": 0, "medias": {}}
+    ids = matches["match_id"].astype(int).tolist()[:400]
+    ph = ",".join("?" * len(ids))
+    with db.connect() as conn:
+        st_ = pd.read_sql_query(f"SELECT match_id, team_name, stat_key, value FROM match_team_stats "
+                                f"WHERE match_id IN ({ph})", conn, params=ids)
+    if st_.empty:
+        return {"jogos": 0, "medias": {}}
+    have = set(st_["match_id"])
+    keep = [m for m in ids if m in have][:n]
+    side = {}
+    for r in matches[matches["match_id"].isin(keep)].itertuples():
+        side[r.match_id] = "h" if _same(team_core(str(r.home_team_name)), team_core(club)) else "a"
+    home = dict(zip(matches["match_id"], matches["home_team_name"]))
+    away = dict(zip(matches["match_id"], matches["away_team_name"]))
+    st_ = st_[st_["match_id"].isin(keep)].copy()
+    own_name = {m: (home if side.get(m) == "h" else away).get(m) for m in keep}
+    st_["own"] = [_same(team_core(str(t)), team_core(str(own_name.get(m) or ""))) for m, t in zip(st_["match_id"], st_["team_name"])]
+    st_["v"] = pd.to_numeric(st_["value"].astype(str).str.replace("%", "", regex=False), errors="coerce")
+    out = {}
+    for key in CLUB_STATS:
+        base, contra = (key[:-7], True) if key.endswith("_contra") else (key, False)
+        x = st_[(st_["stat_key"] == base) & (st_["own"] != contra)]["v"].dropna()
+        if len(x) >= 3:
+            out[key] = float(x.mean())
+    return {"jogos": len(keep), "medias": out}
+
+
 # =========================================================== página Comparar (todos os modos)
 def _club_vs_club() -> None:
     from src.ui.components import form_html
@@ -351,6 +399,22 @@ def _club_vs_club() -> None:
     duel_bars([{"label": r["indicador"], "a": r[ta], "b": r[tb], "fmt": "{:.0f}",
                 "lower_is_better": r["indicador"] in ("Derrotas", "Gols contra")} for r in rows if r["indicador"] != "Jogos"],
               ta, tb, "Últimos 38 jogos com placar (todas as competições)")
+    try:                                      # rodada 28m: muito mais números do que o retrospecto
+        ga, gb = team_stat_means(get_service().db, ma, ta), team_stat_means(get_service().db, mb, tb)
+        bars = []
+        for key, (lab, higher) in CLUB_STATS.items():
+            va, vb = ga["medias"].get(key), gb["medias"].get(key)
+            if va is None or vb is None:
+                continue
+            bars.append({"label": lab, "a": va, "b": vb, "fmt": "{:.1f}" if abs(max(va, vb)) < 100 else "{:.0f}",
+                         "lower_is_better": not higher})
+        if bars:
+            duel_bars(bars, ta, tb, f"Média por jogo com estatísticas ({ga['jogos']} × {gb['jogos']} jogos, "
+                                    f"até 20 mais recentes de cada)")
+            st.caption("Cada número é a média só dos jogos em que a fonte mediu aquele número (nunca zero no lugar de "
+                       "dado ausente). Sofridos = números do ADVERSÁRIO naqueles jogos.")
+    except Exception:
+        pass
     h2h = ma[((ma["home_team_name"] == ta) & (ma["away_team_name"] == tb)) | ((ma["home_team_name"] == tb) & (ma["away_team_name"] == ta))]
     st.markdown(f"##### Confronto direto: {len(h2h)} jogo(s) no catálogo")
     if not h2h.empty:
@@ -554,7 +618,7 @@ def _player_pick(label: str, key: str):
             o["clube"] = cur
     r = st.selectbox("Escolha", opts, key=f"{key}_pick", label_visibility="collapsed",
                      format_func=lambda x: f"{x['nome']}" + (f" · {x['clube']}" if x.get("clube") else "")
-                     + (f" · {int(x['jogos'])} jogos indexados" if pd.notna(x.get("jogos")) and x.get("jogos") else ""))
+                     + (f" · {int(x['jogos'])} jogos pelo clube" if pd.notna(x.get("jogos")) and x.get("jogos") else ""))
     idx = player_index(version)
     names = idx.loc[(idx["pessoa"] == r["core"]) & (idx["fonte"].str.startswith("eventos")), "nome"].unique().tolist()
     return r, names
@@ -800,6 +864,7 @@ def _fotmob_compare(pa, na, pb, nb, recorte: str) -> None:
     elif gk_a != gk_b:
         st.caption("⚠️ Um goleiro contra um jogador de linha: só os números em comum fazem sentido.")
     wins = {n1: 0, n2: 0}
+    by_group: dict = {}
     tabs = st.tabs(["📋 Resumo", "🎯 Aproveitamento (%)"] + list(groups) + ["🎭 Funções (estilo FM)"])
     with tabs[-1]:                                       # rodada 27r: encaixe por função tática
         try:
@@ -826,6 +891,9 @@ def _fotmob_compare(pa, na, pb, nb, recorte: str) -> None:
         for r in rows:
             if r["a"] != r["b"]:
                 wins[n1 if (r["a"] > r["b"]) != r["lower_is_better"] else n2] += 1
+                gw = group_weight(g, pa.get("posicao") or pb.get("posicao") or "")
+                by_group.setdefault(g, {n1: 0.0, n2: 0.0})
+                by_group[g][n1 if (r["a"] > r["b"]) != r["lower_is_better"] else n2] += gw
         with tab:
             if rows:
                 duel_bars(rows, n1, n2, f"{g} — {unit}")
@@ -837,10 +905,70 @@ def _fotmob_compare(pa, na, pb, nb, recorte: str) -> None:
             else:
                 st.caption("A fonte não publica esses números para os jogos deles (não é zero).")
     na_, nb_ = A.get("nota_fotmob"), B.get("nota_fotmob")
-    st.markdown(f'<div class="til-card" style="min-height:auto"><div class="label">Placar dos indicadores (FotMob)'
-                + (f" · nota média FotMob {na_} × {nb_}" if na_ and nb_ else "") + '</div>'
-                f'<div class="value" style="font-size:1.6rem"><span style="color:#22D3EE">{n1} {wins[n1]}</span> × '
-                f'<span style="color:#EF4444">{wins[n2]} {n2}</span></div></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="til-card" style="min-height:auto">{compare_verdict(n1, n2, by_group, A, B, pa, pb, unit)}'
+                f'<div style="color:#7C8BA5;font-size:.75rem;margin-top:6px">Indicadores vencidos: {n1} {wins[n1]} × '
+                f'{wins[n2]} {n2}' + (f" · nota média FotMob {na_} × {nb_}" if na_ and nb_ else "") + '</div></div>',
+                unsafe_allow_html=True)
+
+
+_GROUP_W = {   # rodada 28m: peso de cada bloco por família de posição (o que decide a função)
+    "atk": {"⚽ Ataque": 3.0, "🎯 Criação e passe": 2.0, "🏃 Progressão": 1.5, "🛡️ Defesa e duelos": .6, "📡 Físico (só ligas que medem)": .5},
+    "mid": {"⚽ Ataque": 1.2, "🎯 Criação e passe": 3.0, "🏃 Progressão": 2.0, "🛡️ Defesa e duelos": 1.8, "📡 Físico (só ligas que medem)": .5},
+    "def": {"⚽ Ataque": .5, "🎯 Criação e passe": 1.2, "🏃 Progressão": 1.2, "🛡️ Defesa e duelos": 3.0, "📡 Físico (só ligas que medem)": .6},
+}
+
+
+def _family(pos: str) -> str:
+    p = str(pos or "").lower()
+    if any(k in p for k in ("gk", "goleiro", "keeper")):
+        return "gk"
+    if any(k in p for k in ("cb", "zague", "lb", "rb", "lateral", "back", "def", "wb", "ala")):
+        return "def"
+    if any(k in p for k in ("st", "cf", "atac", "centroav", "forward", "winger", "ponta", "lw", "rw", "fw")):
+        return "atk"
+    return "mid"
+
+
+def group_weight(group: str, pos: str) -> float:
+    fam = _family(pos)
+    if fam == "gk":
+        return 1.0
+    return _GROUP_W[fam].get(group, 1.0)
+
+
+def compare_verdict(n1: str, n2: str, by_group: dict, A: dict, B: dict, pa: dict, pb: dict, unit: str) -> str:
+    """Rodada 28m: no lugar do 'placar de indicadores' (que somava gol e falta com o mesmo peso), um VEREDITO de quem é
+    melhor para a função no recorte escolhido — blocos pesados pela posição, com o que cada um faz melhor e a ressalva
+    de amostra."""
+    tot = {n1: 0.0, n2: 0.0}
+    lead_groups = {n1: [], n2: []}
+    for g, w in by_group.items():
+        tot[n1] += w[n1]
+        tot[n2] += w[n2]
+        if abs(w[n1] - w[n2]) > .01:
+            lead_groups[n1 if w[n1] > w[n2] else n2].append(g.split(" ", 1)[-1].lower())
+    s = tot[n1] + tot[n2]
+    if not s:
+        return "<b>Veredito:</b> sem números em comum suficientes para comparar os dois."
+    share = tot[n1] / s
+    pos = pa.get("posicao") or pb.get("posicao") or "função"
+    if abs(share - .5) < .06:
+        head = f"<b>Veredito ({pos}):</b> equilíbrio — nenhum dos dois é claramente melhor nos números {unit}."
+    else:
+        win = n1 if share > .5 else n2
+        head = (f"<b>Veredito ({pos}):</b> <b>{win}</b> é melhor para a função no recorte "
+                f"({max(share, 1 - share) * 100:.0f}% do peso dos indicadores que importam na posição).")
+    det = []
+    for who in (n1, n2):
+        if lead_groups[who]:
+            det.append(f"{who} leva em {', '.join(lead_groups[who][:3])}")
+    mins = [x.get("minutos") or 0 for x in (A, B)]
+    warn = ""
+    if min(mins) < 450:
+        warn = f" ⚠️ Amostra pequena ({min(mins):.0f} min de um deles): leitura provisória."
+    ja, jb = A.get("jogos"), B.get("jogos")
+    base = f" Base: {n1} {ja} jogo(s) · {n2} {jb} jogo(s)."
+    return head + (" " + "; ".join(det) + "." if det else "") + base + warn
 
 
 def role_verdict(xa: dict, xb: dict, n1: str, n2: str, w: dict, dims: dict, role_name: str, ra: dict, rb: dict) -> str:

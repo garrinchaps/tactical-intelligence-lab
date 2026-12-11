@@ -17,6 +17,10 @@ on:
         description: "Também medir a memória de cada passo da preparação (sim/nao)"
         default: "sim"
         type: string
+      sondagem:
+        description: "Rodar a sondagem dos casos reportados na base real (sim/nao; só contagens e nomes)"
+        default: "nao"
+        type: string
 
 permissions:
   contents: read
@@ -49,6 +53,10 @@ jobs:
           pip install -r app/requirements.txt
           pip install psutil playwright
           python -m playwright install --with-deps chromium
+      - name: Sondagem dos casos reportados (contagens e nomes)
+        if: inputs.sondagem == 'sim'
+        working-directory: app
+        run: python ../tool/scripts/sondagem_dados.py
       - name: Memória de cada passo da preparação
         if: inputs.passos == 'sim'
         working-directory: app

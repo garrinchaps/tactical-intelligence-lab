@@ -221,6 +221,34 @@ OUT_PT = {"Goal": "gol", "AttemptSaved": "defendida", "Saved": "defendida", "Mis
           "Post": "trave", "Blocked": "bloqueada"}
 
 
+def pick_shot_set(sh: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 28m: entre as versões da MESMA partida (irmãs de outras fontes), fica o mapa mais completo — mais chutes,
+    com xG medido como desempate. Antes valia a primeira linha (no Grêmio × Palmeiras, 1 chute por time e xG 0,00
+    contra 9 × 15 nas estatísticas)."""
+    if sh.empty or "match_id" not in sh:
+        return sh
+    xg = pd.to_numeric(sh.get("xg"), errors="coerce")
+    score = sh.assign(_x=xg.notna()).groupby("match_id").agg(n=("match_id", "size"), x=("_x", "sum"))
+    best = score.sort_values(["n", "x"], ascending=False).index[0]
+    return sh[sh["match_id"] == best]
+
+
+def _official_shots(ctx: MatchContext) -> dict:
+    """Total de finalizações por time nas estatísticas oficiais da partida (núcleo do nome → total)."""
+    from src.data_lake.ids import team_core
+
+    out = {}
+    try:
+        stats = (ctx.bundle.boxscore or {}).get("team_stats", pd.DataFrame())
+        rows = stats[stats["stat_key"].isin(["total_shots", "Total Shots", "totalShots", "shots_total"])]
+        for t, v in zip(rows["team_name"], pd.to_numeric(rows["value"], errors="coerce")):
+            if pd.notna(v):
+                out[team_core(str(t))] = float(v)
+    except Exception:
+        pass
+    return out
+
+
 def _fotmob_shots(ctx: MatchContext, home: str) -> None:
     """Mapa de finalizações e xG da FotMob (quando a partida, ou a mesma partida na FotMob, tem o mapa de chutes)."""
     try:
@@ -232,13 +260,14 @@ def _fotmob_shots(ctx: MatchContext, home: str) -> None:
         return
     if sh.empty:
         return
-    sh = sh[sh["match_id"] == sh["match_id"].iloc[0]]
+    sh = pick_shot_set(sh)
     narr = bool((sh.get("source", pd.Series(dtype=str)).astype(str) == "espn_narracao").all())
     m = ctx.bundle.meta or {}
     from src.data_hub.service import _same
     from src.data_lake.ids import team_core
 
     hn = m.get("home_team_name", home)
+    official = _official_shots(ctx)
     shots = pd.DataFrame({"lado": ["h" if _same(team_core(t), team_core(hn)) else "a" for t in sh["team_name"]],
                           "x": sh["x"], "y": sh["y"],
                           "xg": pd.to_numeric(sh["xg"], errors="coerce") if narr else pd.to_numeric(sh["xg"], errors="coerce").fillna(0),
@@ -265,13 +294,26 @@ def _fotmob_shots(ctx: MatchContext, home: str) -> None:
         return
     fonte = "ESPN (dados Opta)" if (sh.get("source", pd.Series(dtype=str)).astype(str) == "espn_opta").any() else "FotMob"
     st.markdown(f"##### 📍 Finalizações e xG ({fonte})")
-    by = shots.groupby("equipe").agg(chutes=("xg", "size"), xg=("xg", "sum"), gols=("resultado", lambda r: int((r == "gol").sum())))
+    raw_xg = pd.to_numeric(sh["xg"], errors="coerce")
+    shots["_xg_ok"] = raw_xg.notna().values
+    by = shots.groupby("equipe").agg(chutes=("xg", "size"), xg=("xg", "sum"), medidos=("_xg_ok", "sum"),
+                                     gols=("resultado", lambda r: int((r == "gol").sum())))
+    gaps = []
     for col, (team, r) in zip(st.columns(len(by)), by.iterrows()):
+        tot = official.get(team_core(str(team)))
+        if tot is not None and tot > r["chutes"]:
+            gaps.append(f"{team}: {int(r['chutes'])} de {int(tot)}")
         with col:
+            if int(r["medidos"]) == 0:          # rodada 28m: sem xG na fonte = "não medido", nunca 0,00
+                metric_card(f"xG — {team}", "não medido", "", f"{int(r['chutes'])} chutes no mapa · {int(r['gols'])} gols")
+                continue
             metric_card(f"xG — {team}", f"{r['xg']:.2f}",
                         ctx.prov(f"fm_xg_{team}", f"xG {team}", round(float(r["xg"]), 2),
                                  f"soma do xG das finalizações (modelo publicado pela {fonte})", tier="DERIVED"),
                         f"{int(r['chutes'])} chutes · {int(r['gols'])} gols")
+    if gaps:
+        st.warning("Mapa INCOMPLETO — a fonte do mapa registrou menos finalizações que as estatísticas oficiais do jogo ("
+                   + "; ".join(gaps) + "). O xG acima é só dos chutes do mapa, não do jogo inteiro.")
     render_chart(charts.shot_map(shots, hn, f"Finalizações (tamanho = xG, ★ = gol) — fonte: {fonte}"), width="stretch")
 
 
@@ -365,6 +407,39 @@ def _box_insights(ctx: MatchContext, stats: pd.DataFrame, team: str, opp: str) -
             ctx.prov(f"insight_{cls}_{i}", t.split(":")[0], val, how)
 
 
+_TL_PT = {"Normal Goal": "Gol", "Penalty": "Gol de pênalti", "Own Goal": "Gol contra", "Header": "Gol de cabeça",
+          "Free-kick": "Gol de falta", "Yellow Card": "Cartão amarelo", "Red Card": "Cartão vermelho",
+          "Second Yellow card": "Segundo amarelo (expulso)"}
+
+
+def timeline_icon(event_type, detail) -> str:
+    """Rodada 28m: vermelho com 🟥 (antes todo cartão era 🟨) e gol de pênalti com ⚽ (antes "•")."""
+    et, det = str(event_type or "").lower(), str(detail or "").lower()
+    if et == "goal":
+        return "⚽"
+    if et == "penalty missed":
+        return "❌"
+    if et == "card":
+        return "🟥" if ("red" in det or "second" in det) else "🟨"
+    if "subst" in et:
+        return "🔁"
+    if "var" in et:
+        return "📺"
+    return "•"
+
+
+def timeline_text(event_type, detail) -> str:
+    et = str(event_type or "")
+    det = "" if detail is None or (isinstance(detail, float) and pd.isna(detail)) else str(detail)
+    if et == "Goal":
+        return _TL_PT.get(det, f"Gol ({det})" if det else "Gol")
+    if et == "Card":
+        return _TL_PT.get(det, det or "Cartão")
+    if et == "Penalty Missed":
+        return "Pênalti perdido" + (f" ({det.lower()})" if det else "")
+    return det or et
+
+
 def render_boxscore(ctx: MatchContext) -> None:
     b, m = ctx.bundle, ctx.bundle.meta or {}
     home, away = m.get("home_team_name", ""), m.get("away_team_name", "")
@@ -375,7 +450,7 @@ def render_boxscore(ctx: MatchContext) -> None:
     if tl is not None and not tl.empty and "event_type" in tl.columns:
         for e in tl[tl["event_type"] == "Goal"].itertuples():
             extra = f"+{int(e.extra_minute)}" if pd.notna(e.extra_minute) and e.extra_minute else ""
-            det = {"Penalty": " (pênalti)", "Own Goal": " (gol contra)"}.get(str(e.detail), "")
+            det = {"Penalty": " (pênalti)", "Own Goal": " (gol contra)", "Header": " (cabeça)"}.get(str(e.detail), "")
             line = f"{int(e.minute)}'{extra} {e.player_name}{det}" + (
                 f" (assist. {e.related_player})" if isinstance(e.related_player, str) and e.related_player and not det else "")
             (hg if e.team_name == home else ag).append(line)
@@ -414,16 +489,15 @@ def render_boxscore(ctx: MatchContext) -> None:
         if timeline.empty:
             source_gap("lances (gols, cartões, substituições)", ctx.bundle.source, icon="⏱️")
         else:
-            icon = {"goal": "⚽", "card": "🟨", "subst": "🔁", "var": "📺"}
             for r in timeline.itertuples():
                 minute = f"{int(r.minute)}'" if pd.notna(r.minute) else ""
                 if pd.notna(r.extra_minute) and r.extra_minute:
                     minute += f"+{int(r.extra_minute)}"
-                ic = next((v for k, v in icon.items() if k in str(r.event_type).lower()), "•")
+                ic = timeline_icon(r.event_type, r.detail)
                 extra = f" ({r.related_player})" if isinstance(r.related_player, str) and r.related_player.strip() else ""
                 who = r.player_name if isinstance(r.player_name, str) and r.player_name.strip() else None
                 team_txt = r.team_name if isinstance(r.team_name, str) and r.team_name.strip() else ""
-                desc = str(r.detail or r.event_type).replace("Normal Goal", "Gol")
+                desc = timeline_text(r.event_type, r.detail)
                 # fonte sem autor/time (ex.: open-matchday): mostra só o que existe, sem asteriscos vazios
                 st.markdown(f"`{minute:>6}` {ic} " + (f"**{who}**{extra} — " if who else "")
                             + (f"{team_txt} · " if team_txt else "") + desc

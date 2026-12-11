@@ -698,10 +698,10 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
         b.caption(f"Gols esperados: {home} {xg['mandante']:.2f} × {xg['visitante']:.2f} {away} · mais de 2,5 gols "
                   f"{100 * r['over_2_5']:.0f}% · ambos marcam {100 * r['ambos_marcam']:.0f}%")
         bs = r.get("base") or {}
-        st.caption("ESTIMATIVA: força de cada time nos últimos 20 jogos com estatísticas (70% gols esperados + 30% gols, "
+        st.caption("ESTIMATIVA: força de cada time nos últimos 40 jogos com estatísticas, os mais recentes pesando mais (o 12º vale metade) — 70% gols esperados + 30% gols, "
                    "puxada para a média com poucos jogos), mando de campo ±10%, placares por Poisson com correção de "
                    "Dixon-Coles para placares baixos. Base: " + " · ".join(
-                       f"{k}: {v.get('jogos', 0)} jogos ({v.get('com_xg', 0)} com xG)" for k, v in bs.items()) +
+                       f"{k}: {v.get('jogos', 0)} jogos, ≈{v.get('jogos_efetivos', v.get('jogos', 0))} efetivos ({v.get('com_xg', 0)} com xG)" for k, v in bs.items()) +
                    ". Não considera desfalques nem a escalação do dia.")
 
 
@@ -720,7 +720,9 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
                         "hipotético para montar contra qualquer adversário.", "📅",
                         "python -m src.data_hub.sync --only espn_temporada")
             return
-        labels = [f"{r.kickoff[:10]} {r.kickoff[11:16]} · {r.home} x {r.away} · {r.competition}" for r in fx.itertuples()]
+        from src.ui.brt import to_brt
+
+        labels = [f"{to_brt(r.kickoff, short=True)} · {r.home} x {r.away} · {r.competition}" for r in fx.itertuples()]
         lab = st.selectbox("Próximo jogo", labels, key=f"nx_pick_{team}")
         f = fx.iloc[labels.index(lab)]
         rival = f["away"] if f["home"] in me["names"] else f["home"]
@@ -787,7 +789,9 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
     xr, fr = M.official_xi(b, off_rv) if off_rv else M.xi_for(b, None, "provavel")
     weak = M.sector_weaknesses(b, rival)
     form_me = st.session_state.get("nx_form") or None
-    when = f"{str(f['kickoff'])[:10]} {str(f['kickoff'])[11:16]}" if f is not None else "jogo hipotético"
+    from src.ui.brt import to_brt
+
+    when = to_brt(f["kickoff"]) if f is not None else "jogo hipotético"
     comp_txt = str(f["competition"]) if f is not None else ""
     home_is_team = True
     if f is not None:

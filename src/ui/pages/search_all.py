@@ -161,10 +161,18 @@ def competition_table(version: str, only, real: bool = True) -> pd.DataFrame:
     c = cached_catalog() if isinstance(only, str) else cached_catalog(include_score_only=not only)
     if c.empty:
         return pd.DataFrame(columns=["competicao", "jogos", "temporadas", "pais"])
-    g = c.groupby("competition_name")
-    return pd.DataFrame({"jogos": g.size(), "temporadas": g["season_name"].nunique(),
-                         "pais": g["country_name"].agg(lambda s: next((x for x in s if isinstance(x, str) and x), ""))}
-                        ).reset_index().rename(columns={"competition_name": "competicao"})
+    # rodada 28m: a mesma competição com nomes diferentes ("Champions League" × "UEFA Champions League") vira uma linha
+    from src.data_hub.comp_names import comp_key, display_names, season_key
+
+    counts = c["competition_name"].value_counts().to_dict()
+    show = display_names(counts)
+    c = c.assign(_k=c["competition_name"].map(comp_key), _s=c["season_name"].map(season_key))
+    g = c.groupby("_k")
+    out = pd.DataFrame({"jogos": g.size(), "temporadas": g["_s"].nunique(),
+                        "pais": g["country_name"].agg(lambda s: next((x for x in s if isinstance(x, str) and x), ""))}
+                       ).reset_index()
+    out["competicao"] = out["_k"].map(show)
+    return out.drop(columns=["_k"])
 
 
 def team_core_(n):
@@ -248,7 +256,26 @@ def find_players(q: str, version: str, n: int = 8) -> pd.DataFrame:
         g["clube"] = cur2
     except Exception:
         pass
+    g["jogos"] = [club_games(hit, c, cl) for c, cl in zip(g["core"], g["clube"])]
     return g
+
+
+def club_games(hit: pd.DataFrame, person: str, club: str) -> int:
+    """Rodada 28m: jogos de UM atleta — antes somava todas as fontes (o mesmo jogo 2–3 vezes) e todos os homônimos
+    com o mesmo núcleo de nome (o "Vitinho" chegava a 1.336 jogos). Agora: só as linhas do clube mostrado e, entre as
+    fontes, a que tem mais jogos (nunca a soma). Sem linha do clube: a maior fonte de um único clube."""
+    from src.data_lake.ids import team_core
+
+    h = hit[(hit["pessoa"] if "pessoa" in hit else hit["core"]) == person]
+    h = h[h["fonte"] != "Transfermarkt"] if "fonte" in h else h
+    if h.empty:
+        return 0
+    cc = team_core(str(club or ""))
+    mine = h[[team_core(str(x or "")) == cc for x in h["clube"]]] if cc else h.iloc[0:0]
+    if not mine.empty:
+        return int(pd.to_numeric(mine["jogos"], errors="coerce").fillna(0).groupby(mine["fonte"]).sum().max())
+    per = pd.to_numeric(h["jogos"], errors="coerce").fillna(0)
+    return int(per.groupby([h["fonte"], h["clube"].astype(str)]).sum().max())
 
 
 def find_matches(q: str) -> pd.DataFrame:

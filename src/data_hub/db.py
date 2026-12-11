@@ -1055,6 +1055,10 @@ class DataHubDB:
             players = pd.read_sql_query("SELECT * FROM match_player_stats WHERE match_id = ?", conn, params=(mid,))
         if not players.empty:
             players["stats"] = players["stats_json"].apply(lambda s: json.loads(s) if s else {})
+        if not timeline.empty:
+            from src.data_hub.quality import canon_timeline_frame
+
+            timeline = canon_timeline_frame(timeline)
         return {"team_stats": stats, "lineups": lineups, "timeline": timeline, "player_stats": players}
 
     # --------------------------------------------------------- cota e estado

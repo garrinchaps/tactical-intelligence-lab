@@ -165,11 +165,13 @@ def splash_gate(state: Dict[str, Any]) -> bool:
     if (essential and all(s_.get("status") not in ("fila", "rodando") for s_ in essential)) or \
             (time.time() - float(state.get("t0") or time.time())) > 25:
         st.session_state["_warm_skip"] = True
+        st.session_state["_skip_cover_once"] = True      # rodada 28m: sem a 2ª tela "0 s" logo depois da abertura
         return True
     st.markdown(splash_html(state), unsafe_allow_html=True)
     _, mid, _ = st.columns([2, 1, 2])
     if mid.button("Entrar agora", width="stretch", key="til_warm_skip"):
         st.session_state["_warm_skip"] = True
+        st.session_state["_skip_cover_once"] = True
         st.rerun()
     time.sleep(0.8)
     st.rerun()

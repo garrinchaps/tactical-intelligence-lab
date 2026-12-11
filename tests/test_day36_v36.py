@@ -578,9 +578,12 @@ def test_crest_never_breaks_and_uses_local_cache(tmp_path, monkeypatch):
     K._local.cache_clear()
     url = K.crest_url("Clube Inventado FC")
     assert url.startswith("data:image/svg+xml")                          # sem escudo: monograma, nunca quebra
-    C.local_path("Cruzeiro").write_bytes(b"\x89PNG" + b"0" * 400)
+    C.local_path("Clube Local FC").write_bytes(b"\x89PNG" + b"0" * 400)
     K._local.cache_clear()
-    assert K.crest_url("Cruzeiro").startswith("data:image/png;base64,")   # cache local tem prioridade
+    assert K.crest_url("Clube Local FC").startswith("data:image/png;base64,")   # sem id oficial: cache local
+    C.local_path("Paris Saint-Germain").write_bytes(b"\x89PNG" + b"0" * 400)    # rodada 28m: cópia local errada
+    K._local.cache_clear()
+    assert "teamlogo/9847" in K.crest_url("Paris Saint-Germain")                # o id oficial da FotMob manda
     import pandas as pd
 
     cat = pd.DataFrame({"home_team_name": ["Cruzeiro", "Qarabag"], "away_team_name": ["Flamengo", "Sabah"],

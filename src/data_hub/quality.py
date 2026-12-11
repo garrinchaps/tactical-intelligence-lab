@@ -128,10 +128,73 @@ def validate_events(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({"index": out.index, "problema": out.str.rstrip("; ").values})
 
 
+def canon_timeline_event(event_type: Any, detail: Any = "") -> tuple:
+    """Rodada 28m: um formato só para a linha do tempo de todas as fontes (o da API-Football):
+    gol → ("Goal", "Normal Goal" | "Penalty" | "Own Goal" | "Header"…), pênalti perdido → ("Penalty Missed", …),
+    cartão → ("Card", "Yellow Card" | "Red Card" | "Second Yellow card"). A ESPN escreve "Goal - Header",
+    "Penalty - Scored", "Red Card"… — antes esses gols não contavam no placar da linha do tempo nem no Assistente,
+    e o vermelho aparecia com o ícone do amarelo."""
+    et = str(event_type or "").strip()
+    det = "" if detail is None or (isinstance(detail, float) and pd.isna(detail)) else str(detail)
+    low = et.lower()
+    if not et:
+        return et, det
+    if low.startswith("penalty"):
+        if "scored" in low or "goal" in low:
+            return "Goal", "Penalty"
+        if "saved" in low or "missed" in low or "post" in low or "wide" in low:
+            return "Penalty Missed", et.split("-", 1)[-1].strip().capitalize() if "-" in et else det
+        return et, det
+    if low in ("own goal",) or low.startswith("own goal"):
+        return "Goal", "Own Goal"
+    if low.startswith("goal") and low != "goal":
+        kind = et.split("-", 1)[-1].strip() if "-" in et else ""
+        if "own" in kind.lower():
+            return "Goal", "Own Goal"
+        if "pen" in kind.lower():
+            return "Goal", "Penalty"
+        return "Goal", (kind or "Normal Goal")
+    if low == "goal":
+        dl = det.lower()
+        if "own goal" in dl:
+            return "Goal", "Own Goal"
+        if dl.startswith("penalty") or "(penalty)" in dl or "converts the penalty" in dl:
+            return "Goal", "Penalty"
+        return "Goal", (det if det and len(det) < 30 else "Normal Goal")
+    if "second yellow" in low or ("yellow" in low and "red" in low):
+        return "Card", "Second Yellow card"
+    if low in ("red card", "red") or low.startswith("red card"):
+        return "Card", "Red Card"
+    if low in ("yellow card", "yellow") or low.startswith("yellow card"):
+        return "Card", "Yellow Card"
+    if low == "card":
+        dl = det.lower()
+        if "second" in dl:
+            return "Card", "Second Yellow card"
+        if "red" in dl:
+            return "Card", "Red Card"
+        return "Card", (det or "Yellow Card")
+    return et, det
+
+
+def canon_timeline_frame(df: "pd.DataFrame") -> "pd.DataFrame":
+    """Aplica `canon_timeline_event` numa tabela já gravada (leitura: corrige o que entrou antes da rodada 28m)."""
+    if df is None or df.empty or "event_type" not in df.columns:
+        return df
+    pairs = [canon_timeline_event(e, d) for e, d in zip(df["event_type"], df.get("detail", pd.Series([""] * len(df))))]
+    out = df.copy()
+    out["event_type"] = [p[0] for p in pairs]
+    out["detail"] = [p[1] for p in pairs]
+    return out
+
+
 def clean_timeline(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Descarta lances com minuto impossível (mantém os sem minuto)."""
+    """Descarta lances com minuto impossível (mantém os sem minuto); padroniza o tipo (rodada 28m)."""
     out = []
     for e in items or []:
+        if e.get("event_type"):
+            et, det = canon_timeline_event(e.get("event_type"), e.get("detail"))
+            e = {**e, "event_type": et, "detail": det}
         m = e.get("minute")
         if m is not None and not (isinstance(m, float) and pd.isna(m)):
             try:

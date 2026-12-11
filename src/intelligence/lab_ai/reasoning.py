@@ -70,6 +70,7 @@ class Game:
     pt: Callable[[str], str] = lambda x: x
     shootout: List[Dict[str, Any]] = field(default_factory=list)      # rodada 27o: disputa de pênaltis (lances)
     events: Optional[pd.DataFrame] = None                              # rodada 27o: lances do jogo (quando há)
+    box_goals: List[Dict[str, Any]] = field(default_factory=list)      # rodada 28m: gols da linha do tempo da fonte
 
     @property
     def teams(self) -> List[str]:
@@ -134,6 +135,65 @@ def _timeline_from_events(df: pd.DataFrame) -> List[Dict[str, Any]]:
     return out
 
 
+def _goal_team(g: "Game", team: Any) -> Optional[str]:
+    """Nome do time do gol casado com o mandante/visitante (fontes escrevem o nome de jeitos diferentes)."""
+    t = str(team or "").strip()
+    if not t:
+        return None
+    if t in (g.home, g.away):
+        return t
+    try:
+        from src.data_lake.ids import team_core
+
+        c = team_core(t)
+        for side in (g.home, g.away):
+            sc = team_core(side)
+            if c and sc and (c == sc or c in sc or sc in c):
+                return side
+    except Exception:
+        pass
+    return None
+
+
+def reconcile_goals(g: "Game") -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
+    """Rodada 28m (TIL-MATCH-001): os gols listados têm de bater com o PLACAR. Junta, sem repetir, os gols dos lances, da
+    linha do tempo da fonte e do mapa de chutes (sem a disputa de pênaltis). Devolve (gols, faltando por time) — se a
+    soma ainda não fecha com o placar, quem chama DIZ que os eventos estão incompletos (nunca chama a lista de completa)."""
+    goals = [dict(e) for e in g.timeline if e.get("type") == "Goal"]
+
+    def known(team, mi) -> bool:
+        return any(_goal_team(g, e.get("team")) == team and abs((_f(e.get("minute")) or -99) - (mi if mi is not None else -50)) <= 2
+                   for e in goals)
+
+    for e in g.box_goals:
+        team = _goal_team(g, e.get("team"))
+        if team and not known(team, _f(e.get("minute"))):
+            goals.append({**e, "team": team})
+    s = g.shots if g.shots is not None else pd.DataFrame()
+    if not s.empty and {"outcome", "minute", "team_name"} <= set(s.columns):
+        per = s["period"].astype(str) if "period" in s.columns else pd.Series(["1"] * len(s), index=s.index)
+        gs = s[s["outcome"].astype(str).str.contains("Goal|Gol", case=False, na=False) & ~per.isin(["5", "PenaltyShootout"])]
+        for r in gs.itertuples(index=False):
+            team = _goal_team(g, r.team_name)
+            if getattr(r, "own_goal", 0) in (1, True) or str(getattr(r, "situation", "")) == "OwnGoal":
+                team = g.other(team) if team else None          # gol contra conta para o outro lado
+            mi = _f(r.minute)
+            if team and not known(team, mi):
+                goals.append({"minute": mi, "team": team, "player": getattr(r, "player_name", None), "type": "Goal",
+                              "detail": "Penalty" if str(getattr(r, "situation", "")) == "Penalty" else ""})
+    for e in goals:
+        e["team"] = _goal_team(g, e.get("team")) or e.get("team")
+    goals.sort(key=lambda e: _f(e.get("minute")) if _f(e.get("minute")) is not None else 999)
+    missing: Dict[str, int] = {}
+    for side, score in ((g.home, g.hs), (g.away, g.as_)):
+        if score is None:
+            continue
+        have = sum(1 for e in goals if e.get("team") == side)
+        if have < int(score):
+            missing[side] = int(score) - have
+    return goals, missing
+
+
 def build_game(meta: Dict[str, Any], df: Optional[pd.DataFrame], box: Optional[Dict[str, Any]], db=None,
                pt: Callable[[str], str] = lambda x: x) -> Game:
     home, away = meta.get("home_team_name", "") or "", meta.get("away_team_name", "") or ""
@@ -170,9 +230,23 @@ def build_game(meta: Dict[str, Any], df: Optional[pd.DataFrame], box: Optional[D
     if g.has_events:
         g.timeline = _timeline_from_events(df)
     elif tl is not None and not getattr(tl, "empty", True):
-        g.timeline = [{"minute": _f(r.minute), "team": r.team_name, "player": r.player_name,
-                       "related": getattr(r, "related_player", None), "type": r.event_type}
-                      for r in tl.itertuples(index=False)]
+        from src.data_hub.quality import canon_timeline_event
+
+        g.timeline = []
+        for r in tl.itertuples(index=False):
+            et, det = canon_timeline_event(r.event_type, getattr(r, "detail", ""))
+            if et == "Card":                              # rodada 28m: formato único → tipo do cartão
+                et = {"Red Card": "Red Card", "Second Yellow card": "Second Yellow"}.get(det, "Yellow Card")
+            g.timeline.append({"minute": _f(r.minute), "team": r.team_name, "player": r.player_name,
+                               "related": getattr(r, "related_player", None), "type": et, "detail": det})
+    if g.has_events and tl is not None and not getattr(tl, "empty", True):
+        from src.data_hub.quality import canon_timeline_event
+
+        for r in tl.itertuples(index=False):
+            et, det = canon_timeline_event(r.event_type, getattr(r, "detail", ""))
+            if et == "Goal":
+                g.box_goals.append({"minute": _f(r.minute), "team": r.team_name, "player": r.player_name,
+                                    "related": getattr(r, "related_player", None), "type": "Goal", "detail": det})
     lu = box.get("lineups")
     if lu is not None and not getattr(lu, "empty", True):
         g.lineups = lu

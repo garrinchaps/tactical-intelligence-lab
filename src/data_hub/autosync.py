@@ -42,7 +42,9 @@ def enabled() -> bool:
         if light_memory() and os.getenv("TIL_SITE_AUTO_SYNC", "0").strip() not in ("1", "true", "sim"):
             return False
     except Exception:
-        pass
+        # rodada 28m (Mesa/ChatGPT): sem conseguir saber se é o site, NÃO liga sozinho quando há qualquer sinal de nuvem
+        if any(os.getenv(k) for k in ("TIL_SITE_REPO", "TIL_SITE", "TIL_POUCA_MEMORIA")):
+            return False
     return os.getenv("AUTO_SYNC", "1").strip() not in ("0", "false", "False", "nao", "não")
 
 
