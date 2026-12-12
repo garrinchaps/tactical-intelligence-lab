@@ -91,7 +91,9 @@ TIERS = [
     (r"eredivisie", .8), (r"libertadores", .82),
     # rodada 27: Arábia/Emirados/Catar ANTES da liga belga — "Saudi Pro League" e "Emirados — Pro League" caíam em
     # "pro league" (Bélgica, 0,76) e os veteranos de lá subiam na lista dos melhores do mundo
-    (r"saudi|ar[aá]bia", .64), (r"emirados|emirates|\buae\b|catar|qatar|stars league", .52),
+    # rodada 28n: Emirados 0,52 → 0,58 e Catar 0,55 (Palacios, 7,97 de nota com gol/assistência quase todo jogo,
+    # ficava preso no piso de 63) — ainda abaixo da Série B (0,64), para veterano de lá não subir no topo mundial
+    (r"saudi|ar[aá]bia", .64), (r"emirados|emirates|\buae\b", .58), (r"catar|qatar|stars league", .55),
     (r"championship", .78), (r"conference league", .78), (r"jupiler|b[ée]lgica|belgian|^pro league$", .76),
     (r"copa do brasil", .75), (r"s[üu]per lig|turquia", .75), (r"liga profesional|argentina", .74),
     (r"sul-americana|sudamericana", .72), (r"liga mx|m[ée]xico", .72), (r"\bmls\b|major league", .7),

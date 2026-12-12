@@ -146,6 +146,52 @@ def finalize_db(db: Path, tries: int = 5, wait_s: float = 3.0) -> str:
     return "copia"
 
 
+# rodada 28n (Issue #33, achado MÉDIO): o resultado da execução tem QUATRO estados distintos — um job verde não pode
+# esconder "token ausente" nem "todas as fontes falharam". Escritos no resumo do GitHub e em site_estado.json.
+PUBLISHED = "PUBLISHED"                     # base nova enviada ao dataset
+NO_NEW_DATA = "NO_NEW_DATA"                 # fontes responderam, nada mudou, nada reenviado
+SKIPPED_MISSING_TOKEN = "SKIPPED_MISSING_TOKEN"
+FAILED = "FAILED"
+EXIT_CODES = {PUBLISHED: 0, NO_NEW_DATA: 0, SKIPPED_MISSING_TOKEN: 3, FAILED: 1}
+
+
+def decide_state(token_ok: bool, steps_ok: list, diff: list, scout_ok: bool, needs_cut: bool,
+                 sent: bool | None = None) -> str:
+    """Estado final pela evidência (passos, tabelas que mudaram, envio) — nunca pelo simples término do script."""
+    if not token_ok:
+        return SKIPPED_MISSING_TOKEN
+    if steps_ok and not any(steps_ok) and not diff:
+        return FAILED                       # todas as etapas de coleta falharam e nada mudou: não é "sem novidade"
+    if not diff and not scout_ok and not needs_cut:
+        return NO_NEW_DATA
+    if sent is False:
+        return FAILED
+    return PUBLISHED
+
+
+def report_state(state: str, detail: str = "", out_dir=None) -> int:
+    import json
+
+    line = f"Estado da atualização: {state}" + (f" — {detail}" if detail else "")
+    print(line, flush=True)
+    summ = os.getenv("GITHUB_STEP_SUMMARY")
+    if summ:
+        try:
+            with open(summ, "a", encoding="utf-8") as fh:
+                fh.write(f"## {line}\n")
+        except OSError:
+            pass
+    if out_dir is not None:
+        try:
+            Path(out_dir).mkdir(parents=True, exist_ok=True)
+            (Path(out_dir) / "site_estado.json").write_text(
+                json.dumps({"estado": state, "detalhe": detail, "em": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
+                           ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+    return EXIT_CODES.get(state, 1)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Atualiza a base do site (GitHub Actions).")
     ap.add_argument("--sem-enviar", action="store_true")
@@ -163,13 +209,15 @@ def main(argv=None) -> int:
 
     t0 = time.time()
     work = SP.OUT_DIR
+    if not a.sem_enviar and not (os.getenv("HF_TOKEN") or "").strip():
+        return report_state(SKIPPED_MISSING_TOKEN, "segredo HF_TOKEN ausente — nada foi baixado nem enviado")
     man = SP.fetch(dest_dir=work, with_artifacts=True)
     db = work / "nucleo.db"
     if str(man.get("perfil") or "B").upper() == "A":
         # rodada 27y (licenças): o site PÚBLICO só leva fontes abertas; a recuperação diária usa FotMob/ESPN, que não
         # podem entrar nele. Atualização do perfil público = republicar do PC (`publicar_site.ps1 -Perfil A`).
         print("Perfil PÚBLICO: a atualização automática (FotMob/ESPN) não se aplica — nada foi alterado.")
-        return 0
+        return report_state(NO_NEW_DATA, "perfil público: atualização automática não se aplica", work)
     # rodada 28f: os artefatos publicados (cadastro do Transfermarkt no lake, réguas, fotografia anterior) entram no
     # projeto do robô — o Scout novo é montado em cima deles, como no PC
     tgz = work / SP.ART_TGZ
@@ -197,12 +245,13 @@ def main(argv=None) -> int:
     # rodada 28f: a FotMob fechou a API (HTTP 401) — a ESPN traz resultados, calendário, estatísticas por jogo,
     # escalações e números por jogador (sem xG). Cada etapa em processo próprio.
     sync = ["-m", "src.data_hub.sync", "--only"]
-    _run(sync + ["espn_temporada"], "ESPN: resultados e próximos jogos do ano", 30)
-    _run(sync + ["espn_resumos", "--limite", str(a.resumos)], "ESPN: estatísticas, escalações e números por jogador", 90)
+    steps: list = []
+    steps.append(_run(sync + ["espn_temporada"], "ESPN: resultados e próximos jogos do ano", 30))
+    steps.append(_run(sync + ["espn_resumos", "--limite", str(a.resumos)], "ESPN: estatísticas, escalações e números por jogador", 90))
     # rodada 28g: narração dos jogos baixados antes (chances criadas, chutes por zona, faltas sofridas, mapa de chutes)
-    _run(sync + ["espn_narracao", "--limite", str(a.resumos)], "ESPN: narração lance a lance dos jogos anteriores", 90)
+    steps.append(_run(sync + ["espn_narracao", "--limite", str(a.resumos)], "ESPN: narração lance a lance dos jogos anteriores", 90))
     # rodada 28h: API core — números Opta por jogador, chutes com xG e posição exata, momentum e lances com coordenadas
-    _run(sync + ["espn_detalhes", "--limite", str(a.core)], "ESPN: números completos (Opta), xG e lances", 100)
+    steps.append(_run(sync + ["espn_detalhes", "--limite", str(a.core)], "ESPN: números completos (Opta), xG e lances", 100))
     if a.semanal or time.gmtime().tm_wday == 0:
         _run(sync + ["espn_elencos"], "ESPN: elencos atuais e lesões (semanal)", 40)
         _run(sync + ["transfermarkt"], "Transfermarkt: valores, clubes e transferências (semanal)", 40)
@@ -216,18 +265,24 @@ def main(argv=None) -> int:
         _run(["-m", "src.scout.evaluation"], "Rankings (avaliação de jogadores)", 60)
         scout_ok = _run(["-m", "src.scout.snapshot"], "Scout: fotografia completa do mercado (notas e potencial)", 120)
     needs_cut = not man.get("teto_mb")            # rodada 28f: pacote antigo (base de 3,4 GB) → refaz com teto já
-    if not diff and not scout_ok and not needs_cut:
+    state = decide_state(True, steps, diff, scout_ok, needs_cut)
+    if state == FAILED:
+        return report_state(FAILED, "todas as etapas de coleta falharam e nenhuma tabela mudou", work)
+    if state == NO_NEW_DATA:
         print("Nada novo (nenhuma tabela publicada mudou e o Scout não foi refeito) — não reenviei.")
-        return 0
+        return report_state(NO_NEW_DATA, f"{sum(bool(x) for x in steps)} de {len(steps)} etapas ok", work)
     if diff:
         print("Tabelas que mudaram: " + ", ".join(diff))
     finalize_db(db)
     SP.build(None, man.get("anos_com_detalhes", 3), with_artifacts=scout_ok, out_dir=work, origin="github-actions",
              nucleo_ready=db, profile=str(man.get("perfil") or "B"), max_mb=man.get("teto_mb"))
     if not a.sem_enviar:
-        SP.send(work)
+        try:
+            SP.send(work)
+        except Exception as exc:                   # noqa: BLE001 — o envio falhou: estado FAILED, job vermelho
+            return report_state(FAILED, f"envio ao dataset falhou: {type(exc).__name__}", work)
     print(f"Concluído em {time.time() - t0:.0f} s.")
-    return 0
+    return report_state(PUBLISHED, f"+{a0[0] - b0[0]} partidas, tabelas: {', '.join(diff) or 'Scout refeito'}", work)
 
 
 if __name__ == "__main__":

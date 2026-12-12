@@ -232,7 +232,10 @@ def _daily(monkeypatch, tmp_path, man, run_ok=True):
     monkeypatch.setattr(SP, "build", lambda *a, **k: built.append(k))
     monkeypatch.setattr(SP, "send", lambda *a, **k: sent.append(1))
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    assert SA.main([]) == 0
+    monkeypatch.setenv("HF_TOKEN", "teste-sem-valor")             # r28n: sem o segredo o robô para (SKIPPED)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "resumo.md"))
+    # r28n: todas as etapas falharam e nada mudou = FAILED (saída 1); senão PUBLISHED/NO_NEW_DATA (saída 0)
+    assert SA.main([]) == (0 if run_ok else 1)
     return calls, built, sent
 
 

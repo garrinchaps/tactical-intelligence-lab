@@ -55,6 +55,54 @@ def _pitch(pos: Dict[str, Any], title: str):
     return fig
 
 
+@_perf_timed("identity._structs")
+@st.cache_data(show_spinner=False, max_entries=48, persist="disk")
+def _structs(names: tuple, version: str) -> Dict[str, Any]:
+    from src.analytics.phase_structures import team_structures
+    from src.ui.context import get_service
+
+    return team_structures(get_service().db, list(names)) or {}
+
+
+def _structures(names: Sequence[str], version: str, stv: Dict[str, Any], key: str) -> None:
+    """Rodada 28n — com a bola × sem a bola pelo PERFIL de cada titular + escola tática mais próxima."""
+    st.markdown("##### ♟️ Com a bola × sem a bola (pelo perfil de cada titular)")
+    try:
+        d = _structs(tuple(names), version)
+    except Exception as exc:                           # noqa: BLE001
+        st.caption(f"Não consegui montar as estruturas agora ({type(exc).__name__}).")
+        return
+    if not d:
+        st.caption("Sem escalação recente com 10+ titulares para montar as estruturas.")
+        return
+    st.caption(f"XI de {d.get('jogo')} (desenho da fonte: {d.get('desenho_escalacao') or '—'}) · "
+               f"{d.get('jogadores_com_numeros', 0)} titulares com números no Scout. {d.get('aviso', '')}")
+    variants = [v for v in d.get("com_bola") or [] if v.get("id") != "base"][:3]
+    for v in variants:
+        with st.expander(f"⚽ {v['nome']} → {v['com_bola']} · evidência {v['forca']} ({v['pontuacao']:.0f}/100)",
+                         expanded=(v is variants[0])):
+            for r in v["papeis"]:
+                st.markdown(f"- {r}")
+            st.caption("Por quê: " + v["por_que"] + (" · Números: " + " | ".join(v["evidencia"]) if v["evidencia"] else ""))
+    sb = d.get("sem_bola") or {}
+    if sb:
+        st.markdown(f"**🛡️ Sem a bola: {sb.get('desenho')} · bloco {sb.get('bloco')}**")
+        for r in sb.get("papeis") or []:
+            st.markdown(f"- {r}")
+        st.caption(sb.get("aviso", ""))
+    esc = d.get("escolas") or []
+    if esc:
+        top = esc[0]
+        st.markdown(f"**🏫 Escola tática mais próxima: {top['nome']}** ({top['proximidade']}% de proximidade nos números "
+                    f"que existem: {', '.join(top['numeros'])})")
+        st.markdown(f"- Ideia: {top['ideia']} · estruturas típicas: {', '.join(top['estruturas'])}")
+        st.markdown(f"- Onde costuma sofrer: {top['fraqueza']}")
+        if len(esc) > 1:
+            st.caption("Outras próximas: " + " · ".join(f"{e['nome']} ({e['proximidade']}%)" for e in esc[1:3]) +
+                       " — aproximação pelos números (posse, PPDA aproximado, bolas longas, cruzamentos), não o que o "
+                       "treinador declara.")
+
+
 def render(team: str, names: Sequence[str], version: str, key: str = "club") -> None:
     st.markdown("#### 🧭 Identidade tática")
     st.caption("Como o time se organiza com e sem a bola. Cada leitura diz a FONTE: lances (coordenadas) ou estatísticas "
@@ -121,6 +169,7 @@ def render(team: str, names: Sequence[str], version: str, key: str = "club") -> 
         st.caption("Sem jogos com lances deste time: desenho ESTIMADO pela " + ps.get("base", "escalação") +
                    " (ataque para a direita). Laterais sobem mais quando o time cruza muito; o bloco sobe com posse e "
                    "pressão alta e recua quando marca atrás. Não é posição medida em campo.")
+    _structures(names, version, stv, key)
     if evi.get("corredores"):
         cor = pd.Series(evi["corredores"]).sort_values(ascending=False)
         st.markdown("**Por onde o time chega ao último terço (lances)** — " +
