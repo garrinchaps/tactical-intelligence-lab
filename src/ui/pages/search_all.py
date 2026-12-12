@@ -162,11 +162,11 @@ def competition_table(version: str, only, real: bool = True) -> pd.DataFrame:
     if c.empty:
         return pd.DataFrame(columns=["competicao", "jogos", "temporadas", "pais"])
     # rodada 28m: a mesma competição com nomes diferentes ("Champions League" × "UEFA Champions League") vira uma linha
-    from src.data_hub.comp_names import comp_key, display_names, season_key
+    from src.data_hub.comp_names import comp_key, display_names, harmonize_seasons
 
     counts = c["competition_name"].value_counts().to_dict()
     show = display_names(counts)
-    c = c.assign(_k=c["competition_name"].map(comp_key), _s=c["season_name"].map(season_key))
+    c = c.assign(_k=c["competition_name"].map(comp_key), _s=harmonize_seasons(c))
     g = c.groupby("_k")
     out = pd.DataFrame({"jogos": g.size(), "temporadas": g["_s"].nunique(),
                         "pais": g["country_name"].agg(lambda s: next((x for x in s if isinstance(x, str) and x), ""))}

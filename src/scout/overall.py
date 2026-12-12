@@ -1053,6 +1053,15 @@ def league_band(u: pd.DataFrame, comps: pd.DataFrame, s: pd.Series, min_regulars
     pct = s.where(regular & ok_league).groupby(lg).rank(pct=True)
     n = lg.map(counts).fillna(0)
     pct = (pct * n - .5) / n.replace(0, np.nan)                  # colocação central (sem 0 % nem 100 %)
+    # rodada 28n: liga com POUCOS titulares medidos (Emirados, Catar, ligas menores — o Palacios do Al-Ain, 7,97 de
+    # nota, ficava fora da regra) usa a colocação dele entre TODOS os titulares medidos, com o centro da PRÓPRIA liga
+    small = regular & ~ok_league & lg.ne("") & lg.map(counts).fillna(0).ge(3)
+    if small.any() and regular.sum() >= min_regulars:
+        gp = s.where(regular).rank(pct=True)
+        ng = float(regular.sum())
+        gp = (gp * ng - .5) / ng
+        pct = pct.where(~small, gp)
+        ok_league = ok_league | small
     zq = pd.Series(norm.ppf(pct.clip(.02, .98)), index=out.index).clip(-2, 2)
     league_center = center.where(regular & ok_league).groupby(lg).transform("median")
     floor = (league_center + 5 * zq).clip(upper=80)

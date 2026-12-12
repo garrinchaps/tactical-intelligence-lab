@@ -204,8 +204,9 @@ def _openplay_text(_OPENPLAY: Dict[str, Any]) -> str:
 
 
 def fotmob_enabled() -> bool:
-    """Ligada por padrão; ENABLE_FOTMOB=false no .env desliga."""
-    return os.getenv("ENABLE_FOTMOB", "true").strip().lower() not in ("0", "false", "nao", "não", "no")
+    """Desligada por padrão (rodada 28n, falha fechada): só ENABLE_FOTMOB=true liga."""
+    from src.data_hub.source_flags import fotmob_enabled as _on
+    return _on()
 
 
 def _fotmob_loop(db=None) -> None:

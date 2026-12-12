@@ -60,6 +60,46 @@ def season_key(season: Any) -> str:
     return s
 
 
+_SPLIT = re.compile(r"^(?:19|20)\d{2}/\d{2}$")
+_YEAR = re.compile(r"^(?:19|20)\d{2}$")
+
+
+def split_season_from_date(year: str, date: Any) -> str:
+    """Temporada de ano cruzado pela data do jogo: julho em diante = Y/Y+1; antes = Y-1/Y."""
+    try:
+        d = str(date)[:10]
+        y, mth = int(d[:4]), int(d[5:7])
+    except (TypeError, ValueError):
+        return year
+    start = y if mth >= 7 else y - 1
+    return f"{start}/{str(start + 1)[-2:]}"
+
+
+def harmonize_seasons(df, comp_col: str = "competition_name", season_col: str = "season_name",
+                      date_col: str = "match_date"):
+    """Rodada 28n: chave de temporada que junta fontes com rótulos diferentes para a MESMA temporada.
+
+    A ESPN chama a Champions 2026/27 de "2026" e a FotMob de "2026/2027" — a página da competição mostrava 2026/27
+    com 0 jogos com lances (os lances da ESPN ficavam numa "temporada 2026" à parte). Regra: numa competição em que
+    alguma fonte usa temporada de ano cruzado ("2026/27"), um rótulo de ano único vira a temporada de ano cruzado
+    pela DATA do jogo (julho em diante = começo da temporada). Competições de ano único (Brasileirão) não mudam.
+    Devolve uma Series alinhada ao df."""
+    import pandas as pd
+
+    if df is None or len(df) == 0:
+        return pd.Series([], dtype=object)
+    sk = df[season_col].map(season_key).astype(str)
+    ck = df[comp_col].map(comp_key)
+    split_comps = set(ck[sk.str.match(_SPLIT)].unique())
+    if not split_comps or date_col not in df.columns:
+        return sk
+    fix = ck.isin(split_comps) & sk.str.match(_YEAR)
+    if fix.any():
+        sk = sk.copy()
+        sk[fix] = [split_season_from_date(y, d) for y, d in zip(sk[fix], df.loc[fix, date_col])]
+    return sk
+
+
 def same_competition(names: Iterable[Any], name: Any) -> List[str]:
     """Todos os nomes da lista que são a mesma competição que `name`."""
     k = comp_key(name)
