@@ -338,8 +338,70 @@ def h_bench(g: Game, q: str, team: str, memory) -> Optional[str]:
 
 from src.intelligence.lab_ai.danger import DANGER, h_danger   # noqa: E402 — r28i: perigo em várias dimensões
 
+
+# rodada 28n: estruturas com e sem a bola (variações do XI pelo perfil medido de cada titular) + escola tática
+PHASES = re.compile(r"com (a )?bola|sem (a )?bola|saida de (bola|tres|3)|linha de (tres|3|dois|2)|3-2-4-1|3-1-5-1|"
+                    r"2-3-5|lateral (invertido|por dentro)|escola tatica|estrutura (ofensiva|defensiva|com|sem)|"
+                    r"como (ele |o time |a equipe )?(se )?(organiza|estrutura|monta)|terceiro zagueiro|lavolpiana|"
+                    r"desenho (atacando|defendendo|ofensivo|defensivo)|jogo de posicao|relacional|gegenpress")
+
+
+def _starters(g: Game, team: str) -> List[Tuple[str, str]]:
+    lu = g.lineups
+    if lu is None or lu.empty or "team_name" not in lu:
+        return []
+    t = lu[lu["team_name"] == team]
+    if "is_starter" in t:
+        t = t[pd.to_numeric(t["is_starter"], errors="coerce").fillna(1) == 1]
+    try:
+        from src.squad.formations import natural_role
+    except Exception:                                   # noqa: BLE001
+        natural_role = None
+    out = []
+    for r in t.itertuples():
+        pos = str(getattr(r, "position", "") or "")
+        code = (natural_role("", pos) if natural_role else "") or pos.upper()
+        out.append((str(r.player_name), code))
+    return out[:11]
+
+
+def h_phase_shapes(g: Game, q: str, team: str, memory) -> Optional[str]:
+    from src.analytics import phase_structures as PS
+
+    xi = _starters(g, team)
+    if len(xi) < 10:
+        return None
+    dims = PS._player_dims([n for n, _ in xi], team)
+    var = PS.possession_variants(xi, dims, {})
+    dfs = PS.defensive_shape(xi, dims, {})
+    if not var:
+        return None
+    best = var[0]
+    fm = None
+    try:
+        from src.intelligence.lab_ai.reasoning import formation_of
+
+        fm = formation_of(g, team)
+    except Exception:                                   # noqa: BLE001
+        pass
+    direct = (f"{g.pt(team)} saiu no papel {('em ' + fm) if fm else ''} e, pelo perfil medido dos titulares, a estrutura "
+              f"com a bola mais provável é **{best.get('com_bola')}** ({best.get('nome')}).").replace("papel  e", "papel e")
+    nums = [f"{len(dims)} de {len(xi)} titulares com números na temporada (percentil na própria posição)"]
+    reading = []
+    for v in var[:3]:
+        pp = v.get("papeis") or []
+        pap = "; ".join(pp) if isinstance(pp, list) else str(pp)
+        reading.append(f"**{v.get('nome')} → {v.get('com_bola')}** (evidência {v.get('forca')}): {v.get('por_que') or ''}"
+                       + (f" Papéis: {pap}." if pap else ""))
+    if dfs:
+        reading.append(f"**Sem a bola:** {dfs.get('desenho')} · bloco {dfs.get('bloco')}. " + "; ".join(dfs.get("papeis") or []))
+    reading.append("São hipóteses pelo perfil de cada jogador; sem coordenadas não há posição medida em campo — "
+                   "confirmar no vídeo.")
+    return _block(direct, nums, reading)
+
+
 OVERRIDES = [(DANGER, h_danger), (WHO_MARKED, h_who_marked), (MAN_MARK, h_man_marking), (REPLACE, h_replacement),
-             (BENCH, h_bench)]
+             (BENCH, h_bench), (PHASES, h_phase_shapes)]
 
 
 def routes(question: str) -> List[Tuple[str, object]]:
@@ -383,6 +445,7 @@ SCENARIO_LABELS = {
     "h_pass_creation": "Relação passes × criação", "h_off_eff": "Eficiência ofensiva (produção, qualidade, conversão)",
     "h_position_compare": "Comparação posição por posição", "h_sector_difficulty": "Setor com mais dificuldade sem a bola",
     "h_player_diff": "Jogador × jogador: o que cada um trouxe", "h_control": "Quem controlou o jogo (por dimensões)",
+    "h_phase_shapes": "Estrutura com e sem a bola (variações do XI)",
 }
 
 

@@ -17,7 +17,8 @@ Regras honestas:
 
 Uso responsável: é o site da FotMob, não uma API contratada — uso pessoal, devagar (1 pedido a cada 1,5 s), com
 retomada (não baixa de novo o que já tem). Pelo comando (`--only fotmob...`) roda quando você manda; a atualização
-automática do app só usa a FotMob se você puser `ENABLE_FOTMOB=true` no .env (`ENABLE_FOTMOB=false` desliga tudo).
+automática do app só usa a FotMob se você puser `ENABLE_FOTMOB=true` no .env (ausente ou qualquer outro valor = desligada;
+rodada 28n: falha fechada, a API respondia HTTP 401 desde 12/2026).
 Os termos de uso da FotMob não autorizam uso comercial dos dados.
 """
 
@@ -175,8 +176,9 @@ class FotmobProvider:
 
     def __init__(self, db: DataHubDB, enabled: Optional[bool] = None):
         self.db = db
-        flag = os.getenv("ENABLE_FOTMOB", "true") if enabled is None else str(enabled)
-        self._enabled = flag.strip().lower() in ("1", "true", "sim", "yes")
+        from src.data_hub.source_flags import fotmob_enabled
+        # rodada 28n: falha fechada — sem ENABLE_FOTMOB=true (ou enabled=True) a FotMob não é chamada
+        self._enabled = fotmob_enabled(enabled)
         # ~0,7 s entre pedidos (≈ 5 mil jogos por hora): rápido, mas sem rajadas; FOTMOB_INTERVALO no .env ajusta
         try:
             gap = max(float(os.getenv("FOTMOB_INTERVALO", "0.7")), 0.3)

@@ -296,7 +296,7 @@ def results_and_fixtures(db, names: Sequence[str], n: int = 4) -> Dict[str, Any]
 
 def team_competitions(cat: pd.DataFrame, names: Sequence[str], days: int = 400) -> List[Dict[str, Any]]:
     """Rodada 28m: competições do time no último ano (nome canônico, temporada, jogos e formato), a LIGA primeiro."""
-    from src.data_hub.comp_names import comp_key, season_key
+    from src.data_hub.comp_names import comp_key, harmonize_seasons
     from src.ui.pages.competition import comp_format
 
     mine = cat[(cat["home_team_name"].isin(names) | cat["away_team_name"].isin(names)) & cat["home_score"].notna()]
@@ -305,9 +305,10 @@ def team_competitions(cat: pd.DataFrame, names: Sequence[str], days: int = 400) 
     last = pd.to_datetime(mine["match_date"], errors="coerce").max()
     mine = mine[pd.to_datetime(mine["match_date"], errors="coerce") >= last - pd.Timedelta(days=days)]
     out: Dict[tuple, Dict[str, Any]] = {}
+    mine = mine.assign(temporada_h=harmonize_seasons(mine).values)
     for r in mine.sort_values("match_date", ascending=False).itertuples():
-        k = (comp_key(r.competition_name), season_key(r.season_name))
-        d = out.setdefault(k, {"competicao": r.competition_name, "temporada": r.season_name, "jogos": 0,
+        k = (comp_key(r.competition_name), r.temporada_h)
+        d = out.setdefault(k, {"competicao": r.competition_name, "temporada": r.temporada_h, "jogos": 0,
                                "ultimo": str(r.match_date)[:10], "formato": comp_format(r.competition_name)})
         d["jogos"] += 1
     rank = {"liga": 0, "misto": 1, "mata": 2}
@@ -318,7 +319,7 @@ def team_ranks(db, names: Sequence[str], comp: Optional[str] = None, season: Opt
     """Gols marcados/sofridos e pontos na competição/temporada do time, com a colocação. Rodada 28m: por padrão a LIGA
     do time na temporada atual (antes era a competição do ÚLTIMO jogo — uma copa ou o estadual), a temporada INTEIRA de
     todas as grafias do nome da competição e uma partida por confronto (`league_dedupe`)."""
-    from src.data_hub.comp_names import comp_key, season_key
+    from src.data_hub.comp_names import comp_key, harmonize_seasons, season_key
     from src.ui.context import get_service  # noqa: F401 (import tardio só para garantir o catálogo em memória)
     from src.ui.pages.competition import comp_format, league_dedupe, standings
 
@@ -333,9 +334,9 @@ def team_ranks(db, names: Sequence[str], comp: Optional[str] = None, season: Opt
     pick = pick or comps[0]
     comp, season = pick["competicao"], pick["temporada"]
     ck, sk = comp_key(comp), season_key(season)
-    mask = cat["home_score"].notna() & (cat["competition_name"].map(comp_key) == ck) & \
-        (cat["season_name"].map(season_key) == sk)
-    m = cat[mask].sort_values("match_date", ascending=False).head(1500)
+    sub = cat[cat["home_score"].notna() & (cat["competition_name"].map(comp_key) == ck)]
+    hs = harmonize_seasons(sub).values
+    m = sub[(hs == sk) | (sub["season_name"].map(season_key).values == sk)].sort_values("match_date", ascending=False).head(1500)
     m = unify_names(m)
     if comp_format(comp) == "liga":
         m = league_dedupe(m)

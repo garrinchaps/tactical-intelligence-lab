@@ -44,7 +44,7 @@ def test_api_exposes_paged_shared_data_without_writing(tmp_path, monkeypatch):
 
 def test_api_readiness_requires_valid_database(tmp_path):
     client = TestClient(create_app(tmp_path / "missing.sqlite"))
-    assert client.get("/healthz").json() == {"status": "ok"}
+    assert client.get("/healthz").json()["status"] == "ok"
     assert client.get("/readyz").status_code == 503
 
 

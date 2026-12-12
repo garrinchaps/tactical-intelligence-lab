@@ -883,13 +883,13 @@ def attach_roster_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
     try:
         with db.connect() as conn:
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'fotmob_rosters'").fetchone():
-                return hist
+                return attach_espn_identity(db, hist)
             ro = pd.read_sql_query("SELECT player_id, team, birth, country, market_value, height, position, fetched_at "
                                    "FROM fotmob_rosters", conn)
     except Exception:
-        return hist
+        return attach_espn_identity(db, hist)
     if ro.empty:
-        return hist
+        return attach_espn_identity(db, hist)
     try:
         from src.squad.planner import national_team_key
 
@@ -922,6 +922,39 @@ def attach_roster_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
                 hist.loc[miss, dst] = k[miss].map(ro2[src_col]).values
     except Exception:                                       # noqa: BLE001
         pass
+    return attach_espn_identity(db, hist)
+
+
+def attach_espn_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 28n — quem continua SEM nascimento/país depois do elenco da FotMob (fechada em 12/2026) recebe o do
+    elenco publicado pela ESPN (`espn_rosters`: nascimento e cidadania), pelo MESMO nome no MESMO clube e só quando o
+    casamento é único. Nada é inventado: sem casamento, a lacuna continua lacuna."""
+    for c in ("nascimento_fm", "nacionalidade_fm"):
+        if c not in hist:
+            hist[c] = None
+    try:
+        with db.connect() as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'espn_rosters'").fetchone():
+                return hist
+            er = pd.read_sql_query("SELECT name, team, birth, citizenship, fetched_at FROM espn_rosters", conn)
+    except Exception:                                       # noqa: BLE001
+        return hist
+    if er.empty:
+        return hist
+    er = er.sort_values("fetched_at")
+    er["_k"] = er["name"].map(lambda n: player_core(_safe_str(n))) + "|" + \
+        er["team"].map(lambda t: _club_qkey(team_core(_safe_str(t))))
+    er = er.drop_duplicates(["_k", "birth"], keep="last")
+    er = er[~er["_k"].duplicated(keep=False)].set_index("_k")
+    nm = hist.get("core_nome", hist.get("core", pd.Series("", index=hist.index))).map(_safe_str)
+    cl = hist.get("ultimo_time", pd.Series("", index=hist.index)).map(lambda t: _club_qkey(team_core(_safe_str(t))))
+    k = nm + "|" + cl
+    for src_col, dst in (("birth", "nascimento_fm"), ("citizenship", "nacionalidade_fm")):
+        miss = hist[dst].isna() | hist[dst].astype(str).str.strip().isin(["", "None", "nan"])
+        if miss.any():
+            val = k[miss].map(er[src_col])
+            val = val.where(val.astype(str).str.strip().ne("") & val.notna(), None)
+            hist.loc[miss, dst] = val.values
     return hist
 
 
@@ -949,7 +982,9 @@ _CITY_QUALIFIER = {"st", "saint", "sankt", "san", "petersburg", "peterburg", "mo
                    # o Dodô e outros ficavam sem idade/valor)
                    "acf", "ss", "sv", "vfb", "vfl", "tsg", "fsv", "bv", "ud", "cd", "sd", "ogc", "osc", "losc", "aj",
                    "sl", "sad", "ca", "cr", "se", "gd", "cp", "if", "bk", "ff", "aik", "hjk", "kaa", "krc", "rsc",
-                   "us", "uc", "ssd", "asd", "acr", "spal", "calcio", "club", "de", "futbol", "foot", "ball"}
+                   "us", "uc", "ssd", "asd", "acr", "spal", "calcio", "club", "de", "futbol", "foot", "ball",
+                   # rodada 28n: "Deportivo Toluca" (cadastro) = "Toluca" (jogos) — o Helinho aparecia duas vezes
+                   "deportivo"}
 
 
 def _club_qkey(core: str) -> str:

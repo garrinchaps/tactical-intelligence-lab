@@ -60,7 +60,11 @@ SUMMARY_PRIORITY = ["bra.1", "bra.2", "bra.copa_do_brazil", "conmebol.libertador
                     "bra.camp.paulista", "bra.camp.carioca", "bra.camp.mineiro", "bra.camp.gaucho", "bra.3",
                     "uefa.europa", "uefa.europa.conf", "por.1", "ned.1", "arg.1", "usa.1", "mex.1", "ksa.1", "eng.2",
                     "esp.2", "ita.2", "ger.2", "fra.2", "bel.1", "tur.1", "sco.1", "uefa.nations", "fifa.world"]
-ROSTER_LEAGUES = ["bra.1", "bra.2", "esp.1", "eng.1", "ita.1", "ger.1", "fra.1", "por.1", "arg.1"]
+# rodada 28n: elencos de TODAS as ligas nacionais de clubes que a ESPN cobre (a FotMob fechou — o elenco da ESPN
+# passa a ser a fonte de nascimento/cidadania de quem estava com "None"). Copas e seleções ficam de fora.
+ROSTER_LEAGUES = ["bra.1", "bra.2", "bra.3", "arg.1", "uru.1", "chi.1", "col.1", "par.1", "ecu.1", "per.1", "bol.1",
+                  "eng.1", "eng.2", "esp.1", "esp.2", "ger.1", "ger.2", "ita.1", "ita.2", "fra.1", "fra.2", "ned.1",
+                  "por.1", "bel.1", "tur.1", "sco.1", "usa.1", "mex.1", "jpn.1", "ksa.1", "aus.1"]
 LEAGUE_NAMES = {k: v.replace("", "") for k, v in LEAGUES.items()}
 
 

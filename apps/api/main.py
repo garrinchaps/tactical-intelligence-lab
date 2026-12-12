@@ -337,7 +337,9 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
-        return {"status": "ok"}
+        # rodada 28n (Issue #33, achado BAIXO): só LIVENESS — o processo respondeu HTTP. Não abre o banco nem testa
+        # dependências; para isso existe /readyz. O rótulo diz exatamente isso.
+        return {"status": "ok", "significado": "API respondeu (liveness); banco e dependências: veja /readyz"}
 
     ready_cache: dict[str, Any] = {"t": 0.0, "ok": None}
     READY_TTL = float(os.getenv("TIL_API_READY_TTL", "300"))

@@ -168,7 +168,7 @@ def render(_ctx=None) -> None:
         empty_state("Nenhuma competição escolhida", "Use o 🔎 Buscar e clique na competição.", "🏆")
         return
     # rodada 28m (TIL-COMP-002): todos os nomes da mesma competição ("Champions League 2004/05" × "UEFA Champions League")
-    from src.data_hub.comp_names import same_competition, season_key
+    from src.data_hub.comp_names import harmonize_seasons, same_competition
 
     try:
         cat = cached_catalog(include_score_only=True)
@@ -179,7 +179,7 @@ def render(_ctx=None) -> None:
     if allm.empty:
         empty_state("Competição sem jogos na base", icon="🏆")
         return
-    allm["season_name"] = allm["season_name"].map(season_key)
+    allm["season_name"] = harmonize_seasons(allm)   # rodada 28n: "2026" (ESPN) = "2026/2027" (FotMob)
     seasons = sorted(allm["season_name"].dropna().astype(str).unique(), reverse=True)
     want = nav.param("season")
     st.markdown(f"## 🏆 {name}")

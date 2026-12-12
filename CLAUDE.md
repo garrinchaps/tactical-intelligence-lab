@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (950 testes verdes na rodada 28m).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (972 testes verdes na rodada 28n).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1617,6 +1617,28 @@ Rodada 28m (11/12/2026, 950 testes verdes) — lista grande do usuário (reclama
   escalações); Victor Hugo do Atlético-MG: o universo tem o volante de 22 anos (FotMob) e o zagueiro veterano — o de
   18 anos não aparece com clube nas fontes; desenho com e sem bola, estudo de escolas táticas e respostas mais profundas do
   Assistente ficam para a próxima rodada.
+
+Rodada 28n (12/12/2026, 972 testes verdes) — o que faltou da lista + achados da Mesa (Issue #33):
+- ✅ Mesa: FotMob FALHA FECHADA (`src/data_hub/source_flags.py`: só "1/true/sim/yes/on" liga; provider e autosync);
+  robô diário com estados PUBLISHED / NO_NEW_DATA / SKIPPED_MISSING_TOKEN (saída 3, `::error::` no workflow) / FAILED
+  (saída 1), resumo no GITHUB_STEP_SUMMARY e `site_estado.json` (`site_atualizar.decide_state/report_state`);
+  `/healthz` diz "API respondeu (liveness)" — banco em /readyz.
+- ✅ Champions 2026/27 com 0 jogos: a ESPN grava a temporada como "2026"; `comp_names.harmonize_seasons` (competição de
+  ano cruzado: mês ≥ 7 = começo da temporada) na competição, busca e painel do clube.
+- ✅ Jogadores com "None" (idade/país): `engine.attach_espn_identity` completa nascimento e nacionalidade pelos elencos da
+  ESPN (nome + clube, só casamento único); `espn_elencos` em 31 ligas nacionais (era só Brasil/Europa principal).
+  Helinho Toluca × Deportivo Toluca: "deportivo" entra em `_CITY_QUALIFIER`.
+- ✅ Palacios/México: liga com poucos titulares medidos usa a colocação GLOBAL entre titulares, centrada no nível da
+  própria liga (`overall.league_band`); Emirados 0,58, Catar 0,55.
+- ✅ Desenho COM e SEM a bola + escolas táticas (`src/analytics/phase_structures.py`): variações do XI pelo perfil medido
+  de cada titular (3-2-4-1 com lateral fixo — o mais defensivo vira 3º zagueiro, o outro ala —; saída lavolpiana
+  3-1-5-1/3-1-2-3-1; lateral por dentro 2-3-5/3-2-5; meia/ponta volta à linha de 2; pontas por dentro ou 2º atacante),
+  bloco sem bola (4-4-2/4-5-1/5-4-1, altura pelo PPDA aproximado), 6 escolas (posicional, gegenpressing, relacional,
+  reativo, direto, atrair pressão) com assinatura nos números. Aba de identidade do time e Assistente
+  (`scenarios.h_phase_shapes`: "como o X se organiza com e sem a bola?"). Tudo hipótese: sem coordenadas não há posição.
+- Nota auditável (Mesa A): já existia ("De onde vem o overall" + `python -m src.tools.por_que_nota`), sem mudança.
+- Não dá daqui: suspensão por briga (fonte aberta não traz), Victor Hugo de 18 anos (sem clube nas fontes), worktree do
+  Codex (só no PC), testes React/celular reais.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
