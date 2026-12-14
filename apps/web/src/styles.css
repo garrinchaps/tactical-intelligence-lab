@@ -25,3 +25,11 @@ body { margin: 0; min-width: 320px; background: radial-gradient(circle at 80% 0%
 .report-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 10px; }
 .ga-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; }
 .ga-slot { background: #111A2E; border: 1px solid #1E2A44; border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+
+
+/* Acessibilidade e estados explícitos de conectividade do shell web. */
+:focus-visible { outline: 3px solid #22D3EE; outline-offset: 3px; }
+.status-online i { background: #54d6ad; box-shadow: 0 0 14px #54d6ad; }
+.status-offline i { background: #ff7777; box-shadow: 0 0 14px #ff7777; }
+.status-checking i { background: #f4c56a; box-shadow: 0 0 12px #f4c56a; }
+.empty-state { padding: 24px 0; line-height: 1.5; }
