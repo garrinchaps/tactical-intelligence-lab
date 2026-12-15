@@ -22,6 +22,7 @@ Arquivo: `.github/workflows/full-regression.yml`.
 
 - Incluído `main` nos gatilhos de push; os padrões de branches de trabalho Codex, Claude, ChatGPT e equipe multi-IA também são cobertos.
 - Adicionado job independente de build web com Node.js 24, `npm ci` (lockfile versionado) e `npm run build`.
+- Atualizadas as actions de checkout, setup-python e setup-node para a linha v7, compatível com runtime Node 24, evitando manter neste workflow as versões antigas que geravam avisos de runtime Node 20.
 - Mantida a suíte Python e o inventário não destrutivo existentes; não se declarou teste Python executado localmente nesta sessão.
 
 ### 2. Estado de conectividade real no shell
