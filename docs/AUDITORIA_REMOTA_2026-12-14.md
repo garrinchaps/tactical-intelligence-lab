@@ -40,6 +40,17 @@ Arquivos: `apps/web/src/api.ts`, `apps/web/src/App.tsx`, `apps/web/src/styles.cs
 - Nenhum arquivo de dados, banco, backup ou segredo foi incluído ou alterado.
 - Não foram alterados filtros de licença, fontes históricas, cálculo de Scout, ratings ou metodologia analítica.
 
+### 4. Gargalo observado na atualização automática do Scout
+
+Evidência: os logs do workflow diário de 14/12/2026 (run 49189468429) registram 80.758 combinações jogador–competição avaliadas em 60,1 s e vários `pandas.errors.PerformanceWarning` por fragmentação em `src/scout/evaluation.py`, especialmente no cálculo de coberturas e métricas.
+
+Alteração proposta nesta branch:
+- Substituir a inserção repetida de colunas temporárias e métricas por construção em blocos e concatenação única.
+- Manter a regra de cobertura específica por fonte: minutos de uma fonte que não mede a métrica não entram no denominador daquela métrica.
+- Adicionar teste sintético que mistura uma fonte com passes e outra sem passes, verificando total, cobertura, por-90 e percentual.
+
+A otimização só deve ser aceita se o teste focado e a regressão completa passarem. A redução efetiva de tempo e de avisos deve ser medida em execução real; ainda não foi comprovada.
+
 ## Pendências que exigem ambiente local ou outra evidência
 
 1. Executar e observar a suíte Python completa no ambiente suportado do projeto; conferir também a compatibilidade entre Python local e Python do CI.
