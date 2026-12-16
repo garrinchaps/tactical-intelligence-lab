@@ -446,6 +446,8 @@ SCENARIO_LABELS = {
     "h_position_compare": "Comparação posição por posição", "h_sector_difficulty": "Setor com mais dificuldade sem a bola",
     "h_player_diff": "Jogador × jogador: o que cada um trouxe", "h_control": "Quem controlou o jogo (por dimensões)",
     "h_phase_shapes": "Estrutura com e sem a bola (variações do XI)",
+    "h_subs_at": "Que trocas eu faria num minuto do jogo",
+    "h_missed_chance": "A chance mais clara desperdiçada (maior xG sem gol)",
 }
 
 

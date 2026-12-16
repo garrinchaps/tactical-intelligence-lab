@@ -1165,8 +1165,142 @@ def h_stat_rank(g: Game, q: str, team: str, memory) -> Optional[str]:
     return H(g, q, team, memory)
 
 
+# ------------------------------------------------------------------------------------------------- r28o: trocas num minuto
+SUBS_AT = re.compile(r"(substitui|troca|mexid|mexer|mexeria|alterac|mudanc)\w*.{0,60}?\b(aos|ao|no|nos|com|ate o|perto dos?|"
+                     r"por volta dos?)\s*(\d{2,3})\s*('|min|minutos?|\b)|\b(aos|no minuto|por volta dos?)\s*(\d{2,3})"
+                     r"\s*(minutos?|')?.{0,40}(substitu|troca|mexe|mexeria|tiraria|colocaria|poria)")
+
+
+def _minute_asked(q: str) -> Optional[int]:
+    m = SUBS_AT.search(_fold(q))
+    if not m:
+        return None
+    v = m.group(3) or m.group(6)
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n if 1 <= n <= 120 else None
+
+
+def _form_until(g: Game, team: str, minute: int) -> pd.DataFrame:
+    """Contribuição de cada jogador ATÉ o minuto pedido (só os lances que já tinham acontecido)."""
+    ev = g.events
+    d = ev[(ev["team_name"] == team) & (pd.to_numeric(ev["minute"], errors="coerce") < minute)
+           & (pd.to_numeric(ev.get("period"), errors="coerce").fillna(1) <= 4)]
+    rows = []
+    for name, e in d.groupby("player_name"):
+        t = e["type_name"]
+        passes = e[t == "Pass"]
+        bad = int(passes["pass_outcome_name"].notna().sum()) if "pass_outcome_name" in e else 0
+        ok = len(passes) - bad
+        lost = int(t.isin(["Dispossessed", "Miscontrol"]).sum())
+        dfn = int(t.isin(["Interception", "Ball Recovery", "Block", "Clearance"]).sum()) + int(
+            ((t == "Duel") & e.get("duel_outcome_name", pd.Series(index=e.index, dtype=object)).astype(str)
+             .str.contains("Won|Success", na=False)).sum())
+        shots = e[t == "Shot"]
+        xg = float(pd.to_numeric(shots.get("shot_statsbomb_xg"), errors="coerce").fillna(0).sum()) if len(shots) else 0.0
+        kp = int(passes.get("pass_shot_assist", pd.Series(dtype=object)).fillna(False).astype(bool).sum()) \
+            if "pass_shot_assist" in passes else 0
+        drb = int(((t == "Dribble") & e.get("dribble_outcome_name", pd.Series(index=e.index, dtype=object))
+                   .astype(str).eq("Complete")).sum())
+        score = ok * .03 - bad * .07 - lost * .12 + dfn * .12 + len(shots) * .1 + xg * 1.5 + kp * .25 + drb * .1
+        rows.append({"player": name, "ok": ok, "bad": bad, "lost": lost, "def": dfn, "shots": len(shots), "xg": xg,
+                     "kp": kp, "drb": drb, "score": score, "acoes": len(e)})
+    return pd.DataFrame(rows)
+
+
+def h_subs_at(g: Game, q: str, team: str, memory) -> Optional[str]:
+    """'quais substituições você faria aos 65?' — recomendação com o que se sabia NAQUELE minuto: placar, quem estava
+    mal até ali, quem ainda estava no banco. (Antes devolvia a lista de impacto das trocas do jogo inteiro.)"""
+    m = _minute_asked(q)
+    if m is None:
+        return None
+    pos = positions(g)
+    ment = mentions(g, q)
+    teams = ment or list(g.teams)
+    goals = [e for e in g.timeline if e.get("type") == "Goal" and (_f(e.get("minute")) or 0) <= m]
+    sc = {t: sum(1 for e in goals if e.get("team") == t) for t in g.teams}
+    out, reading = [], []
+    for t in teams:
+        o = g.other(t)
+        subs = _subs(g, t)
+        done = [e for e in subs if (_f(e.get("minute")) or 999) <= m]
+        later = [e for e in subs if (_f(e.get("minute")) or 0) > m]
+        on = set()
+        if g.has_events and g.events is not None:
+            xi = g.events[(g.events["type_name"] == "Starting XI") & (g.events["team_name"] == t)]
+            played = g.events[(g.events["team_name"] == t) & (pd.to_numeric(g.events["minute"], errors="coerce") < m)]
+            on = set(played["player_name"].dropna())
+        else:
+            p = _players(g, t)
+            on = set(p["player"]) if not p.empty else set()
+        on -= {str(e.get("related")) for e in done}
+        on -= {str(e.get("player")) for e in later}
+        on -= {str(e.get("player")) for e in done}        # quem acabou de entrar não sai de novo
+        state = ("perdendo" if sc[t] < sc[o] else "ganhando" if sc[t] > sc[o] else "empatando")
+        left = max(0, (5 if m <= 90 else 6) - len(done))
+        head = (f"**{g.pt(t)}** ({state} por {sc[t]} x {sc[o]} aos {m}', {len(done)} troca(s) feita(s), {left} disponível(is))")
+        if g.has_events and g.events is not None:
+            f = _form_until(g, t, m)
+            f = f[f["player"].isin(on)]
+            f = f[[setor_of(pos.get((t, n), "")) not in ("goleiro",) for n in f["player"]]]
+        else:
+            p = _players(g, t)
+            f = p[p["player"].isin(on)].rename(columns={"rating": "score"}) if not p.empty and "rating" in p else pd.DataFrame()
+        if f.empty:
+            continue
+        f = f.assign(_set=[setor_of(pos.get((t, n), "")) or _sector_by_name(g, t, n) for n in f["player"]])
+        bench = [str(e.get("player")) for e in later]
+        bench_set = {b: _sector_by_name(g, t, b) for b in bench}
+        want = ["ataque", "meio"] if state == "perdendo" else (["defesa", "meio"] if state == "ganhando" else ["meio", "ataque"])
+        picks, used_in = [], set()
+        for setor in want + ["defesa", "meio", "ataque"]:
+            if len(picks) >= min(2, left):
+                break
+            cand = f[(f["_set"] == setor) & ~f["player"].isin([p_[0] for p_ in picks])].sort_values("score")
+            if cand.empty:
+                continue
+            r = cand.iloc[0]
+            if len(f[f["_set"] == setor]) >= 2 and r.score >= f[f["_set"] == setor]["score"].median():
+                continue
+            inn = next((b for b, sct in bench_set.items() if sct == setor and b not in used_in), None)
+            if inn is None and state == "perdendo":
+                inn = next((b for b, sct in bench_set.items() if sct == "ataque" and b not in used_in), None)
+            if inn:
+                used_in.add(inn)
+            why = []
+            if "bad" in r and (r.ok + r.bad) >= 8:
+                why.append(f"{int(r.ok)}/{int(r.ok + r.bad)} passes certos")
+            if "lost" in r and r.lost:
+                why.append(f"{int(r.lost)} perda(s) de bola")
+            if "def" in r and setor != "ataque":
+                why.append(f"{int(r['def'])} ação(ões) defensiva(s)")
+            if "shots" in r and setor == "ataque":
+                why.append(f"{int(r.shots)} chute(s), xG {fmt(r.xg, 2)}")
+            picks.append((r.player, setor, inn, why))
+        lines = []
+        for name, setor, inn, why in picks:
+            lines.append(f"sai **{name}** ({pos_pt(pos.get((t, name), '')) or setor}) — até ali: {', '.join(why) or 'pouca participação'}"
+                         + (f" · entra **{inn}** (mesmo setor, ainda no banco aos {m}')" if inn else
+                            " · entra um reserva do mesmo setor (a fonte não lista o banco completo)"))
+        goal = {"perdendo": "mais gente perto da área e um passe a mais no último terço",
+                "ganhando": "pernas novas para pressionar e proteger o corredor que mais sofreu",
+                "empatando": "renovar o meio para não perder o controle e ganhar profundidade"}[state]
+        out.append(head + ": " + ("; ".join(lines) if lines else "manteria o time — ninguém destoava no setor até ali")
+                   + f". Objetivo: {goal}.")
+        if later:
+            reading.append(f"O que o técnico do {g.pt(t)} fez depois: " + "; ".join(
+                f"{int(_f(e.get('minute')) or 0)}' {e.get('player')} no lugar de {e.get('related')}" for e in later[:4]) + ".")
+    if not out:
+        return None
+    return _block(f"o que eu mudaria aos {m}', com o que se sabia naquele momento:", out, reading,
+                  "recomendação (hipótese) feita só com os lances ATÉ o minuto pedido; cansaço, cartão a cumprir e "
+                  "instrução do técnico não são medidos.")
+
+
 OVERRIDES = [
-    (STAT_RANK, h_stat_rank), (CF_FIRST, h_first_goal_cf), (NEXT_OPP, h_next_opponent), (BENCH_UNUSED, h_bench_unused),
+    (SUBS_AT, h_subs_at), (STAT_RANK, h_stat_rank), (CF_FIRST, h_first_goal_cf), (NEXT_OPP, h_next_opponent), (BENCH_UNUSED, h_bench_unused),
     (SUB_EARLY, h_sub_earlier), (SUBS_INTENT, h_subs_intent), (SUBS_IMPACT, h_subs_impact),
     (EQUAL, h_equalizer), (SHOOT_COMB, h_shoot_or_combine), (THREE, h_three_ways), (P2C, h_poss_to_chances),
     (FAIR, h_fair_result), (PLAN_EXEC, h_plan_exec), (BUILD, h_build_up), (COSTLY, h_costly_error),

@@ -81,6 +81,24 @@ def is_women_team(names: Iterable[str]) -> bool:
     return any(isinstance(n, str) and _TEAM_RE.search(n) for n in names or [])
 
 
+# rodada 28o: base (sub-20, sub-17, juniores) nunca se mistura com o profissional — o provável XI do Mineiro vinha com
+# os garotos da Copinha/sub-20 e o elenco principal recebia jogadores da base que nunca subiram
+YOUTH_LIKE = ["%sub-2%", "%sub 2%", "%sub2%", "%sub-1%", "%sub 1%", "%sub1%", "%u-2%", "%u-1%", "% u2%", "% u1%",
+              "%under 2%", "%under-2%", "%under 1%", "%under-1%", "%youth%", "%juvenil%", "%junior%", "%júnior%",
+              "%copinha%", "%primavera%", "%juniores%", "%aspirantes%", "%reserve league%", "%premier league 2%",
+              "%professional development%"]
+_YOUTH_RE = re.compile(r"\bsub.?(1\d|2[0-3])\b|\bu.?(1\d|2[0-3])\b|under.?(1\d|2[0-3])|youth|juvenil|j[uú]nior|"
+                       r"juniores|copinha|primavera|aspirantes|reserve league|premier league 2|professional development", re.I)
+
+
+def is_youth_competition(name: object) -> bool:
+    return bool(_YOUTH_RE.search(str(name or "")))
+
+
+def is_youth_team(names: Iterable[str]) -> bool:
+    return any(_YOUTH_RE.search(str(n or "")) for n in names or [])
+
+
 def comp_sql(names: Sequence[str], alias: str = "m") -> str:
     """Trecho SQL ' AND ...' que deixa só as competições do mesmo gênero do time (pela coluna competition_name).
     Rodada 27: também tira as ligas NACIONAIS de outro país (Santos × Santos Laguna, Barcelona × Barcelona SC) —
@@ -88,6 +106,9 @@ def comp_sql(names: Sequence[str], alias: str = "m") -> str:
     col = f"LOWER(COALESCE({alias}.competition_name, ''))" if alias else "LOWER(COALESCE(competition_name, ''))"
     any_women = "(" + " OR ".join(f"{col} LIKE '{p}'" for p in WOMEN_LIKE) + ")"
     out = f" AND {any_women}" if is_women_team(names) else f" AND NOT {any_women}"
+    if not is_youth_team(names) and not is_women_team(names):
+        any_youth = "(" + " OR ".join(f"{col} LIKE '{p}'" for p in YOUTH_LIKE) + ")"
+        out += f" AND NOT {any_youth}"
     foreign = foreign_competitions(names)
     if foreign:
         raw = f"COALESCE({alias}.competition_name, '')" if alias else "COALESCE(competition_name, '')"

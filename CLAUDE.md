@@ -1640,6 +1640,25 @@ Rodada 28n (12/12/2026, 972 testes verdes) — o que faltou da lista + achados d
 - Não dá daqui: suspensão por briga (fonte aberta não traz), Victor Hugo de 18 anos (sem clube nas fontes), worktree do
   Codex (só no PC), testes React/celular reais.
 
+Rodada 28o (16/12/2026, 988 testes verdes) — reclamações de 14/12 com prints (detalhe em docs/MESA_RODADA_28O.md):
+- ✅ Tiro de meta contado como gol (bug da 28m: Bayern × Slavia 4 x 3, oficial 3 x 5): `quality.is_goal_text`; reparo único
+  `espn_core.repair_goal_kicks` (worker `espn_tiro_de_meta_r28o` + início do `espn_detalhes`) apaga só lances/chutes
+  `espn_opta` dos jogos inflados e eles são baixados de novo. Posição dos lances da ESPN pela escalação
+  (`service.fill_positions_from_lineups`) — acabou "função não identificada"; `KeyError 'ofensiva'` corrigido.
+- ✅ ESPN: resumo vazio guardado para sempre no cache (Cruzeiro × Internacional só com placar) → novo pedido sem cache e
+  tabela `espn_summary_empty` (7 dias); fila Brasil → 5 grandes → Champions/Libertadores/Sul-Americana/Intercontinental/
+  Mundial → resto, últimos 30 dias primeiro; copas nacionais, Supercopa da UEFA e Intercontinental (`fifa.intercontinental_cup`).
+- ✅ Assistente: apelidos (`brain.NICKNAMES`: Dibu = Emiliano Martínez), "quem mais desarmou" = só desarmes, "quem menos
+  participou defensivamente" = ações por 90, chance mais clara perdida (`h_missed_chance`), trocas num minuto
+  (`h_subs_at`), perguntas longas (`lab_ai/longform.py`: relatório com itens, dois jogadores, goleiros, ranking
+  defensivo por posição), xT com vírgula, rótulos variados (`clean._vary`), cartões do rival sem "Fato/Padrão".
+- ✅ Escalação: Paris FC ≠ PSG (`team_alias.contradicts`), jogo já disputado fora do próximo jogo (`matchday.drop_played`),
+  competições de base fora de toda consulta do time profissional (`gender.is_youth_competition` no `comp_sql`).
+- ✅ Scout: verba manda (`scout.within_budget`, 120%; perfis 60/100/120%), qualidade média pesada pelos minutos
+  (`squad_quality`), liga nacional vence o estadual (`engine.pick_league`). Séries A–D do ano seguinte pela tabela
+  (`src/analytics/divisions.py`, página da competição). Prova fixa 232/232.
+- Não feito: aba própria para a base na Escalação; idade/país da Série B depende dos elencos baixados.
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

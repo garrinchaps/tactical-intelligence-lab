@@ -127,5 +127,8 @@ def test_vuln_cards_have_fact_pattern_interpretation_hypothesis():
 
     h = cards_html([{"titulo": "X é muito driblado", "gravidade": 80, "evidencia": "2.1 vezes driblado por 90",
                      "explorar": "atacar o lado dele", "base": "6 jogos, 453 min"}])
-    for k in ("Fato:", "Padrão:", "Interpretação:", "Como explorar:", "Hipótese a confirmar:"):
+    # rodada 28o: o conteúdo continua (fato, base, leitura, como explorar, o que conferir), sem os rótulos fixos
+    for k in ("2.1 vezes driblado por 90", "6 jogos, 453 min", "atacar o lado dele", "Vale conferir no vídeo"):
         assert k in h
+    for k in ("Fato:", "Padrão:", "Interpretação:"):
+        assert k not in h

@@ -193,8 +193,8 @@ def _pl(n: Any, singular: str, plural: str) -> str:
 def _fmt(v: Any) -> str:
     if v is None:
         return "—"
-    if isinstance(v, float):
-        return f"{v:g}"
+    if isinstance(v, float):                 # r28o: "3.268" → "3,27" (vírgula decimal, 2 casas)
+        return (f"{v:.2f}".rstrip("0").rstrip(",.") if abs(v) < 100 else f"{v:.0f}").replace(".", ",")
     return str(v)
 
 

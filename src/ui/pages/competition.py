@@ -158,6 +158,32 @@ def knockout_view(m: pd.DataFrame) -> None:
                     + "  \n".join(f"<small>{j}</small>" for j in t["jogos"]), unsafe_allow_html=True)
 
 
+def _division_block(name: str, season: str) -> None:
+    """Rodada 28o: Séries A/B/C/D do ano seguinte pela tabela desta temporada (estimativa, regra declarada)."""
+    from src.analytics.divisions import SERIES, next_season
+    from src.data_hub.comp_names import comp_key
+
+    if comp_key(name) not in SERIES or not str(season).isdigit():
+        return
+    with st.expander(f"📅 Quem joga cada série em {int(season) + 1} (pela tabela de {season})"):
+        from src.ui.context import cached_catalog
+
+        plan = next_season(cached_catalog(include_score_only=True), str(season))
+        st.caption("Estimativa pela classificação calculada dos placares da base: 4 sobem e 4 descem em cada série "
+                   "(regulamento da CBF — confira o do ano). 🆕 = chega de outra série. Não é a lista oficial da CBF.")
+        cols = st.columns(4)
+        for c, k in zip(cols, SERIES):
+            v = plan[k]
+            c.markdown(f"**{v['serie']} {int(season) + 1}** · {len(v['times'])} times")
+            if v["times"]:
+                c.markdown("\n".join(f"- {pt(t)}{' 🆕' if t in v['chegam'] else ''}"
+                                      for t in v["times"]))
+            else:
+                c.caption("sem dados na base")
+            for a in v["avisos"]:
+                c.caption("⚠️ " + a)
+
+
 def render(_ctx=None) -> None:
     from src.ui.context import cached_catalog
     from src.ui.pages.search_all import one_per_game
@@ -238,5 +264,6 @@ def render(_ctx=None) -> None:
                                                         "pontos": "Pontos", "posicao_pagerank": "Pos. PageRank",
                                                         "posicao_pontos": "Pos. pontos", "diferença": "Diferença"}),
                                      hide_index=True, width="stretch")
+            _division_block(name, sea)
             pick = st.selectbox("Abrir o time", tab["time"].tolist(), format_func=pt, key=f"comp_team_{name}_{sea}")
             nav.link(f"🛡️ Ver {pt(pick)}", "time", key=f"comp_team_open_{name}", name=pick)

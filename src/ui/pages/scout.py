@@ -978,6 +978,30 @@ def _starter_quality(roster: pd.DataFrame) -> Dict[str, float]:
     return {str(k): float(v) for k, v in q.groupby(roster["papel"]).max().items() if pd.notna(v)}
 
 
+def squad_quality(roster: pd.DataFrame) -> float:
+    """Rodada 28o — qualidade média do elenco que JOGA: média ponderada pelos minutos dos últimos 12 meses de quem
+    entrou em campo (o "55" do Cruzeiro vinha de juvenis e cadastros sem minuto puxando a média para baixo). Sem
+    minutos em ninguém, média simples de quem tem nota."""
+    if roster is None or roster.empty or "qualidade" not in roster:
+        return float("nan")
+    q = pd.to_numeric(roster["qualidade"], errors="coerce")
+    mins = pd.to_numeric(roster["minutos_12m"], errors="coerce") if "minutos_12m" in roster else pd.Series(np.nan, index=roster.index)
+    ok = q.notna() & (mins.fillna(0) > 0)
+    if ok.sum() >= 5:
+        return float(np.average(q[ok], weights=mins[ok]))
+    return float(q.mean()) if q.notna().any() else float("nan")
+
+
+def within_budget(df: pd.DataFrame, budget_eur: float, cap: float = 1.2) -> pd.DataFrame:
+    """Rodada 28o — a verba MANDA: com verba definida, ninguém com valor de mercado acima de cap × verba aparece nas
+    sugestões (era o Watkins de € 25 mi para o Cruzeiro com verba de € 10 mi). Valor desconhecido continua (não vira
+    zero nem "caro"), e o cartão diz que o valor não é conhecido."""
+    if df is None or df.empty or not budget_eur or budget_eur <= 0 or "valor_mercado_eur" not in df:
+        return df
+    val = pd.to_numeric(df["valor_mercado_eur"], errors="coerce")
+    return df[val.isna() | (val <= cap * budget_eur)]
+
+
 def _profile_groups(ranked: pd.DataFrame, roster: pd.DataFrame, budget: float, pool: Optional[pd.DataFrame] = None,
                     exclude: Optional[set] = None, enrich=None):
     """Rodada 27 — três perfis de contratação, cada um com 3 nomes:
@@ -1031,11 +1055,11 @@ def _profile_groups(ranked: pd.DataFrame, roster: pd.DataFrame, budget: float, p
             a_ = pd.concat([a_, b_.assign(_perfil_aproximado=True)])
         return a_
 
-    young = pick((age <= 21) & (pot >= ref) & fits(.8), (age <= 21) & (pot >= ref - 6) & fits(1.0),
+    young = pick((age <= 21) & (pot >= ref) & fits(.6), (age <= 21) & (pot >= ref - 6) & fits(.8),
                  pot * 2 + order / 10, set())
     invest = pick(age.between(22, 26) & (q >= ref - 5) & (pot >= ref) & fits(1.0),
                   age.between(22, 26) & (q >= ref - 9) & fits(1.0), (pot - q) + q + order / 20, set(young.index))
-    ready = pick((q >= ref + 1) & (age <= 31) & fits(1.5), (q >= ref - 2) & (age <= 31) & fits(1.5),
+    ready = pick((q >= ref + 1) & (age <= 31) & fits(1.2), (q >= ref - 2) & (age <= 31) & fits(1.2),
                  q * 2 + order / 10, set(young.index) | set(invest.index))
     return [("🌱 Jovens promessas", "até 21 anos, potencial acima do titular atual da posição e preço até 60% da verba", young),
             ("📈 Para investir", "22 a 26 anos, já perto do titular e com espaço para crescer, dentro da verba", invest),
@@ -1520,7 +1544,9 @@ def render(_ctx=None):
                             st.caption("≈ mais próximo do perfil")
                         _player_card(row.to_dict(), roster, team, int(idx), plan_key, rejected_key)
                 st.markdown("##### 🎯 Outras opções da IA")
-                rest = top5[~top5.index.isin(shown)]
+                rest = within_budget(top5[~top5.index.isin(shown)], budget_m * 1e6, 1.2)
+                if budget_m > 0 and len(rest) < len(top5[~top5.index.isin(shown)]):
+                    st.caption(f"Acima de 120% da verba (€ {budget_m * 1.2:.1f} mi) ficaram de fora. Aumente a verba para ver.")
                 for idx, row in rest.head(3).iterrows():
                     _player_card(row.to_dict(), roster, team, int(idx), plan_key, rejected_key)
                 if top5.empty:
@@ -1562,11 +1588,12 @@ def render(_ctx=None):
                     st.info("Nenhum atleta atende aos filtros atuais. Amplie a faixa ou use a busca manual.")
     with tabs[1]:
         if tabs[1].open is not False:          # rodada 21: só a aba aberta é montada
-            quality = pd.to_numeric(roster.get("qualidade"), errors="coerce").mean() if not roster.empty else np.nan
+            quality = squad_quality(roster)
             age = pd.to_numeric(roster.get("idade"), errors="coerce").mean() if not roster.empty else np.nan
             k = st.columns(5)
             k[0].metric("Jogadores", len(roster))
-            k[1].metric("Qualidade média", f"{quality:.0f}/100" if pd.notna(quality) else "—")
+            k[1].metric("Qualidade média", f"{quality:.0f}/100" if pd.notna(quality) else "—",
+                        help="Média de quem jogou nos últimos 12 meses, pesada pelos minutos (reserva sem minuto não puxa).")
             k[2].metric("Idade média", f"{age:.1f}" if pd.notna(age) else "—")
             k[3].metric("Valor do elenco", _money(financial.get("valor_elenco_eur")))
             k[4].metric("Jogos analisados", diagnosis.get("partidas_analisadas", 0))

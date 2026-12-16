@@ -35,6 +35,19 @@ def _kind(name: str) -> str:
     return m.group(0).lower() if m else ""
 
 
+def contradicts(a: str, b: str) -> bool:
+    """Rodada 28o: "Paris FC" × "Paris Saint-Germain" — um nome é o outro com palavras A MAIS que não são sufixo
+    institucional (FC, SC…). É o padrão de dois clubes da mesma cidade; nunca vira apelido (o Paris FC aparecia com
+    Hakimi, Pacho e Marquinhos na Escalação)."""
+    from src.data_lake.ids import SUFFIXES, team_core
+
+    ca, cb = set(team_core(a).split()), set(team_core(b).split())
+    if not ca or not cb or ca == cb:
+        return False
+    small, big = (ca, cb) if len(ca) <= len(cb) else (cb, ca)
+    return small < big and bool((big - small) - SUFFIXES)
+
+
 def learn(matches: pd.DataFrame, min_evidence: int = MIN_EVIDENCE) -> pd.DataFrame:
     """matches: match_date, data_source, home_team_name, away_team_name, home_score, away_score → pares (a, b, n)."""
     from src.data_lake.ids import team_core
@@ -68,6 +81,7 @@ def learn(matches: pd.DataFrame, min_evidence: int = MIN_EVIDENCE) -> pd.DataFra
         return pd.DataFrame(columns=["name", "other", "evidence"])
     p = pd.concat(pairs, ignore_index=True)
     p = p[p["name"].map(_kind) == p["other"].map(_kind)]  # masculino × feminino / sub-20 / B nunca se juntam
+    p = p[[not contradicts(a, b) for a, b in zip(p["name"], p["other"])]]   # r28o: Paris FC ≠ Paris Saint-Germain
     lo = p["name"].where(p["name"] < p["other"], p["other"])
     hi = p["other"].where(p["name"] < p["other"], p["name"])
     games = pd.DataFrame({"name": lo, "other": hi, "d": p["d"].dt.strftime("%Y-%m-%d")})
@@ -114,6 +128,7 @@ def _load(db) -> Dict[str, Set[str]]:
             x = parent[x]
         return x
 
+    rows = [(a, b) for a, b in rows if not contradicts(a, b)]   # r28o: tabela antiga gravada antes da regra
     for a, b in rows:
         ra, rb = find(a), find(b)
         if ra != rb:
