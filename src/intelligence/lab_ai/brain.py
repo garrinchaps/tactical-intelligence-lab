@@ -185,6 +185,17 @@ def h_goals(g: Game, q: str, team: str, memory) -> Optional[str]:
 
 
 # ------------------------------------------------------------------------------------------------- jogador
+# apelido (como o torcedor fala) → palavras do nome de registro que as fontes usam
+NICKNAMES = {
+    "dibu": "emiliano martinez", "cuti": "cristian romero", "fideo": "angel di maria", "pulga": "lionel messi",
+    "toro": "lautaro martinez", "arana": "julian alvarez", "kun": "sergio aguero", "papu": "alejandro gomez",
+    "dibu martinez": "emiliano martinez", "cr7": "cristiano ronaldo", "ney": "neymar", "vini": "vinicius junior",
+    "vinijr": "vinicius junior", "gabigol": "gabriel barbosa", "bruno g": "bruno guimaraes", "kvara": "khvicha kvaratskhelia",
+    "kdb": "kevin bruyne", "trent": "alexander arnold", "taa": "alexander arnold", "cucu": "marc cucurella",
+    "mac allister": "alexis allister", "enzo": "enzo fernandez", "depay": "memphis depay", "griezmann": "antoine griezmann",
+}
+
+
 def find_player(g: Game, q: str) -> Tuple[Optional[pd.Series], List[str], List[str]]:
     """(linha do jogador, palavras procuradas, nomes parecidos)."""
     p = _players(g)
@@ -199,13 +210,27 @@ def find_player(g: Game, q: str) -> Tuple[Optional[pd.Series], List[str], List[s
     words = [w for w in words if not any(_sim(w, t) >= .8 for t in tnames)]
     if not words or not names:
         return None, words, []
-    best, score = None, 0.0
+    # rodada 28o: apelido → nome de registro ("Dibu Martínez" respondia sobre o LAUTARO Martínez: só "martinez" casava
+    # e o primeiro Martínez da lista vencia). Agora: apelidos conhecidos + nota pela SOMA das palavras que casam.
+    look = list(words)
+    joined = " ".join(words)
+    for nick, real in NICKNAMES.items():
+        if re.search(rf"\b{nick}\b", joined):
+            look += [w for w in real.split() if w not in look]
+    best, score, tie = None, 0.0, []
     for n in names:
-        parts = re.sub(r"[^a-z ]", " ", _fold(n)).split()
-        sc = max((_sim(w, x) for w in words for x in parts if len(x) >= 3), default=0)
-        if sc > score:
-            best, score = n, sc
+        parts = [x for x in re.sub(r"[^a-z ]", " ", _fold(n)).split() if len(x) >= 3]
+        if not parts:
+            continue
+        sims = [max((_sim(w, x) for x in parts), default=0) for w in look]
+        top = max(sims, default=0)
+        sc = top + 0.5 * sum(v for v in sims if v >= .8) if top >= .8 else top
+        if sc > score + 1e-9:
+            best, score, tie = n, sc, []
+        elif abs(sc - score) <= 1e-9 and best and n != best:
+            tie.append(n)
     if best and score >= .8:
+        g._player_tie = tie[:3]
         row = p[p["player"] == best].iloc[0] if not p.empty and (p["player"] == best).any() else pd.Series({"player": best})
         return row, words, []
     close = difflib.get_close_matches(" ".join(words), names, n=4, cutoff=.4)
@@ -973,21 +998,31 @@ def coaches(g: Game) -> List[str]:
 
 
 def players_in(g: Game, q: str) -> List[str]:
-    """Todos os jogadores citados na pergunta (na ordem), tolerando erro de digitação e nome curto ('messi')."""
-    words = [w for w in re.sub(r"[^a-z ]", " ", _fold(q)).split() if len(w) >= 3 and w not in STOP]
+    """Todos os jogadores citados na pergunta (na ordem), tolerando erro de digitação e nome curto ('messi').
+    Rodada 28o: apelidos ("Dibu") e nome em duas palavras ("Emiliano Martínez") viram UM jogador — antes "martinez"
+    puxava também o Lautaro Martínez."""
+    fq = _fold(q)
+    for nick, real in NICKNAMES.items():
+        fq = re.sub(rf"\b{nick}\b", real, fq)
+    words = [w for w in re.sub(r"[^a-z ]", " ", fq).split() if len(w) >= 3 and w not in STOP]
     tnames = {w for t in g.teams for w in re.sub(r"[^a-z ]", " ", _fold(t) + " " + _fold(g.pt(t))).split()}
     words = [w for w in words if not any(_sim(w, t) >= .8 for t in tnames)]
-    out = []
-    for w in words:
-        best, sc = None, 0.0
-        for n in all_names(g):
-            for x in re.sub(r"[^a-z ]", " ", _fold(n)).split():
-                if len(x) >= 3:
-                    v = _sim(w, x)
-                    if v > sc:
-                        best, sc = n, v
-        if best and sc >= .8 and best not in out:
-            out.append(best)
+    parts = {n: [x for x in re.sub(r"[^a-z ]", " ", _fold(n)).split() if len(x) >= 3] for n in all_names(g)}
+
+    def cands(w):
+        return {n for n, xs in parts.items() if any(_sim(w, x) >= .8 for x in xs)}
+    out: List[str] = []
+    for i, w in enumerate(words):
+        c = cands(w)
+        if not c or c & set(out):
+            continue
+        if len(c) > 1:                                   # sobrenome repetido: desempata pela palavra vizinha
+            near = [words[j] for j in (i - 1, i + 1) if 0 <= j < len(words)]
+            both = {n for n in c if any(_sim(v, x) >= .8 for v in near for x in parts[n])}
+            if both:
+                c = both
+        best = max(c, key=lambda n: max(_sim(w, x) for x in parts[n]))
+        out.append(best)
     return out
 
 
@@ -1395,6 +1430,10 @@ def h_stat_rank(g: Game, q: str, team: str, memory) -> Optional[str]:
 
     if DANGER.search(fq):                     # r28i: perigo tem várias faces — não só passes para finalização
         return h_danger(g, q, team, memory)
+    if re.search(r"defensiv|\bdefesa\b|marcac|sem a bola|recompos", fq):   # r28o: "menos participou defensivamente"
+        from src.intelligence.lab_ai.situations import h_def_influence     # não é ranking de toques na bola
+
+        return h_def_influence(g, q, team, memory)
     if not re.search(r"\bquem\b|qual jogador|quais jogadores|que jogador|jogador(es)? (que|com)", fq):
         return None
     p = _players(g)
@@ -1717,6 +1756,20 @@ def respond(question: str, meta: Dict[str, Any], df, box, focus: str = "", db=No
         if fu:
             return {"markdown": fu, "intent": "continuacao", "confianca": 1.0, "team": mem.get("team") or g.teams[0],
                     "probs": {}, "fidelidade": 1.0, "foco_jogador": mem.get("foco_jogador"), "estat": mem.get("estat")}
+    if not force_intent and not _split_done:          # rodada 28o: relatório completo, dois jogadores, goleiros
+        from src.intelligence.lab_ai import longform as LF
+
+        team_lf = pick_team(g, question, focus, memory, "loser")
+        lf = LF.answer(g, question, team_lf, memory)
+        if lf:
+            from src.intelligence.lab_ai import answer_judge as J
+
+            src = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
+            md = lf[1] + f"\n\n_Fonte: {src}; {g.score()}._"
+            r = {"markdown": md, "intent": lf[0], "confianca": 1.0, "team": team_lf, "probs": {},
+                 "fidelidade": round(J.score(question, md), 2)}
+            r["foco_jogador"], r["estat"] = _focus_of(g, question, md)
+            return r
     from src.intelligence.lab_ai import composite as _CP
 
     _hit_full = None

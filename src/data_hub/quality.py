@@ -128,6 +128,16 @@ def validate_events(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({"index": out.index, "problema": out.str.rstrip("; ").values})
 
 
+def is_goal_text(low: str) -> bool:
+    """Rodada 28o: "Goal Kick" (tiro de meta) começava com "goal" e virava GOL — Bayern × Slavia com 9 "gols" do goleiro.
+    Gol é "goal", "goal - header", "goal!"… nunca "goal kick"/"goal line"."""
+    low = str(low or "").strip().lower()
+    if low == "goal":
+        return True
+    rest = low[4:].lstrip() if low.startswith("goal") else ""
+    return bool(low.startswith("goal")) and (rest[:1] in ("-", "!", "(", ":", "–") or rest.startswith("scored"))
+
+
 def canon_timeline_event(event_type: Any, detail: Any = "") -> tuple:
     """Rodada 28m: um formato só para a linha do tempo de todas as fontes (o da API-Football):
     gol → ("Goal", "Normal Goal" | "Penalty" | "Own Goal" | "Header"…), pênalti perdido → ("Penalty Missed", …),
@@ -147,6 +157,8 @@ def canon_timeline_event(event_type: Any, detail: Any = "") -> tuple:
         return et, det
     if low in ("own goal",) or low.startswith("own goal"):
         return "Goal", "Own Goal"
+    if low.startswith("goal") and low != "goal" and not is_goal_text(low):
+        return et, det                                  # "Goal Kick" é tiro de meta, NÃO gol (rodada 28o)
     if low.startswith("goal") and low != "goal":
         kind = et.split("-", 1)[-1].strip() if "-" in et else ""
         if "own" in kind.lower():

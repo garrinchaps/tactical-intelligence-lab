@@ -635,6 +635,43 @@ def threats(info: Dict[str, Any], top: int = 3) -> List[Dict[str, Any]]:
             for r in t.itertuples()]
 
 
+def drop_played(db, fx: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 28o: "próximo jogo" do PSG mostrava o Paris FC de 12/12, já disputado. Sai do calendário: (1) o que
+    começou há mais de 3 h; (2) o que já tem PLACAR na base (mesmos times, ±1 dia) — a tabela de calendário não é
+    limpa quando o jogo acontece."""
+    from datetime import datetime, timezone
+
+    from src.data_lake.ids import team_core
+
+    k = pd.to_datetime(fx["kickoff"].astype(str), errors="coerce", utc=True)
+    now = pd.Timestamp(datetime.now(timezone.utc))
+    fx = fx[k.isna() | (k >= now - pd.Timedelta(hours=3))]
+    if fx.empty:
+        return fx
+    try:
+        days = sorted({str(x)[:10] for x in fx["kickoff"]})
+        lo = (pd.to_datetime(days[0]) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+        hi = (pd.to_datetime(days[-1]) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+        with db.connect() as conn:
+            done = pd.read_sql_query("SELECT match_date, home_team_name, away_team_name FROM matches WHERE match_date "
+                                     "BETWEEN ? AND ? AND home_score IS NOT NULL", conn, params=[lo, hi + " 99"])
+    except Exception:
+        return fx
+    if done.empty:
+        return fx
+    played = set()
+    for r in done.itertuples(index=False):
+        d = pd.to_datetime(str(r.match_date)[:10], errors="coerce")
+        if pd.isna(d):
+            continue
+        pair = frozenset((team_core(r.home_team_name), team_core(r.away_team_name)))
+        for sh in (-1, 0, 1):
+            played.add(((d + pd.Timedelta(days=sh)).strftime("%Y-%m-%d"), pair))
+    keep = [(str(r.kickoff)[:10], frozenset((team_core(r.home), team_core(r.away)))) not in played
+            for r in fx.itertuples(index=False)]
+    return fx[keep]
+
+
 def next_fixtures(db, team_names: Sequence[str], limit: int = 5) -> pd.DataFrame:
     ph, ps = _names_sql(team_names)
     try:
@@ -645,6 +682,9 @@ def next_fixtures(db, team_names: Sequence[str], limit: int = 5) -> pd.DataFrame
                                    params=ps * 2 + [(date.today() - timedelta(days=1)).isoformat()])
     except Exception:
         return pd.DataFrame()
+    if fx.empty:
+        return fx
+    fx = drop_played(db, fx)
     if fx.empty:
         return fx
     # o mesmo jogo pode vir da ESPN e da FotMob: fica um por dia (prefere a ESPN, que tem a escalação oficial)

@@ -234,8 +234,11 @@ def _rating_report(ctx: MatchContext) -> None:
         a.plotly_chart(fig, width="stretch")
     with b:
         st.markdown(report(ev))
-        w = ev["pesos"]
-        rows = [{"Dimensão": ev["dimensoes_pt"][d], "Nota": v, "Peso na função": f"{w[d]}%"} for d, v in ev["dimensoes"].items()]
+        w = ev.get("pesos") or {}
+        if not w:
+            st.caption(f"Sem nota: {ev.get('motivo') or 'função não identificada'}.")
+        rows = [{"Dimensão": ev["dimensoes_pt"].get(d, d), "Nota": v,
+                 "Peso na função": f"{w[d]}%" if d in w else "—"} for d, v in ev["dimensoes"].items()]
         comparison_table(pd.DataFrame(rows), "Dimensão sem dado aparece vazia e não entra na conta (o peso é redistribuído).")
 
 

@@ -3230,6 +3230,31 @@ def is_cup_competition(name: Any) -> bool:
     return bool(_CUP_RE.search(str(name or "")))
 
 
+_STATE_RE = re.compile(r"\b(mineiro|paulista|paulist[aã]o|carioca|ga[uú]cho|gauch[aã]o|baiano|pernambucano|cearense|"
+                       r"paranaense|catarinense|goiano|capixaba|potiguar|paraibano|alagoano|sergipano|maranhense|"
+                       r"piauiense|amazonense|paraense|mato.?grossense|sul.?mato|brasiliense|tocantinense|acreano|"
+                       r"rondoniense|roraimense|amapaense|estadual|state championship)\b", re.I)
+
+
+def is_state_competition(name: Any) -> bool:
+    """Rodada 28o — campeonato ESTADUAL (Mineiro, Paulista…): clube grande joga, mas a liga dele é a nacional."""
+    return bool(_STATE_RE.search(str(name or "")))
+
+
+def pick_league(cnt: "Counter", min_games: int = 5) -> Tuple[str, int, int]:
+    """(liga, jogos dela, total considerado): a liga NACIONAL vence o estadual sempre que tem ≥ min_games jogos —
+    o Cruzeiro aparecia no "Mineiro" porque o estadual dominava a janela. Só estaduais (clube sem liga nacional na
+    janela) = o estadual mesmo."""
+    if not cnt:
+        return "", 0, 0
+    nat = Counter({k: v for k, v in cnt.items() if not is_state_competition(k)})
+    if nat and nat.most_common(1)[0][1] >= min_games:
+        top, n = nat.most_common(1)[0]
+        return top, n, sum(nat.values())
+    top, n = cnt.most_common(1)[0]
+    return top, n, sum(cnt.values())
+
+
 def fix_club_leagues(universe: pd.DataFrame) -> pd.DataFrame:
     """Rodada 27k — a liga do clube vinha da ÚLTIMA competição jogada: Botafogo/Boca em "CONMEBOL Sul-Americana",
     Antony (Real Betis) em "UEFA Champions League", Grêmio em "Copa…". Agora: copa/torneio internacional nunca é a liga;
@@ -3296,8 +3321,8 @@ def fix_club_leagues(universe: pd.DataFrame) -> pd.DataFrame:
             cnt = played.get(cc)
             if not cnt or sum(cnt.values()) < 5 or not _safe_str(new[i]):
                 continue
-            if _canon(new[i]) not in cnt:
-                new[i] = cnt.most_common(1)[0][0]
+            if _canon(new[i]) not in cnt or (is_state_competition(new[i]) and pick_league(cnt)[0] != _canon(new[i])):
+                new[i] = pick_league(cnt)[0]
     # rodada 28m: homônimos de PAÍSES diferentes com o mesmo núcleo ("Fortaleza FC" da Colômbia × Fortaleza do Brasil —
     # Andy Batioja aparecia na Série B). Os próprios jogos da linha mandam: com ≥ 3 jogos de liga nacional pelo clube e
     # um país diferente da liga atribuída, fica a liga dos jogos dele.
@@ -4646,8 +4671,8 @@ def current_season_leagues(u: pd.DataFrame, min_games: int = 5, window_days: int
         if not recent:
             continue
         played[cc] = Counter(recent)
-        top, n = Counter(recent).most_common(1)[0]
-        if n >= min_games and n >= .6 * len(recent):
+        top, n, tot = pick_league(Counter(recent), min_games)
+        if n >= min_games and n >= .6 * tot:
             out[cc] = top
     _LAST_PLAYED.clear()
     _LAST_PLAYED.update(played)
@@ -4672,7 +4697,7 @@ def _own_league(raw: Any, club: str, min_games: int = 3) -> str:
             cnt[comp] += 1
     if not cnt:
         return ""
-    top, n = cnt.most_common(1)[0]
+    top, n, _ = pick_league(cnt, min_games)
     return top if n >= min_games else ""
 
 

@@ -26,9 +26,28 @@ def is_number_question(question: str) -> bool:
     return bool(NUMBER_Q.search(fq)) and not ANALYSIS_Q.search(fq)
 
 
+NUMBERS_H = re.compile(r"^\*\*(Os números|Números|Os dados)\s*:\*\*\s*\n?", re.I)
+READING_ALT = ["**O que isso diz do jogo:**", "**Por trás dos números:**", "**Na leitura do jogo:**", "**O que se tira disso:**"]
+SUMMARY_ALT = ["**Em resumo:**", "**No fim das contas:**", "**Resumindo:**"]
+
+
+def _vary(md: str, question: str) -> str:
+    """Rodada 28o (reclamação: respostas engessadas, sempre os mesmos rótulos): tira o "Os números:" (os tópicos já
+    falam por si) e varia o rótulo da leitura e do resumo pela pergunta — o conteúdo e os números não mudam."""
+    k = sum(map(ord, question or "")) if question else 0
+    md = re.sub(r"(^|\n)\*\*(Os números|Números)\s*:\*\*\s*\n", r"\1", md)
+    md = re.sub(r"\*\*Leitura\s*:\*\*", READING_ALT[k % len(READING_ALT)], md)
+    md = re.sub(r"\*\*Em resumo\s*:\*\*", SUMMARY_ALT[k % len(SUMMARY_ALT)], md)
+    return md
+
+
 def clean(md: str, question: str = "") -> str:
     if not md:
         return md
+    return _vary(_clean(md, question), question)
+
+
+def _clean(md: str, question: str = "") -> str:
     blocks = [b for b in re.split(r"\n\s*\n", md.strip()) if b.strip()]
     out = []
     for b in blocks:

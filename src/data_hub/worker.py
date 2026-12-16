@@ -276,7 +276,7 @@ def _baselines_loop(db) -> None:
 
 
 REPAIRS_PATH = Path("data/processed/reparos_feitos.json")
-REPAIRS = ("espn_unidades_r28i",)
+REPAIRS = ("espn_unidades_r28i", "espn_tiro_de_meta_r28o")
 
 
 def run_repairs(db, path: Path = REPAIRS_PATH) -> Dict[str, Any]:
@@ -298,6 +298,12 @@ def run_repairs(db, path: Path = REPAIRS_PATH) -> Dict[str, Any]:
 
                 with db.connect() as conn:
                     res = CORE.repair_units(conn)
+                    conn.commit()
+            elif name == "espn_tiro_de_meta_r28o":
+                from src.data_hub.sources import espn_core as CORE
+
+                with db.connect() as conn:
+                    res = CORE.repair_goal_kicks(conn)
                     conn.commit()
             else:
                 continue

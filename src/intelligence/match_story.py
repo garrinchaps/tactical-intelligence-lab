@@ -155,7 +155,7 @@ def build(df: pd.DataFrame, focus: str, opp: str) -> Dict[str, Any]:
                     f"de {w} — hipótese, não comprovada.")
     if not hyps and corr.get("corredores"):
         c0 = corr["corredores"][0]
-        hyps.append(f"Fechar o {c0['corredor']} (por onde {w} mais criou: xT {c0['xt']}) poderia mudar o jogo — hipótese.")
+        hyps.append(f"Fechar o {c0['corredor']} (por onde {w} mais criou: xT {str(round(float(c0['xt'] or 0), 2)).replace('.', ',')}) poderia mudar o jogo — hipótese.")
     return {"resultado": res, "vencedor": w, "perdedor": l, "fatores": main, "fatores_descartados": [c["chave"] for c in cands[3:]],
             "protagonista": stars, "dupla": pair, "momento": win_mom, "hipoteses": hyps[:2],
             "estatisticas": {w: {k: sw.get(k) for k in ("gols", "xg", "finalizacoes", "field_tilt_pct", "entradas_na_area", "ppda")},

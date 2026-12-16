@@ -47,6 +47,11 @@ PRIORITY_B: Dict[str, str] = {   # exterior seletivo
     "afc.champions": "Champions Asiática", "jpn.1": "J1 League", "kor.1": "K League",
     "ksa.1": "Saudi Pro League", "caf.champions": "CAF Champions League",
     "aus.1": "A-League", "fifa.world": "Copa do Mundo", "fifa.cwc": "Mundial de Clubes",
+    # rodada 28o: a final do Mundial de dezembro é a Copa Intercontinental da FIFA (slug próprio na ESPN) — o próximo
+    # jogo do PSG não aparecia; e as copas nacionais da Europa (o calendário do clube ficava só com a liga)
+    "fifa.intercontinental_cup": "Copa Intercontinental da FIFA", "uefa.super_cup": "Supercopa da UEFA",
+    "eng.fa": "FA Cup", "eng.league_cup": "Copa da Liga Inglesa", "esp.copa_del_rey": "Copa do Rei",
+    "ita.coppa_italia": "Copa da Itália", "ger.dfb_pokal": "Copa da Alemanha", "fra.coupe_de_france": "Copa da França",
 }
 LEAGUES: Dict[str, str] = {**PRIORITY_A, **PRIORITY_B}
 # validado em 16/11/2026 (pedido por ano): fora da ESPN → bra.supercopa, kor.1; Série C 2026 vem vazia
@@ -55,11 +60,15 @@ for _bad in ("bra.supercopa", "kor.1"):
     PRIORITY_A.pop(_bad, None)
     PRIORITY_B.pop(_bad, None)
 # ordem dos resumos (estatísticas + escalações): Brasil e Europa principal primeiro
-SUMMARY_PRIORITY = ["bra.1", "bra.2", "bra.copa_do_brazil", "conmebol.libertadores", "conmebol.sudamericana",
-                    "uefa.champions", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "bra.copa_do_nordeste",
-                    "bra.camp.paulista", "bra.camp.carioca", "bra.camp.mineiro", "bra.camp.gaucho", "bra.3",
-                    "uefa.europa", "uefa.europa.conf", "por.1", "ned.1", "arg.1", "usa.1", "mex.1", "ksa.1", "eng.2",
-                    "esp.2", "ita.2", "ger.2", "fra.2", "bel.1", "tur.1", "sco.1", "uefa.nations", "fifa.world"]
+SUMMARY_PRIORITY = [  # rodada 28o, ordem pedida: Brasil inteiro → 5 grandes ligas → Champions/Libertadores/Sul-Americana →
+    "bra.1", "bra.2", "bra.copa_do_brazil", "bra.3", "bra.copa_do_nordeste", "bra.camp.paulista", "bra.camp.carioca",
+    "bra.camp.mineiro", "bra.camp.gaucho",                                                    # … Brasil
+    "eng.1", "esp.1", "ita.1", "ger.1", "fra.1",                                              # … 5 grandes
+    "uefa.champions", "conmebol.libertadores", "conmebol.sudamericana", "fifa.intercontinental_cup", "fifa.cwc",
+    "uefa.europa", "uefa.europa.conf", "por.1", "ned.1", "arg.1", "usa.1", "mex.1", "ksa.1", "eng.2",  # … as 20 mais
+    "esp.2", "ita.2", "ger.2", "fra.2", "bel.1", "tur.1", "sco.1", "uefa.nations", "fifa.world",    # relevantes
+    "uefa.super_cup", "conmebol.recopa", "eng.fa", "esp.copa_del_rey", "ita.coppa_italia", "ger.dfb_pokal",
+    "fra.coupe_de_france", "eng.league_cup", "col.1", "chi.1", "uru.1", "par.1", "ecu.1", "per.1"]
 # rodada 28n: elencos de TODAS as ligas nacionais de clubes que a ESPN cobre (a FotMob fechou — o elenco da ESPN
 # passa a ser a fonte de nascimento/cidadania de quem estava com "None"). Copas e seleções ficam de fora.
 ROSTER_LEAGUES = ["bra.1", "bra.2", "bra.3", "arg.1", "uru.1", "chi.1", "col.1", "par.1", "ecu.1", "per.1", "bol.1",
@@ -301,11 +310,18 @@ class EspnProvider:
         q = (f"SELECT m.match_id, json_extract(m.extra_json, '$.espn_league') AS lg, m.match_date FROM matches m "
              f"WHERE m.data_source = 'espn' AND m.home_score IS NOT NULL AND m.match_date >= ? "
              f"AND json_extract(m.extra_json, '$.espn_league') IN ({ph}) "
-             f"AND m.match_id NOT IN (SELECT DISTINCT match_id FROM match_team_stats) ORDER BY m.match_date DESC")
+             f"AND m.match_id NOT IN (SELECT DISTINCT match_id FROM match_team_stats) "
+             f"AND m.match_id NOT IN (SELECT match_id FROM espn_summary_empty WHERE tried_at >= ?) "
+             f"ORDER BY m.match_date DESC")
         with self.db.connect() as conn:
-            todo = conn.execute(q, [since, *leagues]).fetchall()
+            conn.execute("CREATE TABLE IF NOT EXISTS espn_summary_empty (match_id INTEGER PRIMARY KEY, tried_at TEXT)")
+            todo = conn.execute(q, [since, *leagues, (date.today() - timedelta(days=7)).isoformat()]).fetchall()
         rank = {lg: i for i, lg in enumerate(leagues)}
-        todo.sort(key=lambda r: (rank.get(r[1], 99), r[2] and -int(r[2].replace("-", "")[:8] or 0)))
+        recent = (date.today() - timedelta(days=30)).isoformat()
+        # rodada 28o: primeiro os jogos dos últimos 30 dias (na ordem de prioridade: Brasil → 5 grandes ligas →
+        # Champions/Libertadores/Sul-Americana → demais), depois o histórico na mesma ordem
+        todo.sort(key=lambda r: (0 if str(r[2] or "") >= recent else 1, rank.get(r[1], 99),
+                                 r[2] and -int(r[2].replace("-", "")[:8] or 0)))
         tot = {"resumos": 0, "errors": 0, "pendentes": max(len(todo) - limit, 0)}
         for i, (mid, lg, d) in enumerate(todo[:limit], 1):
             try:
@@ -636,7 +652,10 @@ class EspnProvider:
 
             with self.db.connect() as conn:
                 _C.repair_units(conn)
+                fixed_gk = _C.repair_goal_kicks(conn)      # rodada 28o: tiro de meta contado como gol
                 conn.commit()
+            if fixed_gk.get("jogos"):
+                say(f"  {fixed_gk['jogos']} jogo(s) com tiro de meta contado como gol: lances serão baixados de novo")
         except Exception:                                  # noqa: BLE001
             pass
         with self.db.connect() as conn:
@@ -648,7 +667,9 @@ class EspnProvider:
                 f"AND m.match_id IN (SELECT DISTINCT match_id FROM match_team_stats) "
                 f"AND m.match_id NOT IN (SELECT match_id FROM source_state_core)", [since, *leagues]).fetchall()
         rank = {lg: i for i, lg in enumerate(leagues)}
-        todo.sort(key=lambda r: (-int(str(r[2] or "0").replace("-", "")[:8] or 0), rank.get(r[1], 99)))
+        recent = (date.today() - timedelta(days=30)).isoformat()
+        todo.sort(key=lambda r: (0 if str(r[2] or "") >= recent else 1, rank.get(r[1], 99),
+                                 -int(str(r[2] or "0").replace("-", "")[:8] or 0)))
         tot = {"jogos": 0, "com_lances": 0, "jogadores": 0, "errors": 0, "pendentes": max(len(todo) - limit, 0)}
         refused = 0
         for i, (mid, lg, d) in enumerate(todo[:limit], 1):
@@ -688,6 +709,20 @@ class EspnProvider:
             raise SourceUnavailable("Liga ESPN desconhecida para esta partida.")
         summary = self._get(f"{BASE}/{league}/summary", {"event": event_id}, max_age_s=None)
         record, box = self.parse_summary(summary, league, event_id)
+        if record.get("status") != "FT" or not (box["team_stats"] or box["lineups"]):
+            # rodada 28o: a cópia guardada do resumo é PERMANENTE; se foi guardada antes/durante o jogo (pré-jogo, ao
+            # vivo), vinha vazia para sempre — o jogo ficava "só placar" na fila todo dia (Cruzeiro 3 x 2 Inter, 02/12).
+            # Resumo sem números ou de jogo não encerrado → pede de novo, sem a cópia.
+            fresh = self.client.get_json(f"{BASE}/{league}/summary", params={"event": event_id}, max_age_s=0,
+                                         use_cache=False)
+            record, box = self.parse_summary(fresh, league, event_id)      # (a cópia nova substitui a velha)
+            summary = fresh
+            if not (box["team_stats"] or box["lineups"]):
+                with self.db.connect() as conn:             # a ESPN não tem números deste jogo: não repete por 7 dias
+                    conn.execute("CREATE TABLE IF NOT EXISTS espn_summary_empty (match_id INTEGER PRIMARY KEY, "
+                                 "tried_at TEXT)")
+                    conn.execute("INSERT OR REPLACE INTO espn_summary_empty VALUES (?, ?)",
+                                 (int(internal_match_id), date.today().isoformat()))
         self.db.upsert_matches([record])
         self.db.save_boxscore(record["match_id"], box)
         self._save_narration(record["match_id"], box)

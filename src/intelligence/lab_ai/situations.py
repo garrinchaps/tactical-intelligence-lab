@@ -337,7 +337,11 @@ DEF_INFL = re.compile(r"influente\w* (defensivamente|na defesa|sem a bola|na mar
                       r"quem (mais )?(defendeu|desarmou|roubou (mais )?bola|interceptou|recuperou (mais )?bola)|"
                       r"quem (foi )?(o )?(muro|paredao|xerife)|defensivamente (foi|quem)|(jogador|atleta) .{0,30}defensivamente|"
                       r"melhor atuacao defensiva|quem segurou a defesa|acoes defensivas|eficiencia defensiva|"
-                      r"(mais )?eficientes? (na defesa|defensivamente)")
+                      r"(mais )?eficientes? (na defesa|defensivamente)|"
+                      r"(menos|pouco) (participou|participaram|contribuiu|ajudou|colaborou|apareceu)\w* (na |da |de )?"
+                      r"(defesa|marcacao|defensivamente|sem a bola|recomposicao)|"
+                      r"(participou|contribuiu|ajudou) menos (na |da )?(defesa|marcacao|defensivamente|sem a bola)|"
+                      r"quem (menos )?(desarmou|interceptou) (menos|mais)?")
 
 DEF_PARTS = [  # (rótulo, colunas candidatas, peso)
     ("desarmes", ("matchstats.headers.tackles", "tackles", "desarmes"), 1.0),
@@ -366,6 +370,21 @@ def h_def_influence(g: Game, q: str, team: str, memory) -> Optional[str]:
     p = p[[setor_of(pos.get((r.team, r.player), "")) != "goleiro" for r in p.itertuples()]]
     if p.empty:
         return None
+    fq = _fold(q)
+    # rodada 28o: "quem mais desarmou?" é um NÚMERO (desarmes), não o índice de influência; "quem menos participou
+    # defensivamente?" é o fundo da tabela por 90 min, separado por setor (atacante marca menos por função)
+    single = [(lab, c) for lab, c, _ in DEF_PARTS if lab in ("desarmes", "interceptações", "recuperações")]
+    want = None
+    if re.search(r"desarm", fq) and not re.search(r"influen|eficien|destaque|melhor", fq):
+        want = single[0]
+    elif re.search(r"intercept", fq) and not re.search(r"influen|eficien|destaque|melhor", fq):
+        want = single[1]
+    elif re.search(r"\brecuper", fq) and not re.search(r"influen|eficien|destaque|melhor", fq):
+        want = single[2]
+    if want and has_col(p, *want[1]):
+        return _single_def_rank(g, p, pos, want, least=bool(re.search(r"\bmenos\b", fq)))
+    if re.search(r"\b(menos|pouco)\b", fq):
+        return _least_defensive(g, p, pos)
     idx = sum(col(p, *c) * w for _, c, w in DEF_PARTS) - col(p, "dribbled_past") * .75
     p = p.assign(_idx=idx).sort_values("_idx", ascending=False)
     top = p.head(4)
@@ -401,6 +420,62 @@ def h_def_influence(g: Game, q: str, team: str, memory) -> Optional[str]:
     return _block(f"o mais influente sem a bola foi **{best.player}** ({g.pt(best.team)}).", nums, reading,
                   "índice = desarmes + interceptações + bloqueios + ½(cortes, recuperações, aéreos) + ¼ duelos − ¾ "
                   "vezes driblado; goleiro fora (defesas são outra conta). Posicionamento sem bola não é medido.")
+
+
+def _single_def_rank(g: Game, p: pd.DataFrame, pos, want, least: bool = False) -> Optional[str]:
+    lab, cols = want
+    v = col(p, *cols)
+    mins = pd.to_numeric(p["minutes"], errors="coerce").fillna(0)
+    p = p.assign(v_=v, p90_=(v / mins.where(mins > 0) * 90))
+    p = p.sort_values(["v_", "minutes"], ascending=[least, not least])
+    top = p.head(6)
+    nums = [f"**{r.player}** ({g.pt(r.team)}, {pos_pt(pos.get((r.team, r.player), '')) or 'posição não informada'}) — "
+            f"{int(r.v_)} {lab} em {int(_f(r.minutes) or 0)} min"
+            + (f" ({fmt(r.p90_, 1)} por 90)" if _f(r.minutes) and _f(r.minutes) >= 30 else "") for r in top.itertuples()]
+    best = top.iloc[0]
+    tied = [r.player for r in top.itertuples() if r.v_ == best.v_ and r.player != best.player]
+    direct = (f"quem {'menos' if least else 'mais'} teve {lab} foi **{best.player}** ({g.pt(best.team)}), com "
+              f"{int(best.v_)}" + (f" — empatado com {', '.join(tied[:2])}" if tied else "") + ".")
+    reading = []
+    per = p[pd.to_numeric(p["minutes"], errors="coerce").fillna(0) >= 30].sort_values("p90_", ascending=least)
+    if not per.empty and per.iloc[0].player != best.player:
+        r = per.iloc[0]
+        reading.append(f"Pelo tempo em campo (por 90 min, 30+ min jogados) quem lidera é {r.player} "
+                       f"({fmt(r.p90_, 1)} por 90) — {int(_f(r.minutes) or 0)} min contra {int(_f(best.minutes) or 0)} do 1º.")
+    for t in g.teams:
+        tp = p[p["team"] == t]
+        if not tp.empty:
+            reading.append(f"Total de {lab} do {g.pt(t)}: {int(tp['v_'].sum())}.")
+    return _block(direct, nums, reading, f"{lab} como a fonte registra (desarme ganho); goleiro fora.")
+
+
+def _least_defensive(g: Game, p: pd.DataFrame, pos) -> Optional[str]:
+    mins = pd.to_numeric(p["minutes"], errors="coerce").fillna(0)
+    acts = sum(col(p, *c) for lab, c, _ in DEF_PARTS if lab in ("desarmes", "interceptações", "chutes bloqueados",
+                                                                 "cortes", "recuperações"))
+    p = p.assign(acts_=acts, p90_=acts / mins.where(mins > 0) * 90, set_=[setor_of(pos.get((r.team, r.player), ""))
+                                                                       for r in p.itertuples()])
+    p = p[mins >= 30].sort_values("p90_")
+    if p.empty:
+        return None
+    worst = p.iloc[0]
+    nums = [f"**{r.player}** ({g.pt(r.team)}, {pos_pt(pos.get((r.team, r.player), '')) or 'posição não informada'}) — "
+            f"{int(r.acts_)} ações defensivas em {int(_f(r.minutes) or 0)} min ({fmt(r.p90_, 1)} por 90)"
+            for r in p.head(5).itertuples()]
+    reading = []
+    for setor in ("defesa", "meio", "ataque"):
+        sp = p[p["set_"] == setor]
+        if len(sp) >= 2:
+            r = sp.iloc[0]
+            med = sp["p90_"].median()
+            reading.append(f"Entre os de {setor}: {r.player} ({g.pt(r.team)}) com {fmt(r.p90_, 1)} por 90 — a mediana "
+                           f"do setor neste jogo foi {fmt(med, 1)}.")
+    reading.append("Atacante participa menos da defesa por função; o número pesa mais quando é zagueiro, lateral ou volante "
+                   "abaixo da mediana do próprio setor.")
+    direct = (f"quem menos participou da defesa (30+ min em campo) foi **{worst.player}** ({g.pt(worst.team)}): "
+              f"{int(worst.acts_)} ações defensivas em {int(_f(worst.minutes) or 0)} min.")
+    return _block(direct, nums, reading, "ações defensivas = desarmes + interceptações + bloqueios + cortes + recuperações; "
+                  "posicionamento e recomposição sem tocar na bola não são medidos.")
 
 
 # ------------------------------------------------------------------------------------------------- 3. troca hipotética
@@ -824,5 +899,55 @@ def h_neural(g: Game, q: str, team: str, memory) -> Optional[str]:
                   "probabilidade estimada pelo modelo em uso (ver Bastidores); não é certeza de lance.")
 
 
-OVERRIDES = [(NEURAL, h_neural), (OUTSIDE, h_outside_team), (GOAL_HOLE, h_goal_hole), (DEF_INFL, h_def_influence),
+# ------------------------------------------------------------------------------------------------- r28o: chance perdida
+MISSED = re.compile(r"(perdeu|perderam|desperdic\w*|errou|isolou|mandou pra fora|chutou pra fora) (a |uma |as )?"
+                    r"(chance|oportunidade|gol feito|grande chance|chances)|chance mais clara|chances? (mais )?claras? "
+                    r"(perdidas?|desperdicadas?)|maior(es)? chances? (perdidas?|desperdicadas?)|gol feito|"
+                    r"(chance|oportunidade) (mais )?(clara|incrivel|inacreditavel) (que )?(perdeu|desperdic)")
+
+
+def h_missed_chance(g: Game, q: str, team: str, memory) -> Optional[str]:
+    """'quem perdeu a chance mais clara?' → os chutes SEM gol de maior xG (antes caía em 'erros que viraram chance')."""
+    s = g.shots
+    if s is None or s.empty or "xg" not in s:
+        return None
+    s = s.copy()
+    s["xg"] = pd.to_numeric(s["xg"], errors="coerce")
+    per = s["period"].astype(str) if "period" in s else pd.Series("", index=s.index)
+    s = s[~per.isin(["5", "PenaltyShootout"])]
+    goal = s["outcome"].astype(str).str.contains("Goal|Gol", case=False, na=False) if "outcome" in s else False
+    pen = (s.get("kind").astype(str).eq("Penalty") if "kind" in s else False) | \
+          (s.get("situation").astype(str).eq("Penalty") if "situation" in s else False)
+    miss = s[~goal & s["xg"].notna()]
+    ment = mentions(g, q)
+    if len(ment) == 1:
+        miss = miss[miss["team_name"] == ment[0]]
+    if miss.empty:
+        return None
+    miss = miss.assign(pen_=pen[miss.index] if not isinstance(pen, bool) else False).sort_values("xg", ascending=False)
+    out_pt = {"Saved": "defendido pelo goleiro", "Off T": "para fora", "Missed": "para fora", "Blocked": "bloqueado",
+              "Post": "na trave", "Wayward": "sem direção", "Saved Off Target": "defendido", "Saved to Post": "na trave"}
+    rows = []
+    for r in miss.head(5).itertuples():
+        x = _f(getattr(r, "x", None))
+        where = ("dentro da pequena área" if x is not None and x >= 114 else "dentro da área" if x is not None and x >= 102
+                 else "de fora da área" if x is not None else "")
+        rows.append(f"{int(_f(r.minute) or 0)}' — **{r.player_name}** ({g.pt(r.team_name)}) · xG {fmt(r.xg, 2)} "
+                    f"({100 * r.xg:.0f}% de chance) · {out_pt.get(str(r.outcome), str(r.outcome).lower())}"
+                    + (f" · {where}" if where else "") + (" · pênalti" if bool(r.pen_) else ""))
+    top = miss.iloc[0]
+    direct = (f"a chance mais clara desperdiçada foi de **{top.player_name}** ({g.pt(top.team_name)}) aos "
+              f"{int(_f(top.minute) or 0)}': xG {fmt(top.xg, 2)} — de cada 100 chutes assim, uns {100 * top.xg:.0f} viram gol.")
+    reading = []
+    for t in g.teams:
+        tm = miss[miss["team_name"] == t]
+        if not tm.empty:
+            big = tm[tm["xg"] >= .3]
+            reading.append(f"{g.pt(t)}: {len(big)} chance(s) clara(s) (xG ≥ 0,30) sem gol, somando xG {fmt(big['xg'].sum(), 2)}."
+                           if len(big) else f"{g.pt(t)}: nenhuma chance de xG ≥ 0,30 desperdiçada.")
+    return _block(direct, rows, reading, "chance clara = xG do chute (probabilidade de gol pelo lugar e tipo do chute); "
+                  "disputa de pênaltis fora. Defesa do goleiro conta como chance perdida pelo atacante.")
+
+
+OVERRIDES = [(MISSED, h_missed_chance), (NEURAL, h_neural), (OUTSIDE, h_outside_team), (GOAL_HOLE, h_goal_hole), (DEF_INFL, h_def_influence),
              (HYPO, h_hypo_swap), (TRADEOFF, h_tradeoff), (CORNER_REC, h_corner_rec), (FINISH_HARD, h_finish_hard)]
