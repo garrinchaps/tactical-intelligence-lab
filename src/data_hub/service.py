@@ -150,8 +150,10 @@ class MatchDataService:
         if source == "espn" and level == DataLevel.EVENTS and self.db.has_events(mid):
             # rodada 28h: lances da API core da ESPN (Opta) com coordenadas — rede de passes, xT e perigo; as
             # estatísticas e números por jogador oficiais vêm junto (boxscore)
-            return MatchBundle(mid, meta, DataLevel.EVENTS, source, events=self.db.load_events(mid),
-                               boxscore=self.db.load_boxscore(mid),
+            box = self.db.load_boxscore(mid)
+            return MatchBundle(mid, meta, DataLevel.EVENTS, source,
+                               events=fill_positions_from_lineups(self.db.load_events(mid), (box or {}).get("lineups")),
+                               boxscore=box,
                                notes=["Lances da ESPN (dados Opta). A ESPN não diz se cada passe chegou: o acerto do "
                                       "passe é deduzido pela ação seguinte do time (no total, fica perto do oficial)."])
 
@@ -340,3 +342,41 @@ class MatchDataService:
                     return {"match_id": r["match_id"], "home_team_name": r["home_team_name"],
                             "away_team_name": r["away_team_name"], "data_source": "espn", "data_level": DataLevel.BOXSCORE}
         return None
+
+
+ROLE_NAME = {"GK": "Goalkeeper", "CB": "Center Back", "LB": "Left Back", "RB": "Right Back",
+             "LWB": "Left Wing Back", "RWB": "Right Wing Back", "DM": "Center Defensive Midfield",
+             "CM": "Center Midfield", "AM": "Center Attacking Midfield", "LM": "Left Midfield",
+             "RM": "Right Midfield", "LW": "Left Wing", "RW": "Right Wing", "ST": "Center Forward"}
+
+
+def fill_positions_from_lineups(events, lineups):
+    """Rodada 28o: lances da ESPN chegam sem posição — a nota ficava "função não identificada" para todos.
+    A posição vem da ESCALAÇÃO do mesmo jogo (mesmo jogador e time); genérica (D/M/F) não vira posição precisa."""
+    import pandas as pd
+
+    from src.squad.positions import classify
+
+    if isinstance(lineups, list):
+        lineups = pd.DataFrame(lineups)
+    if events is None or getattr(events, "empty", True) or lineups is None or lineups.empty \
+            or not {"position", "player_name", "team_name"} <= set(lineups.columns):
+        return events
+    if "position_name" in events and events["position_name"].notna().mean() > 0.5:
+        return events
+    look = {}
+    for r in lineups.itertuples(index=False):
+        role, precise = classify(getattr(r, "position", None), "espn")
+        if role and precise and role in ROLE_NAME:
+            look[(str(r.team_name), str(r.player_name))] = ROLE_NAME[role]
+            look.setdefault(("", str(r.player_name)), ROLE_NAME[role])
+    if not look:
+        return events
+    ev = events.copy()
+    if "position_name" not in ev:
+        ev["position_name"] = None
+    teams = ev["team_name"].astype(str) if "team_name" in ev else pd.Series([""] * len(ev), index=ev.index)
+    names = ev["player_name"].astype(str) if "player_name" in ev else pd.Series([""] * len(ev), index=ev.index)
+    filled = [look.get((t, n)) or look.get(("", n)) for t, n in zip(teams, names)]
+    ev["position_name"] = ev["position_name"].where(ev["position_name"].notna(), pd.Series(filled, index=ev.index))
+    return ev

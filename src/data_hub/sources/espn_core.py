@@ -153,6 +153,37 @@ NOISE = {"appearances", "avgRatingFromCorrespondent", "avgRatingFromDataFeed", "
          "attemptsInBox", "attemptsOutBox", "lostCorners"}
 
 
+def repair_goal_kicks(conn) -> Dict[str, int]:
+    """Rodada 28o: de 11/12 a 16/12/2026 o conversor contava TIRO DE META ("Goal Kick") como gol — lances, mapa de
+    chutes e placar dos lances errados (Bayern 3 x 5 Slavia virava outro placar). Acha os jogos da ESPN cujos lances
+    ou chutes da Opta têm MAIS gols que o placar oficial, apaga só o que a ESPN Opta gravou (lances e chutes
+    `espn_opta`) e tira o jogo de `source_state_core` — a próxima `espn_detalhes` baixa de novo, já certo.
+    Estatísticas e fichas dos jogadores ficam (não dependem do tipo do lance). Nada de outra fonte é tocado."""
+    out = {"jogos": 0}
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS source_state_core (match_id INTEGER PRIMARY KEY, tentado_em TEXT, "
+                     "lances INTEGER, jogadores INTEGER)")
+        rows = conn.execute(
+            "SELECT m.match_id, COALESCE(m.home_score,0) + COALESCE(m.away_score,0), "
+            "(SELECT COUNT(*) FROM events e WHERE e.match_id = m.match_id AND e.type_name = 'Shot' "
+            " AND e.shot_outcome_name = 'Goal'), "
+            "(SELECT COUNT(*) FROM match_shots s WHERE s.match_id = m.match_id AND s.source = ? AND s.outcome = 'Goal') "
+            "FROM matches m WHERE m.data_source = 'espn' AND m.match_id IN (SELECT match_id FROM source_state_core)",
+            (SOURCE,)).fetchall()
+    except Exception:                                  # noqa: BLE001 — base sem as tabelas: nada a consertar
+        return out
+    for mid, total, ev_goals, shot_goals in rows:
+        if (ev_goals or 0) <= (total or 0) + 1 and (shot_goals or 0) <= (total or 0) + 1:
+            continue                                    # +1: gol contra pode aparecer como chute do outro time
+        conn.execute("DELETE FROM events WHERE match_id = ? AND event_id LIKE 'espn%'", (mid,))
+        conn.execute("DELETE FROM match_shots WHERE match_id = ? AND source = ?", (mid, SOURCE))
+        conn.execute("DELETE FROM source_state_core WHERE match_id = ?", (mid,))
+        if not conn.execute("SELECT 1 FROM events WHERE match_id = ? LIMIT 1", (mid,)).fetchone():
+            conn.execute("UPDATE matches SET data_level = 'BOXSCORE' WHERE match_id = ? AND data_level = 'EVENTS'", (mid,))
+        out["jogos"] += 1
+    return out
+
+
 def repair_units(conn) -> Dict[str, int]:
     """ESPN-CONTRACT-001: conserta o que a rodada 28h gravou com unidade errada — acerto de passe do TIME com o
     texto em fração ("0.827" em vez de 82,7) e porcentagem de jogador sem denominador (0 duelos virava 0% de duelos ganhos).
@@ -292,9 +323,11 @@ def norm_type(it: Dict[str, Any]) -> str:
         if "missed" in low or "post" in low or "wide" in low:
             return "Shot Hit Woodwork" if "post" in low else "Shot Off Target"
         return t
-    if low.startswith("own goal") or (low.startswith("goal") and it.get("ownGoal")):
+    from src.data_hub.quality import is_goal_text
+
+    if low.startswith("own goal") or (is_goal_text(low) and it.get("ownGoal")):
         return "Own Goal"
-    if low.startswith("goal"):
+    if is_goal_text(low):
         return "Goal"
     if it.get("scoringPlay") and t not in TYPE_RAW:
         return "Own Goal" if it.get("ownGoal") else "Goal"

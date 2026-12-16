@@ -9,7 +9,7 @@ def _f(v: Any) -> str:
     if v is None:
         return "—"
     if isinstance(v, float):
-        return f"{v:.2f}".rstrip("0").rstrip(".") if abs(v) < 100 else f"{v:.0f}"
+        return (f"{v:.2f}".rstrip("0").rstrip(".") if abs(v) < 100 else f"{v:.0f}").replace(".", ",")
     return str(v)
 
 

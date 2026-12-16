@@ -150,14 +150,13 @@ def cards_html(found: List[Dict[str, Any]], color: str = "#EF4444") -> str:
             f'padding:10px 14px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:10px">'
             f'<b style="font-size:1rem;color:#F5F7FB"><span style="background:{color};color:#fff;border-radius:999px;padding:0 8px;'
             f'margin-right:8px">{i}</span>{f["titulo"]}</b><span style="color:#94A3B8;font-size:.8rem">gravidade {g}</span></div>'
-            f'{bar}<div style="color:#E2E8F0;font-size:.9rem">📌 <b>Fato:</b> {f["evidencia"]}</div>'
-            f'<div style="color:#BAE6FD;font-size:.86rem;margin-top:3px">🔁 <b>Padrão:</b> visto nos {f["base"]}</div>'
-            + (f'<div style="color:#FDE68A;font-size:.86rem;margin-top:3px">💡 <b>Interpretação:</b> {interp}</div>'
+            f'{bar}<div style="color:#E2E8F0;font-size:.9rem">📌 {f["evidencia"]} <span style="color:#94A3B8">(visto nos {f["base"]})</span></div>'
+            + (f'<div style="color:#FDE68A;font-size:.86rem;margin-top:3px">💡 {interp}</div>'
                if interp else "")
-            + f'<div style="color:#A7F3D0;font-size:.88rem;margin-top:4px">🎯 <b>Como explorar:</b> {f["explorar"]}</div>'
+            + f'<div style="color:#A7F3D0;font-size:.88rem;margin-top:4px">🎯 {f["explorar"]}</div>'
             + (f'<div style="color:#FDE68A;font-size:.86rem;margin-top:3px">🧩 <b>Plano para este jogador:</b> '
                f'{f["plano_combinado"]}</div>' if f.get("plano_combinado") else "")
-            + (f'<div style="color:#C4B5FD;font-size:.8rem;margin-top:3px">🔍 <b>Hipótese a confirmar:</b> {hyp}</div>'
+            + (f'<div style="color:#C4B5FD;font-size:.8rem;margin-top:3px">🔍 Vale conferir no vídeo: {hyp}</div>'
                if hyp else "") + '</div>')
     return "".join(out)
 

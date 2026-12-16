@@ -103,7 +103,9 @@ def same_team_names(name: str) -> List[str]:
             learned |= set(aliases_of(db, n))
         for n in learned - same:                        # e as grafias que a normalização já liga a cada apelido
             learned |= set(t.loc[t["core"] == team_core(n), "nome"])
-        same |= learned
+        from src.data_hub.team_alias import contradicts
+
+        same |= {n for n in learned if not contradicts(name, n)}   # r28o: Paris FC nunca vira Paris Saint-Germain
     except Exception:
         pass
     # time feminino, sub-20, reservas etc. não são "o mesmo time" (Barcelona × Barcelona WFC)
