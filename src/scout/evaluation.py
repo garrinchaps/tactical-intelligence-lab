@@ -218,6 +218,14 @@ def opponent_strength(db, comps: Sequence[str], days: int = 400) -> Dict[tuple, 
 
 
 # ------------------------------------------------------------------ 2–3. uso + produção
+def _group_mode(df: pd.DataFrame, keys: List[str], col: str) -> pd.Series:
+    """Moda de `col` por grupo, vetorizada: mais frequente; empate → menor valor (igual a Series.mode().iat[0])."""
+    cnt = df.groupby(keys + [col], sort=False, observed=True).size().reset_index(name="_n")
+    cnt = cnt.sort_values(["_n", col], ascending=[False, True], kind="mergesort").drop_duplicates(keys)
+    idx = cnt.set_index(keys).index if len(keys) > 1 else pd.Index(cnt[keys[0]])
+    return pd.Series(cnt[col].to_numpy(), index=idx)
+
+
 def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     if g.empty:
         return pd.DataFrame()
@@ -239,14 +247,20 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     g["def_adj_g"] = np.where(g["team_poss"].notna(), defs * 50 / poss_opp, defs)
     key = ["core", "comp", "season", "team_name"]
     G = g.groupby(key, sort=False)
-    out = G.agg(player_name=("player_name", lambda x: x.mode().iat[0]), games=("match_id", "size"),
-                minutes=("minutes", "sum"), starts=("starter", lambda x: int((x >= 1).sum())),
+    # rodada 28t (TIL-013): moda e titularidades sem função Python por grupo (era ~75% do tempo: 571 mil atuações
+    # levavam ~5 min). Mesmo resultado: moda = valor mais frequente, empate → o menor (como Series.mode().iat[0]).
+    g["_starter1"] = (g["starter"] >= 1).astype(int)
+    out = G.agg(games=("match_id", "size"), minutes=("minutes", "sum"), starts=("_starter1", "sum"),
                 last_game=("day", "max")).reset_index()
+    out.insert(len(key), "player_name", pd.Series(out.set_index(key).index.map(_group_mode(g, key, "player_name")),
+                                                  index=out.index))
+    out["starts"] = out["starts"].astype(int)
     out["subs"] = out["games"] - out["starts"]
-    role_mode = g[g["role"].astype(str) != ""].groupby(key)["role"].agg(lambda x: x.mode().iat[0])
+    with_role = g[g["role"].astype(str) != ""]
+    role_mode = _group_mode(with_role, key, "role")
     out["role"] = pd.Series(out.set_index(key).index.map(role_mode), index=out.index).fillna("")
     # rodada 19: só entrou do banco nesta competição → usa a posição dele nos OUTROS jogos (qualquer competição)
-    core_mode = g[g["role"].astype(str) != ""].groupby("core")["role"].agg(lambda x: x.mode().iat[0])
+    core_mode = _group_mode(with_role, ["core"], "role")
     blank = out["role"] == ""
     out.loc[blank, "role"] = out.loc[blank, "core"].map(core_mode).fillna("")
     out["family"] = out["role"].map(FAMILY_OF).fillna("")
