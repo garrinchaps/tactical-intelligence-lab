@@ -73,6 +73,9 @@ def fotmob_roster(db, team_names: Sequence[str], fetch: bool = True) -> pd.DataF
     r["position"] = r["position"].fillna("").astype(str).str.split(",").str[0].str.strip()
     r["lesao"] = r["injury"].fillna("").astype(str)
     r["fonte"] = "FotMob"
+    from src.squad.injury_status import annotate      # rodada 28t (TIL-008): previsão vencida não é desfalque ativo
+
+    r = annotate(r, "fetched_at")
     from src.data_hub.gender import drop_women_players     # rodada 20: elenco feminino de mesmo nome não entra
 
     return drop_women_players(r, db, team_names, col="name")
@@ -104,7 +107,9 @@ def roster(db, team_names: Sequence[str]) -> pd.DataFrame:
         return (x.get("status") or x.get("type", {}).get("description") or "lesionado") + \
             (f" — {x['details']['type']}" if isinstance(x.get("details"), dict) and x["details"].get("type") else "")
     r = r.assign(lesao=r["injuries"].map(inj))
-    return r
+    from src.squad.injury_status import annotate
+
+    return annotate(r, "fetched_at")
 
 
 def recent_lineups(db, team_names: Sequence[str], n: int = 10) -> pd.DataFrame:
@@ -226,7 +231,8 @@ def suspensions(db, last_match_id: Optional[int], team_names: Sequence[str],
 
 
 def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional[pd.DataFrame] = None,
-                 season_games: int = 40, target_competition: Optional[str] = None) -> Dict[str, Any]:
+                 season_games: int = 40, target_competition: Optional[str] = None,
+                 ref_day: Optional[str] = None) -> Dict[str, Any]:
     """
     Tabela por jogador com conceitos SEPARADOS (v36, avaliação 2.0):
       qualidade (0–10)  = temporada: fatia de jogos como titular + gols/assistências por jogo (+ valor de mercado, só
@@ -272,6 +278,13 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
             if nr:
                 tm_roles.setdefault(player_core(r.nome), nr)
     G, G5 = max(len(games), 1), max(len(last5), 1)
+    # rodada 28t (TIL-006): o "G" é a JANELA de escalações (até `season_games` jogos em 365 dias), não a temporada oficial
+    if not lu.empty:
+        _d = pd.to_datetime(lu["data"], errors="coerce")
+        janela = (f"últimos {len(games)} jogos com escalação na base "
+                  f"({_d.min():%d/%m/%Y} a {_d.max():%d/%m/%Y})" if _d.notna().any() else f"últimos {len(games)} jogos com escalação")
+    else:
+        janela = "sem jogos com escalação na base"
     # rodada 28m: o time escala DIFERENTE conforme a competição (Cruzeiro com o sub-20 no Mineiro, reservas na copa).
     # Com 2+ jogos da MESMA competição do próximo jogo nos últimos 150 dias, 60% da chance de ser titular vem desses jogos.
     comp_games: List[Any] = []
@@ -301,7 +314,12 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
         prob = 0.5 * share + 0.35 * start5 / G5 + 0.15 * float(started_last)
         if comp_set:
             prob = 0.6 * (int(st["match_id"].isin(comp_set).sum()) / len(comp_set)) + 0.4 * prob
-        out.append({"nome": p, "papel": role, "lado": SIDE.get(role or "", ""), "setor": SECTOR.get(role or "", "") or {"D?": "defesa", "M?": "meio", "F?": "ataque"}.get(role or "", ""),
+        # rodada 28t (TIL-007): estado de disponibilidade explícito e a conta da chance de ser titular
+        prob_txt = (f"{n_start}/{G} na janela × 50% + {start5}/{G5} nos últimos 5 × 35% + "
+                    f"{'começou' if started_last else 'não começou'} o último × 15%")
+        if comp_set:
+            prob_txt += f"; 60% pelos {len(comp_set)} jogos da mesma competição do próximo jogo"
+        out.append({"nome": p, "papel": role, "janela": janela, "prob_explica": prob_txt, "lado": SIDE.get(role or "", ""), "setor": SECTOR.get(role or "", "") or {"D?": "defesa", "M?": "meio", "F?": "ataque"}.get(role or "", ""),
                     "titular_temporada": n_start, "jogos_temporada": G, "titular_ult5": start5, "titular_ultimos": n_start,
                     "comecou_ultimo": started_last, "jogos_relacionado": int(apps["match_id"].nunique()) if len(apps) else 0,
                     "gols": g, "assistencias": a, "gols_ult5": g5, "assist_ult5": a5,
@@ -342,9 +360,11 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
                 played = lu[(lu["jogador"] == r["nome"]) & lu["match_id"].isin(recent_ids)]
                 if played.empty and len(recent_ids) == 3:
                     df.at[i, "duvida"] = (df.at[i, "duvida"] + "; " if df.at[i, "duvida"] else "") + \
-                        "fora dos 3 últimos jogos sem motivo informado"
+                        ("fora dos 3 últimos jogos sem motivo informado pela fonte — ausência não prova lesão "
+                         "(pode ser rotação, poupado, lesão não publicada ou convocação)")
     # dúvida não zera a chance de jogar: reduz pela metade (a decisão final é sua)
     df.loc[df["duvida"] != "", "prob_titular"] = (df.loc[df["duvida"] != "", "prob_titular"] * 0.5).round()
+    df["disponibilidade"] = [availability(r) for r in df.to_dict("records")]
     df["valor"] = None
     if tm_values is not None and not tm_values.empty:
         from src.data_lake.ids import player_core
@@ -374,12 +394,21 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
                         + (" + valor de mercado (desempate)" if v is not None else ""))
         else:
             q.append(round(base_quality, 1))
-            base.append("titularidade e gols/assistências da temporada"
+            base.append("titularidade e gols/assistências da janela de escalações"
                         + (" + valor de mercado (desempate)" if v is not None else ""))
         ga5 = (r.gols_ult5 + 0.7 * r.assist_ult5) / G5
         f.append(round(10 * (0.6 * r.titular_ult5 / G5 + 0.4 * min(ga5 / 0.5, 1.0)), 1))
     df["qualidade"], df["fase"], df["nota_base"] = q, f, base
     df["nota"] = (df["qualidade"] * 10).round()                  # compatibilidade com as telas antigas (0–100)
+    # rodada 28t — carga e recuperação: camada SEPARADA (não muda qualidade, fase nem chance de começar)
+    try:
+        from src.squad.load import team_loads
+
+        loads = team_loads(db, team_names, ref_day or date.today().isoformat(), dict(zip(df["nome"], df["papel"])), canon)
+    except Exception:
+        loads = {}
+    df["carga"] = [(loads.get(n) or {}).get("nivel", "sem dado") for n in df["nome"]]
+    df["carga_porque"] = [(loads.get(n) or {}).get("porque", "sem jogos recentes na base") for n in df["nome"]]
     forms = Counter(lu.drop_duplicates("match_id").head(3)["formation"].dropna()) if not lu.empty else Counter()
     newest = pd.to_datetime(lu["data"], errors="coerce").max() if not lu.empty else None
     stale = None if newest is None or pd.isna(newest) else int((pd.Timestamp(date.today()) - newest).days)
@@ -556,6 +585,18 @@ def _age(b) -> Optional[int]:
         return None
 
 
+def availability(row: Dict[str, Any]) -> str:
+    """Rodada 28t (TIL-007): confirmado fora · dúvida · provável · disponível · sem informação atual."""
+    if str(row.get("indisponivel") or "").strip():
+        return "confirmado fora"
+    if str(row.get("duvida") or "").strip():
+        return "dúvida"
+    if row.get("no_elenco_atual") is None:
+        return "sem informação atual (elenco atual não disponível na base)"
+    p = row.get("prob_titular")
+    return "provável titular" if p is not None and p >= 50 else "disponível"
+
+
 def reasons(row: Dict[str, Any], slot_role: str, bench: pd.DataFrame, n_games: int) -> List[str]:
     """Por que este jogador foi escolhido para a vaga (frases curtas, cada uma com o número que a sustenta)."""
     from src.squad.formations import ROLE_PT
@@ -563,11 +604,22 @@ def reasons(row: Dict[str, Any], slot_role: str, bench: pd.DataFrame, n_games: i
     out = []
     G = row.get("jogos_temporada") or n_games
     if row.get("titular_temporada"):
-        out.append(f"titular em {row['titular_temporada']} de {G} jogos da temporada")
+        out.append(f"titular em {row['titular_temporada']} dos {G} jogos da janela "
+                   f"({row.get('janela') or 'jogos com escalação na base'}; não é a temporada oficial)")
     if row.get("titular_ult5") is not None:
         out.append(f"{row['titular_ult5']} dos últimos 5 como titular"
-                   + ("" if row.get("comecou_ultimo") else " (não começou o último jogo, mas segue entre os titulares da temporada)"
+                   + ("" if row.get("comecou_ultimo") else " (não começou o último jogo, mas segue entre os titulares da janela)"
                       if (row.get("titular_temporada") or 0) / max(G, 1) >= 0.5 else ""))
+        share, share5 = (row.get("titular_temporada") or 0) / max(G, 1), (row.get("titular_ult5") or 0) / 5
+        if abs(share - share5) >= 0.3:
+            out.append("a fase recente " + ("pesa a favor" if share5 > share else "pesa contra")
+                       + f": {round(100 * share)}% de titularidade na janela × {round(100 * share5)}% nos últimos 5")
+    pt = row.get("prob_titular")
+    if pt is not None and pt == pt and float(pt) < 35:
+        out.append(f"⚠️ escolhido pela qualidade/encaixe na vaga — pelas escalações recentes NÃO é o titular provável "
+                   f"({pt:.0f}%)")
+    if row.get("prob_explica"):
+        out.append(f"chance de começar {row.get('prob_titular', '—')}% = {row['prob_explica']}")
     pos = row.get("posicoes") or {}
     if pos.get(slot_role):
         tot = sum(v for k, v in pos.items() if not str(k).endswith("?")) or sum(pos.values())
@@ -579,8 +631,12 @@ def reasons(row: Dict[str, Any], slot_role: str, bench: pd.DataFrame, n_games: i
             out.append(f"{_rpt(slot_role)} em {share}% das vezes que começou jogando")
     elif row.get("papel") and row["papel"] != slot_role:
         out.append(f"adaptado: costuma jogar de {_rpt(row['papel'])}")
+    if row.get("carga") in ("alta", "média"):
+        out.append(f"🔋 carga {row['carga']}: {row.get('carga_porque', '')} — prontidão para o próximo jogo pede atenção "
+                   "(estimativa por minutos e descanso; não mede lesão)")
     if row.get("gols") or row.get("assistencias"):
-        out.append(f"{row.get('gols', 0)} gol(s) e {row.get('assistencias', 0)} assistência(s) na temporada")
+        out.append(f"{row.get('gols', 0)} gol(s) e {row.get('assistencias', 0)} assistência(s) nos jogos da janela com "
+                   "números por jogador")
     if row.get("duvida"):
         out.append(f"⚠️ dúvida: {row['duvida']}")
     rivals = bench[(bench["papel"] == slot_role) & (bench["nome"] != row["nome"])] if not bench.empty else bench

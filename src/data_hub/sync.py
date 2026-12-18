@@ -18,11 +18,13 @@ Para rodar todo dia no Windows (Agendador de Tarefas), veja o README.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import argparse
 import os
 import traceback
 from datetime import date, timedelta
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from dotenv import load_dotenv
 
@@ -60,6 +62,37 @@ def _with_lock_retry(job, src: str, say, waits=(20, 40)):
                 raise
             say(f"  … {src}: banco ocupado por outra gravação; nova tentativa em {wait} s")
             _t.sleep(wait)
+
+
+LOCAL_COVERAGE = Path("data/processed/cobertura_local.md")
+
+# rodada 28t (TIL-019): estado de cada etapa, sem confundir "não veio nada" com "deu certo".
+COM_DADOS, SEM_NOVIDADES, DESATIVADO, BLOQUEADO, FALHOU = (
+    "CONCLUÍDO COM DADOS", "SEM NOVIDADES", "DESATIVADO", "BLOQUEADO", "FALHOU")
+_COUNT_KEYS = ("added", "updated", "downloaded", "detalhes", "clubes", "jogadores", "resultados", "jogos",
+               "fichas", "linhas", "preenchidas", "partidas")
+
+
+def step_state(result: Dict[str, Any]) -> str:
+    """Estado honesto de uma etapa a partir do que ela devolveu."""
+    status = str((result or {}).get("status") or "")
+    if status == "DESATIVADA":
+        return DESATIVADO
+    if status in ("COTA", "BLOQUEADA") or (result or {}).get("recusado") or (result or {}).get("acesso_negado"):
+        return BLOQUEADO
+    if status == "ERRO":
+        return FALHOU
+    got = sum(float(v) for k, v in (result or {}).items()
+              if k in _COUNT_KEYS and isinstance(v, (int, float)) and not isinstance(v, bool))
+    return COM_DADOS if got > 0 else SEM_NOVIDADES
+
+
+def exit_code(results: Dict[str, Dict[str, Any]]) -> int:
+    """0 = algo veio · 3 = nada novo (ou só desativado/bloqueado) · 1 = alguma etapa falhou."""
+    states = [step_state(r) for r in (results or {}).values() if isinstance(r, dict)]
+    if FALHOU in states:
+        return 1
+    return 0 if COM_DADOS in states else 3
 
 
 def run_sync(
@@ -151,7 +184,7 @@ def run_sync(
             continue
         if src in enabled and not enabled[src]:
             results[src] = {"status": "DESATIVADA"}
-            say(f"• {src}: desativada (sem chave/flag no .env)")
+            say(f"• {src}: desativada (sem chave/flag no .env) [{DESATIVADO}] — nada foi coletado")
             continue
         started = utc_now()
         say(f"• {src}: sincronizando...")
@@ -167,16 +200,16 @@ def run_sync(
                 labels = {"clubes": "clubes", "jogadores": "jogadores", "detalhes": "jogos com detalhes",
                           "pendentes": "ainda na fila", "erros": "erros", "errors": "erros", "sem_dado_7d": "sem dado na fonte"}
                 summary = " · ".join(f"{v} {labels[k]}" for k, v in res.items() if k in labels and isinstance(v, (int, float)))
-            say(f"  ✔ {src}: {summary or 'concluído'}"
+            say(f"  ✔ {src}: {summary or 'sem contagem'} [{step_state(results[src])}]"
                 + (" · cota diária atingida, parou com segurança" if status == "COTA" else ""))
         except QuotaExceeded as exc:
             db.log_sync(src, started, "COTA", 0, 0, redact(exc))
             results[src] = {"status": "COTA", "message": redact(exc)}
-            say(f"  ⏸ {src}: {redact(exc)}")
+            say(f"  ⏸ {src}: {redact(exc)} [{BLOQUEADO}]")
         except Exception as exc:
             db.log_sync(src, started, "ERRO", 0, 0, redact(f"{exc}\n{traceback.format_exc()[-800:]}"))
             results[src] = {"status": "ERRO", "message": redact(exc)}
-            say(f"  ✖ {src}: {redact(exc)}")
+            say(f"  ✖ {src}: {redact(exc)} [{FALHOU}]")
         net_log(src, f"{results[src].get('status')}: {redact(results[src])[:300]}")
 
     if prefetch_events > 0:
@@ -205,7 +238,9 @@ def run_sync(
     try:                                                 # a cobertura acompanha cada sincronização
         from src.data_hub.coverage import write_report
 
-        say(f"• cobertura atualizada em {write_report(str(db.db_path))}")
+        # rodada 28t (TIL-011): o relatório da sincronização vai para data/processed (fora do git). Antes reescrevia
+        # docs/COBERTURA.md, que é versionado — a alteração local fazia o `git pull` do PC abortar.
+        say(f"• cobertura atualizada em {write_report(str(db.db_path), LOCAL_COVERAGE)}")
     except Exception as exc:  # pragma: no cover - relatório nunca derruba a sincronização
         say(f"  ✖ cobertura: {exc}")
     return results
@@ -340,7 +375,7 @@ def _fotmob_ids(leagues: Optional[List[str]]) -> Optional[List[int]]:
     return list(dict.fromkeys(ids)) or None
 
 
-def main() -> None:
+def main() -> int:
     ap = argparse.ArgumentParser(description="Sincroniza a base do Tactical Intelligence Lab.")
     ap.add_argument("--only", nargs="*", choices=ALL_SOURCES + HEAVY_SOURCES,
                     help="fontes a sincronizar (padrão: todas, menos as cargas pesadas como espn_historico)")
@@ -372,16 +407,24 @@ def main() -> None:
     if args.tudo:
         print("Base completa: isto baixa vários GB e pode levar horas. Pode interromper com Ctrl+C e rodar de novo —\n"
               "o que já veio fica em cache e não é baixado outra vez.", flush=True)
-        run_sync(args.only or EVERYTHING, max(args.days, 7), args.prefetch_events, seasons_back=max(args.seasons, 33),
-                 prefetch_boxscores=max(args.prefetch_boxscores, 50), espn_leagues=args.ligas, since_year=args.desde)
-        return
+        return _finish(run_sync(args.only or EVERYTHING, max(args.days, 7), args.prefetch_events, seasons_back=max(args.seasons, 33),
+                 prefetch_boxscores=max(args.prefetch_boxscores, 50), espn_leagues=args.ligas, since_year=args.desde))
     if args.rapido:
-        run_sync(args.only or QUICK_SOURCES, args.days, 0, seasons_back=0, prefetch_boxscores=args.prefetch_boxscores)
-    else:
-        run_sync(args.only, args.days, args.prefetch_events, seasons_back=args.seasons, summaries_limit=args.limite,
+        return _finish(run_sync(args.only or QUICK_SOURCES, args.days, 0, seasons_back=0,
+                                prefetch_boxscores=args.prefetch_boxscores))
+    return _finish(run_sync(args.only, args.days, args.prefetch_events, seasons_back=args.seasons, summaries_limit=args.limite,
                  prefetch_boxscores=args.prefetch_boxscores, espn_leagues=args.ligas, since_year=args.desde,
-                 fotmob_seasons=max(0, min(args.temporadas, 5)))
+                 fotmob_seasons=max(0, min(args.temporadas, 5))))
+
+
+def _finish(results: Dict[str, Dict[str, Any]]) -> int:
+    """Resumo final com o estado de cada etapa e código de saída que o atualizar_tudo.ps1 entende."""
+    print("\nResumo da sincronização:", flush=True)
+    for src, res in (results or {}).items():
+        if isinstance(res, dict):
+            print(f"  {src}: {step_state(res)}", flush=True)
+    return exit_code(results)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

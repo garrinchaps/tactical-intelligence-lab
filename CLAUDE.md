@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.028 testes verdes na rodada 28s).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.103 testes verdes na rodada 28t).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1727,6 +1727,26 @@ Rodada 28s (18/12/2026, 1.028 testes verdes) — "o app está extremamente lento
   app abria — a trava de escrita ficava presa por muitos minutos e o arquivo de escrita do SQLite inchava (toda leitura
   lenta). Agora grava em lotes (`commit_every`), espera a tela parada antes e entre os lotes (`activity.wait_idle`);
   `python -m src.data_hub.minutes` também grava aos poucos.
+
+Rodada 28t (18/12/2026, 1.103 testes verdes, prova fixa 232/232) — auditoria TIL-001…024 (missão principal; matriz completa em docs/MESA_RODADA_28T.md):
+- ✅ TIL-001: tabela do PAINEL DO CLUBE com 32–34 jogos — `team_report.team_ranks` cortava as 1.500 linhas mais recentes
+  antes de juntar as fontes (Brasileirão 2026 = 1.787 linhas de 5 fontes). Sem corte: 38 jogos.
+- ✅ TIL-010: gols esperados entre níveis diferentes (Cruzeiro × Villa Nova, 4,48) — sem competição em comum, metade do
+  desvio de cada força + aviso; backtest fora da amostra na base real (Brier 0,603 × 0,642 do ingênuo) na tela.
+- ✅ TIL-011/017/019: `docs/COBERTURA.md` e `data/perf.jsonl` não são mais reescritos/versionados (o `git pull` abortava e o
+  script seguia com código velho — por isso "No module minutes"); script PARA com "CÓDIGO NÃO ATUALIZADO"; etapas com
+  estado COM DADOS / SEM NOVIDADES / DESATIVADO / BLOQUEADO / FALHOU.
+- ✅ TIL-012: testes usam base temporária (um teste abria a base de 19 GB e esperava a trava). TIL-013: moda do Scout
+  vetorizada (2×). TIL-014: cache em disco com balde de 6 h.
+- ✅ TIL-006/007/008: janela com datas e "não é a temporada", disponibilidade explícita, aviso quando o XI contraria a chance
+  de começar, lesão com retorno vencido sai (`src/squad/injury_status.py`).
+- ✅ TIL-009/022/024: plano "Sem a bola" com o sujeito certo, sem ação coletiva como pessoa, sem instrução de pé
+  desconhecido, "—" no lugar da nota inventada "40*".
+- ✅ TIL-002/023: histórico do clube rotulado como histórico; posse sempre com a janela. TIL-018/020: métricas do
+  classificador e validação dos Rankings explicadas (Spearman-Brown, limítrofes 35–40%).
+- ✅ Carga recente (`src/squad/load.py`): minutos nos últimos 7 dias + descanso, no porquê da Escalação (estimativa).
+- Aberto: TIL-003/004/005 (campinho, layout do plano, abas — decisão de produto), TIL-015/016/021 parciais.
+- A Mesa (Google Doc) não pôde ser editada desta sessão (`canEdit: false`): conteúdo em docs/MESA_RODADA_28T.md.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

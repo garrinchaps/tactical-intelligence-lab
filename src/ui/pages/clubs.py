@@ -278,8 +278,26 @@ def render(_ctx=None) -> None:
     r = record(names, allm)
     lake, key, ids = _lake_team(name)
     fontes = sorted(ids["fonte"].unique()) if not ids.empty else sorted(allm["data_source"].unique()) if not allm.empty else []
+    # rodada 28t (TIL-002): o total é o HISTÓRICO do clube na base (todas as temporadas e competições) — antes "1.009
+    # jogos em 10 fontes" parecia a temporada. A temporada atual aparece separada, com competição e período.
+    span, season_txt = "", ""
+    if not allm.empty:
+        d_ = pd.to_datetime(allm["match_date"], errors="coerce")
+        if d_.notna().any():
+            span = f" ({d_.min():%Y}–{d_.max():%Y}, todas as competições)"
+        try:
+            from src.data_hub.comp_names import harmonize_seasons
+
+            ss = harmonize_seasons(allm).astype(str)
+            cur = ss.loc[d_.idxmax()] if d_.notna().any() else None
+            if cur:
+                cm = allm[ss == cur]
+                season_txt = (f" · temporada {cur}: {len(cm)} jogos em {cm['competition_name'].nunique()} competição(ões)")
+        except Exception:
+            pass
     st.markdown(f'<div class="til-profile">{crest_img(name, "lg")}<div><div class="n">{pt(name)}</div>'
-                f'<div class="d">{len(m)} jogos no nível escolhido · {len(allm)} resultados no total'
+                f'<div class="d">{len(allm)} jogos no histórico da base{span}{season_txt}'
+                + (f" · {len(m)} no nível escolhido" if len(m) != len(allm) else "")
                 + (f" · fontes: {', '.join(fontes)}" if fontes else "") + f'</div>{form_html(r.get("forma", []))}</div></div>',
                 unsafe_allow_html=True)
     scout_a, scout_b = st.columns([1.8, 6])
@@ -292,11 +310,12 @@ def render(_ctx=None) -> None:
     ev_n = int((allm["data_level"] == "EVENTS").sum()) if not allm.empty else 0
     rich = int(allm["data_level"].isin(["EVENTS", "BOXSCORE"]).sum()) if not allm.empty else 0
     kpi_cards([
-        {"icone": "🗓️", "rotulo": "Jogos (todos)", "valor": jg, "sub": f"{rich} com estatísticas ou lances",
+        {"icone": "🗓️", "rotulo": "Jogos no histórico da base", "valor": jg,
+         "sub": f"todas as temporadas{span} · {rich} com estatísticas ou lances",
          "barra": 100 * rich / jg if jg else None},
-        {"icone": "🏁", "rotulo": "V / E / D", "valor": f"{r.get('V', 0)} / {r.get('E', 0)} / {r.get('D', 0)}",
+        {"icone": "🏁", "rotulo": "V / E / D (histórico)", "valor": f"{r.get('V', 0)} / {r.get('E', 0)} / {r.get('D', 0)}",
          "sub": f"{100 * (r.get('V', 0) or 0) / jg:.0f}% de vitórias" if jg else "", "barra": 100 * (r.get('V', 0) or 0) / jg if jg else None},
-        {"icone": "⚽", "rotulo": "Gols pró / contra", "valor": f"{r.get('gp', 0)} / {r.get('gc', 0)}",
+        {"icone": "⚽", "rotulo": "Gols pró / contra (histórico)", "valor": f"{r.get('gp', 0)} / {r.get('gc', 0)}",
          "sub": f"{(r.get('gp', 0) or 0) / jg:.2f} × {(r.get('gc', 0) or 0) / jg:.2f} por jogo" if jg else ""},
         {"icone": "📈", "rotulo": "Aproveitamento", "valor": f"{r.get('aprov', 0)}%", "sub": "pontos ganhos ÷ disputados",
          "barra": float(r.get("aprov", 0) or 0)},

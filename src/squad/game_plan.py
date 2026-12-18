@@ -25,8 +25,8 @@ def _foot_line(name: str, side: str, foot: Optional[str]) -> str:
     pe = "esquerdo" if f.startswith(("l", "e", "c")) and "dir" not in f and "right" not in f else (
         "direito" if f.startswith(("r", "d")) or "right" in f else "")
     if not pe:
-        return (f"o pé preferido de {name} não está nas fontes — dominar com o pé mais longe do marcador para sair de "
-                f"frente para ele")
+        # rodada 28t (TIL-022): sem o pé nas fontes não há instrução de pé (antes vinha uma dica genérica de domínio)
+        return f"pé preferido de {name} não informado nas fontes — sem instrução de domínio"
     if side == "meio":
         return (f"{name} é de pé {pe}: receber de lado, já orientado para o pé {pe}, e decidir em 2 toques entre o passe "
                 f"na profundidade e o chute de média distância")
@@ -60,10 +60,17 @@ def _steps(x: Dict[str, Any], prefix: str) -> Optional[str]:
     return None
 
 
+def is_person(v: Any) -> bool:
+    """Rodada 28t (TIL-022): "nosso bloco", "nossos zagueiros/volantes", "nossa linha" são o TIME, não um jogador —
+    não podem virar "**nosso bloco** contra **Sergio Gómez**" nem receber instrução de pé."""
+    t = _name(v).lower()
+    return bool(t) and not t.startswith(("nosso ", "nossa ", "nossos ", "nossas ", "o time", "time "))
+
+
 def plan_text(team: str, rival: str, mu: Dict[str, Any], fm: str = "", fr: str = "",
               foot_of: Optional[Callable[[str], Optional[str]]] = None) -> Optional[str]:
-    att = [x for x in (mu.get("forcar") or []) if x.get("atacante")]
-    sty = list(mu.get("estilo") or []) + [x for x in (mu.get("forcar") or []) if not x.get("atacante")]
+    att = [x for x in (mu.get("forcar") or []) if is_person(x.get("atacante"))]
+    sty = list(mu.get("estilo") or []) + [x for x in (mu.get("forcar") or []) if not is_person(x.get("atacante"))]
     # rodada 27r: "proteger" = atacante DELES × nosso defensor; "evitar" = NOSSO atacante × defensor forte deles — antes
     # os dois iam juntos para "Sem a bola" e aparecia o nosso centroavante como ameaça ("Gabriel Barbosa em cima de ****")
     prot = list(mu.get("proteger") or [])
@@ -97,7 +104,10 @@ def plan_text(team: str, rival: str, mu: Dict[str, Any], fm: str = "", fr: str =
         acao_a = re.sub(r"^FORÇAR:\s*", "", str(a.get("acao") or "")).rstrip(".")   # fora da f-string (Python 3.11)
         lines = [f"Puxar o jogo {_pela(main_side).replace(main_side, '**' + main_side + '**')}: **{a['atacante']}** contra **{_name(a.get('defensor')) or 'o marcador'}** "
                  f"{DIM.get(str(a.get('dimensao')), '')}. {acao_a}."]
-        lines.append("Como receber: " + _foot_line(a["atacante"], main_side, foot) + ".")
+        if foot and "→" not in str(a["atacante"]):
+            lines.append("Como receber: " + _foot_line(a["atacante"], main_side, foot) + ".")
+        else:
+            lines.append("Como receber: pé preferido não informado nas fontes — sem instrução de domínio.")
         ap = _steps(a, "Apoio:")
         if ap:
             lines.append("Quem apoia: " + ap + ".")
@@ -115,8 +125,8 @@ def plan_text(team: str, rival: str, mu: Dict[str, Any], fm: str = "", fr: str =
             o = other[0]
             lines.append(f"**Plano B** (quando eles fecharem {_a(main_side)}): virar o jogo rápido para **{o['atacante']}** "
                          f"× {_name(o.get('defensor')) or 'o marcador'} {DIM.get(str(o.get('dimensao')), '')}"
-                         + (f" — {_foot_line(o['atacante'], _side(o.get('papel_atacante')), foot_of(o['atacante']) if foot_of else None)}"
-                            if foot_of else "") + ".")
+                         + (f" — {_foot_line(o['atacante'], _side(o.get('papel_atacante')), foot_of(o['atacante']))}"
+                            if foot_of and foot_of(o['atacante']) and "→" not in str(o['atacante']) else "") + ".")
         out.append("**⚽ Com a bola — por onde atacar.** " + " ".join(lines))
     area = [x for x in sty if re.search(r"ÁREA|AÉRE|CRUZAM|BOLA LONGA|PIVÔ", str(x.get("titulo", "")).upper())]
     if area:
@@ -127,7 +137,7 @@ def plan_text(team: str, rival: str, mu: Dict[str, Any], fm: str = "", fr: str =
         pl = []
         for x in prot[:3]:
             who = (f"**{x['atacante']}** em cima de **{_name(x.get('defensor')) or 'nosso defensor do setor'}**: "
-                   if x.get("atacante") else "")
+                   if is_person(x.get("atacante")) and _name(x.get("defensor")) not in ("nossa linha",) else "")
             ajuda = _steps(x, "Ajuda:")
             pl.append(who + re.sub(r"^\w+:\s*", "", str(x.get("acao") or "")).rstrip(".")
                       + (f" (ajuda: {ajuda})" if ajuda else "") + ".")

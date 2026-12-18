@@ -25,6 +25,10 @@ import pandas as pd
 MAX_GOALS = 7
 RHO = -0.08          # correção de Dixon-Coles (valor típico da literatura)
 HOME_ADV = 1.10
+CROSS_LEVEL_KEEP = .5   # r28t: sem competição em comum, metade do desvio de cada força
+# r28t (TIL-010): backtest fora da amostra na base real (18/12/2026, 236 jogos de 6 ligas, força só com jogos anteriores)
+BACKTEST = {"jogos": 236, "brier_1x2": .603, "brier_ingenuo": .642, "logloss": 1.007, "logloss_ingenuo": 1.060,
+            "previsoes_70": 3, "acerto_70": .667, "gols_previstos": 2.96, "gols_reais": 3.21}
 CUP_WORDS = ("copa", "cup", "pokal", "coupe", "coppa", "taça", "taca", "libertadores", "sudamericana", "sul-americana",
              "champions", "europa league", "conference", "recopa", "supercopa", "super cup", "fa cup", "efl", "trophy")
 
@@ -82,10 +86,19 @@ def expected_goals(home: Dict[str, Any], away: Dict[str, Any], neutral: bool = F
     na = away.get("jogos_efetivos", away.get("jogos"))
     ha, hd = shrink(home.get("ataque", base), nh), shrink(home.get("defesa", base), nh)
     aa, ad = shrink(away.get("ataque", base), na), shrink(away.get("defesa", base), na)
+    # rodada 28t (TIL-010): a força de cada time é medida contra os adversários DELE. Sem nenhuma competição em comum
+    # nas duas amostras (Cruzeiro da Série A × Villa Nova do Mineiro), multiplicar ataque × defesa infla o placar
+    # (4,48 × 1,20 de gols esperados): o nível dos adversários de cada um não é comparável. Nesse caso os desvios
+    # voltam METADE para a média — e a saída diz que é comparação entre níveis diferentes.
+    ch = {str(c) for c in home.get("competicoes") or []}
+    ca = {str(c) for c in away.get("competicoes") or []}
+    cross = bool(ch and ca and not (ch & ca))
+    if cross:
+        ha, hd, aa, ad = (base + (x - base) * CROSS_LEVEL_KEEP for x in (ha, hd, aa, ad))
     adv = 1.0 if neutral else HOME_ADV
     lh = max(.15, ha * ad / base * adv)
     la = max(.15, aa * hd / base / adv)
-    return {"mandante": round(lh, 2), "visitante": round(la, 2)}
+    return {"mandante": round(lh, 2), "visitante": round(la, 2), "entre_niveis": cross}
 
 
 def first_leg(db, home_names: Sequence[str], away_names: Sequence[str], competition: str, kickoff: str,

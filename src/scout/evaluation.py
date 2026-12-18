@@ -218,6 +218,14 @@ def opponent_strength(db, comps: Sequence[str], days: int = 400) -> Dict[tuple, 
 
 
 # ------------------------------------------------------------------ 2–3. uso + produção
+def _group_mode(df: pd.DataFrame, keys: List[str], col: str) -> pd.Series:
+    """Moda de `col` por grupo, vetorizada: mais frequente; empate → menor valor (igual a Series.mode().iat[0])."""
+    cnt = df.groupby(keys + [col], sort=False, observed=True).size().reset_index(name="_n")
+    cnt = cnt.sort_values(["_n", col], ascending=[False, True], kind="mergesort").drop_duplicates(keys)
+    idx = cnt.set_index(keys).index if len(keys) > 1 else pd.Index(cnt[keys[0]])
+    return pd.Series(cnt[col].to_numpy(), index=idx)
+
+
 def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     if g.empty:
         return pd.DataFrame()
@@ -239,14 +247,20 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     g["def_adj_g"] = np.where(g["team_poss"].notna(), defs * 50 / poss_opp, defs)
     key = ["core", "comp", "season", "team_name"]
     G = g.groupby(key, sort=False)
-    out = G.agg(player_name=("player_name", lambda x: x.mode().iat[0]), games=("match_id", "size"),
-                minutes=("minutes", "sum"), starts=("starter", lambda x: int((x >= 1).sum())),
+    # rodada 28t (TIL-013): moda e titularidades sem função Python por grupo (era ~75% do tempo: 571 mil atuações
+    # levavam ~5 min). Mesmo resultado: moda = valor mais frequente, empate → o menor (como Series.mode().iat[0]).
+    g["_starter1"] = (g["starter"] >= 1).astype(int)
+    out = G.agg(games=("match_id", "size"), minutes=("minutes", "sum"), starts=("_starter1", "sum"),
                 last_game=("day", "max")).reset_index()
+    out.insert(len(key), "player_name", pd.Series(out.set_index(key).index.map(_group_mode(g, key, "player_name")),
+                                                  index=out.index))
+    out["starts"] = out["starts"].astype(int)
     out["subs"] = out["games"] - out["starts"]
-    role_mode = g[g["role"].astype(str) != ""].groupby(key)["role"].agg(lambda x: x.mode().iat[0])
+    with_role = g[g["role"].astype(str) != ""]
+    role_mode = _group_mode(with_role, key, "role")
     out["role"] = pd.Series(out.set_index(key).index.map(role_mode), index=out.index).fillna("")
     # rodada 19: só entrou do banco nesta competição → usa a posição dele nos OUTROS jogos (qualquer competição)
-    core_mode = g[g["role"].astype(str) != ""].groupby("core")["role"].agg(lambda x: x.mode().iat[0])
+    core_mode = _group_mode(with_role, ["core"], "role")
     blank = out["role"] == ""
     out.loc[blank, "role"] = out.loc[blank, "core"].map(core_mode).fillna("")
     out["family"] = out["role"].map(FAMILY_OF).fillna("")
@@ -571,14 +585,31 @@ def validate(games: pd.DataFrame, ev: pd.DataFrame) -> Dict[str, Any]:
         cnt = g.groupby(["core", "comp"]).size()
         half = half[cnt.reindex(half.index).fillna(0) >= 10] if len(half) else half
         if len(half) >= 20:
-            out["estabilidade_turnos"] = round(float(half[0].rank().corr(half[1].rank())), 3)
+            r = float(half[0].rank().corr(half[1].rank()))
+            out["estabilidade_turnos"] = round(r, 3)
             out["estabilidade_n"] = int(len(half))
+            # rodada 28t (TIL-020): escala e leitura. r = correlação de postos (Spearman, −1 a 1) entre a nota média nos
+            # jogos ímpares e nos pares do mesmo jogador (≥ 10 jogos). Spearman-Brown estima a confiabilidade da
+            # temporada inteira (o dobro de jogos): 2r/(1+r).
+            out["estabilidade_temporada_inteira"] = round(2 * r / (1 + r), 3) if r > -1 else None
+            out["estabilidade_leitura"] = ("alta" if r >= .7 else "moderada" if r >= .4 else "baixa")
+            if "role" in g:
+                rr = g[g["role"].astype(str) != ""]
+                fam = _group_mode(rr, ["core", "comp"], "role").map(lambda x: FAMILY_OF.get(x, ""))
+                per = {}
+                for f_, idx in half.groupby(fam.reindex(half.index).fillna("")).groups.items():
+                    sub = half.loc[idx]
+                    if f_ and len(sub) >= 20:
+                        per[f_] = {"r": round(float(sub[0].rank().corr(sub[1].rank())), 3), "n": int(len(sub))}
+                out["estabilidade_por_familia"] = per
     if not ev.empty:
         zero = ev[(ev["minutes"] <= 0) & ev["temporada"].notna()]
         out["sem_minutos_no_ranking"] = int(len(zero))
         both = ev.dropna(subset=["temporada"])
-        res = both[both["min_share"] < .4]
-        out["reservas_no_ranking_temporada"] = int(len(res))
+        # rodada 28t (TIL-020): a regra do ranking da temporada é ≥ 35% dos minutos; antes contava < 40% e chamava de
+        # "reservas" 434 jogadores que a regra aceita (35–40%). Agora: violações reais × limítrofes, separados.
+        out["reservas_no_ranking_temporada"] = int((both["min_share"] < .35).sum())
+        out["limitrofes_35_40_no_ranking"] = int(((both["min_share"] >= .35) & (both["min_share"] < .4)).sum())
         cov = ev.groupby(pd.cut(ev["n_metrics"], [-1, 8, 16, 99], labels=["básica", "média", "completa"]),
                          observed=False)["desempenho_90"].mean()
         out["media_por_cobertura"] = {str(k): (None if pd.isna(v) else round(float(v), 1)) for k, v in cov.items()}
