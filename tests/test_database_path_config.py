@@ -3,6 +3,7 @@ from src.data_hub.db import DataHubDB
 
 def test_database_path_uses_environment_when_not_explicit(monkeypatch, tmp_path):
     target = tmp_path / "persistent" / "tactical_lab.db"
+    monkeypatch.delenv("TACTICAL_DB_PATH", raising=False)   # o conftest aponta os testes para um banco temporário
     monkeypatch.setenv("DATABASE_PATH", str(target))
     monkeypatch.setattr(DataHubDB, "migrate", lambda self: None)
 

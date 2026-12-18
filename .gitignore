@@ -106,3 +106,7 @@ docs/SEM_DADOS.md
 *.sqlite3-journal
 
 data/erros_tela.log
+
+# rodada 28t (TIL-011): medições de velocidade do próprio PC — versionadas, faziam o git pull abortar
+data/perf.jsonl
+data/processed/cobertura_local.md
