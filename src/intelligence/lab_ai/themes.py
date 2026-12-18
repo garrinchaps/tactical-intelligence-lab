@@ -453,11 +453,39 @@ def h_score_management(g: Game, q: str, team: str, memory) -> Optional[str]:
 
 
 # ------------------------------------------------------------------------------------------------- comparar os times
+_TEAM_METRIC_WORDS = [  # padrão na pergunta (sem acento), chave da fonte, rótulo
+    (r"\bxg\b|gols esperados", "xg", "xG"),
+    (r"posse", "possession_pct", "posse (%)"),
+    (r"escanteio", "corners", "escanteios"),
+    (r"\bfaltas?\b", "fouls", "faltas cometidas"),
+    (r"amarel", "yellow_cards", "amarelos"),
+    (r"chutes? no gol|no alvo", "shots_on_target", "chutes no gol"),
+    (r"grandes? chances?", "big_chances", "grandes chances"),
+]
+
+
+def direct_team_metrics(g: Game, q: str) -> Optional[str]:
+    """Linha direta com o número de equipe que a pergunta pediu (só o que a fonte mede; nada vira zero)."""
+    text = _fold(q or "")
+    if len(g.teams) < 2:
+        return None
+    a, b = g.teams[0], g.teams[1]
+    parts = []
+    for pat, key, lab in _TEAM_METRIC_WORDS:
+        if re.search(pat, text) and g.has(key):
+            parts.append(f"{lab}: **{g.pt(a)} {fmt(g.v(key, a))} × {fmt(g.v(key, b))} {g.pt(b)}**")
+    return " · ".join(parts) if parts else None
+
+
 def h_compare_teams(g: Game, q: str, team: str, memory) -> Optional[str]:
     from src.intelligence.lab_ai.brain import strengths, verdict
 
     sc = R.scenario(g)
     nums, reading = [], []
+    # rodada 28q: "qual foi o xG de cada time?" — o número pedido vem primeiro, antes da comparação geral
+    asked = direct_team_metrics(g, q)
+    if asked:
+        nums.append(asked)
     for t in g.teams:
         st = strengths(g, t)
         if st:

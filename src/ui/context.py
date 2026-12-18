@@ -27,7 +27,15 @@ from src.preprocessing.event_cleaner import EventPreprocessor
 def get_service() -> MatchDataService:
     from scripts.fetch_db import ensure_database
 
-    ensure_database()
+    try:
+        ensure_database()
+    except RuntimeError as exc:
+        # rodada 28q: sem banco (ou banco danificado) o app mostrava um rastro técnico em toda tela. Agora explica o
+        # que fazer, sem mostrar caminho de código. Nada é apagado nem baixado por conta própria.
+        st.error("🗄️ A base de dados não está pronta.\n\n" + str(exc) +
+                 "\n\nNo PC: rode `python -m src.data_hub.sync --tudo` (com o app fechado) ou restaure um backup "
+                 "de `backups\\`. Depois abra o app de novo.")
+        st.stop()
     return MatchDataService()
 
 def heavy_cache(**normal):

@@ -51,13 +51,15 @@ def page_header(title: str, subtitle: str = "", ctx=None) -> None:
     if ctx is not None:
         m = ctx.bundle.meta or {}
         tier = ctx.raw_tier
-        chips = (f'<div class="ctx"><span class="til-chip">⚽ {_esc(m.get("home_team_name", ""))} x '
-                 f'{_esc(m.get("away_team_name", ""))}</span>'
+        from src.ui.names import pt as _pt          # rodada 28q: mesmo nome do placar (França, não France)
+
+        chips = (f'<div class="ctx"><span class="til-chip">⚽ {_esc(_pt(m.get("home_team_name", "")))} x '
+                 f'{_esc(_pt(m.get("away_team_name", "")))}</span>'
                  f'<span class="til-chip">🏆 {_esc(m.get("competition_name", ""))} {_esc(m.get("season_name", ""))}</span>'
                  f'<span class="til-chip">🗂 {_esc(ctx.bundle.source_label)}</span>'
                  f'<span class="til-chip tier" style="border-color:{TIER_COLORS[tier]};color:{TIER_COLORS[tier]}">'
                  f'tier {TIER_LABELS[tier]}</span>'
-                 f'<span class="til-chip">🎯 foco: {_esc(ctx.target_team)}</span></div>')
+                 f'<span class="til-chip">🎯 foco: {_esc(_pt(ctx.target_team))}</span></div>')
     st.markdown(f'<div class="til-header"><div class="title">{_esc(t(title))}</div>'
                 f'<div class="sub">{_esc(t(subtitle))}</div>{chips}</div>', unsafe_allow_html=True)
 

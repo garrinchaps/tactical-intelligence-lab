@@ -87,6 +87,9 @@ def sync_url(page: Any) -> None:
         path = getattr(page, "url_path", "") or ""
         kind_of_page = next((k for k, p in _PAGES.items() if getattr(p, "url_path", None) == path), None)
         url = {k: qp.get(k) for k in qp.keys()}
+        if kind_of_page and url and not url.get("v"):
+            # rodada 28q: link colado à mão (/jogo?match_id=…, /time?name=…) sem o "v" abria a tela vazia
+            url["v"] = kind_of_page
         here = current()
         if url.get("v") and url.get("v") == kind_of_page:
             from_url = {"kind": url["v"], **{k: v for k, v in url.items() if k != "v"}}
