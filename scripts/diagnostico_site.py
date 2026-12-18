@@ -57,20 +57,35 @@ def _page_state(page) -> str:
 
 
 def _wait_idle(page, max_s: int) -> float:
-    """Espera o Streamlit parar de rodar (sem o indicador 'Running')."""
+    """Espera o Streamlit parar de rodar e devolve o tempo REAL até isso (rodada 28s: antes o mínimo era 5 s).
+    Conta como pronto: sem o indicador 'Running', sem a tela de carregamento e sem a barra de preparo, estável por 1 s."""
     t0 = time.time()
-    time.sleep(3)
+    time.sleep(0.4)
+    quiet_since = None
     while time.time() - t0 < max_s:
         try:
-            running = page.locator("[data-testid='stStatusWidget']").count()
+            busy = page.locator("[data-testid='stStatusWidget']").count() or \
+                page.locator("text=Entrar agora").count() or page.locator("[data-testid='stProgress']").count()
         except Exception:
-            running = 0
-        if not running:
-            time.sleep(2)
-            if not page.locator("[data-testid='stStatusWidget']").count():
-                break
-        time.sleep(1)
+            busy = 1
+        now = time.time()
+        if busy:
+            quiet_since = None
+        elif quiet_since is None:
+            quiet_since = now
+        elif now - quiet_since >= 1.0:
+            return quiet_since - t0
+        time.sleep(0.25)
     return time.time() - t0
+
+
+def _rerun(page, max_s: int) -> float:
+    """Tempo de um clique qualquer na tela já aberta (a tecla R refaz a tela no Streamlit, como um clique)."""
+    try:
+        page.locator("body").press("r")
+    except Exception:
+        return float("nan")
+    return _wait_idle(page, max_s)
 
 
 def _choose_team(page, team: str, max_s: int) -> None:
@@ -88,6 +103,25 @@ def _choose_team(page, team: str, max_s: int) -> None:
             print("   escolhido:", opt.inner_text()[:60], flush=True)
             opt.click()
             _wait_idle(page, max_s)
+
+
+def _perf_summary(path: Path, top: int = 25) -> list:
+    """Só nomes de telas/funções/consultas e segundos (nada de dado)."""
+    import json
+
+    rows = []
+    try:
+        for ln in path.read_text(encoding="utf-8").splitlines():
+            try:
+                d = json.loads(ln)
+            except ValueError:
+                continue
+            nm = str(d.get("name") or d.get("nome") or "?")[:90].replace("|", "/")
+            rows.append((float(d.get("seconds") or d.get("s") or 0), str(d.get("kind") or d.get("tipo") or "?"), nm))
+    except OSError:
+        return ["(sem registro)"]
+    rows.sort(reverse=True)
+    return ["| Tipo | Nome | Segundos |", "|---|---|---|"] + [f"| {k} | {n} | {s_:.1f} |" for s_, k, n in rows[:top]]
 
 
 def main(argv=None) -> int:
@@ -111,7 +145,8 @@ def main(argv=None) -> int:
 
     try:
         with sync_playwright() as pw:
-            br = pw.chromium.launch()
+            exe = os.getenv("PW_CHROMIUM")
+            br = pw.chromium.launch(**({"executable_path": exe} if exe else {}))
             pg = br.new_page(viewport={"width": 1400, "height": 1000})
             t0 = time.time()
             for _ in range(60):
@@ -121,32 +156,33 @@ def main(argv=None) -> int:
                 except Exception:
                     time.sleep(2)
             # início: download da base + tela de carregamento (pode levar minutos)
-            for _ in range(int(a.espera * 3 / 5)):
-                if pg.locator("input[type='password']").count() or pg.locator("[data-testid='stSidebar']").count():
-                    break
-                time.sleep(5)
+            el = _wait_idle(pg, a.espera * 3)
             if pg.locator("input[type='password']").count():
                 pg.locator("input[type='password']").first.fill(senha)
                 pg.get_by_role("button", name="Entrar").first.click()
-            el = _wait_idle(pg, a.espera)
-            linhas.append(("início (base + login)", time.time() - t0, mon.now, mon.peak, _page_state(pg)))
-            print(f"início: {time.time() - t0:.0f} s · agora {mon.now:.0f} MB · pico {mon.peak:.0f} MB", flush=True)
+                el += _wait_idle(pg, a.espera * 3)
+            linhas.append(("início (base + login)", time.time() - t0, float("nan"), mon.now, mon.peak, _page_state(pg)))
+            print(f"início: {time.time() - t0:.1f} s · agora {mon.now:.0f} MB · pico {mon.peak:.0f} MB", flush=True)
             for tela in [t.strip() for t in a.telas.split(",") if t.strip()]:
                 t1 = time.time()
+                clique = float("nan")
                 try:
                     alvo, _, time_q = tela.partition(">")   # rodada 28m: "escalacao>Barcelona" escolhe o time
                     pg.goto(f"http://localhost:8501/{alvo}", timeout=60000)
                     _wait_idle(pg, a.espera)
                     if time_q:
                         _choose_team(pg, time_q, a.espera)
+                    abrir = time.time() - t1
+                    clique = _rerun(pg, a.espera)
                     est = _page_state(pg)
                 except Exception as exc:              # noqa: BLE001
+                    abrir = time.time() - t1
                     est = f"ERRO: {type(exc).__name__}"
                 if proc.poll() is not None:
                     est = f"PROCESSO CAIU (código {proc.returncode})"
-                linhas.append((tela, time.time() - t1, mon.now, mon.peak, est))
-                print(f"{tela}: {time.time() - t1:.0f} s · agora {mon.now:.0f} MB · pico {mon.peak:.0f} MB · {est}",
-                      flush=True)
+                linhas.append((tela, abrir, clique, mon.now, mon.peak, est))
+                print(f"{tela}: abrir {abrir:.1f} s · clique {clique:.1f} s · agora {mon.now:.0f} MB · "
+                      f"pico {mon.peak:.0f} MB · {est}", flush=True)
                 if proc.poll() is not None:
                     break
             br.close()
@@ -156,8 +192,11 @@ def main(argv=None) -> int:
         log.close()
     out = ["## Diagnóstico do site (branch `site`, base real do dataset)", "",
            f"Limite aproximado do Streamlit Community Cloud: {LIMITE_MB} MB", "",
-           "| Tela | Segundos | Memória depois (MB) | Pico até aqui (MB) | Estado |", "|---|---|---|---|---|"]
-    out += [f"| {n} | {s:.0f} | {m:.0f} | {p:.0f} | {e} |" for n, s, m, p, e in linhas]
+           "| Tela | Abrir (s) | Clique na tela aberta (s) | Memória depois (MB) | Pico até aqui (MB) | Estado |",
+           "|---|---|---|---|---|---|"]
+    out += [f"| {n} | {s:.1f} | {c:.1f} | {m:.0f} | {p:.0f} | {e} |" for n, s, c, m, p, e in linhas]
+    out += ["", "Partes mais lentas medidas pelo próprio app (data/perf.jsonl: telas, análises e consultas ≥ 0,5 s):",
+            "", *_perf_summary(Path(a.app) / "data" / "perf.jsonl")]
     errs = [ln.rstrip() for ln in Path("streamlit.log").read_text(errors="replace").splitlines()
             if re.search(r"Traceback|Error|Killed|MemoryError|\[site\]", ln)]
     out += ["", "Linhas de erro / [site] do registro (até 60):", "```", *errs[-60:], "```"]

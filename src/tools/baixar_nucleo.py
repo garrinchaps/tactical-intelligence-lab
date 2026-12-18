@@ -150,6 +150,41 @@ def ensure_database(progress=None) -> Optional[str]:
     return f"base núcleo baixada ({done / 1e9:.2f} GB em {time.time() - t0:.0f} s)"
 
 
+_BOOT: dict = {"started": False, "done": False, "progress": 0.0, "msg": None, "error": None}
+_BOOT_LOCK = __import__("threading").Lock()
+
+
+def _boot_download() -> None:
+    """Rodada 28s: o download da base roda numa THREAD do servidor, não dentro da tela de quem chegou primeiro.
+    Antes: recarregar a página no meio interrompia o download (recomeçava do zero) e a 2ª aba encontrava a trava,
+    seguia SEM base e marcava o site como pronto — o app ficava vazio até o servidor reiniciar."""
+    try:
+        for _ in range(3):                             # trava de outro preparo (refresher): espera e tenta de novo
+            msg = ensure_site(progress=lambda f: _BOOT.__setitem__("progress", float(f)), force_check=True)
+            if active_db() is not None:
+                _BOOT["msg"] = msg
+                break
+            time.sleep(20)
+        else:
+            _BOOT["error"] = "a base não ficou pronta (outro preparo em andamento ou download incompleto)"
+    except Exception as exc:                           # noqa: BLE001 — a tela mostra e oferece tentar de novo
+        _BOOT["error"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        _BOOT["done"] = True
+
+
+def _boot_start() -> None:
+    with _BOOT_LOCK:
+        if _BOOT["started"] and not _BOOT["done"]:
+            return
+        if _BOOT["started"] and _BOOT["done"] and not _BOOT["error"]:
+            return
+        _BOOT.update(started=True, done=False, progress=0.0, msg=None, error=None)
+        import threading
+
+        threading.Thread(target=_boot_download, name="til-site-base", daemon=True).start()
+
+
 def first_run_gate() -> None:
     """Chamado no topo do app: mostra uma barra enquanto baixa (só na 1ª abertura do servidor)."""
     if site_repo():                                    # rodada 27x: pacote do site (manifest) tem prioridade
@@ -157,18 +192,41 @@ def first_run_gate() -> None:
             return
         import streamlit as st
 
-        boot_log("abrindo o site")
-        if active_db() is None:
-            st.info("Preparando a base de dados do laboratório (só na primeira abertura do servidor)…")
-            bar = st.progress(0.0)
-            msg = ensure_site(progress=lambda f: bar.progress(min(1.0, f)), force_check=True)
-        else:
+        if active_db() is not None:
+            boot_log("abrindo o site")
             msg = boot_promote()                       # versão preparada pela thread: troca AGORA, no início
-        if msg:
-            st.caption(msg)
-        boot_log(f"base pronta ({msg or 'em dia'})")
-        _GATE["done"] = True
-        start_refresher()
+            try:                                       # rodada 28s: arquivo deixado por uma troca ao vivo sai aqui
+                cur = _state().get("db")
+                if cur:
+                    _cleanup_old_versions({str(cur)})
+            except Exception:                          # noqa: BLE001
+                pass
+            if msg:
+                st.caption(msg)
+            boot_log(f"base pronta ({msg or 'em dia'})")
+            _GATE["done"] = True
+            start_refresher()
+            return
+        if not _BOOT["started"]:
+            boot_log("abrindo o site (sem base: baixando em segundo plano)")
+        _boot_start()
+        if _BOOT["done"] and active_db() is not None:
+            boot_promote()                             # já foi promovida pela thread; só aponta o banco
+            boot_log(f"base pronta ({_BOOT.get('msg') or 'baixada'})")
+            _GATE["done"] = True
+            start_refresher()
+            st.rerun()
+        if _BOOT["done"] and _BOOT["error"]:
+            st.error(f"Não consegui preparar a base do laboratório: {_BOOT['error']}")
+            if st.button("Tentar de novo", key="til_boot_retry"):
+                _boot_start()
+                st.rerun()
+            st.stop()
+        st.info("Preparando a base de dados do laboratório (só na primeira abertura do servidor, 1–3 min). "
+                "Pode deixar esta aba aberta — recarregar ou abrir outra aba não atrapalha.")
+        st.progress(min(1.0, max(0.0, float(_BOOT.get("progress") or 0.0))))
+        time.sleep(1.5)
+        st.rerun()
         return
     if not _secret("TIL_NUCLEO_URL") or (target_path().exists() and target_path().stat().st_size > 1_000_000):
         return
@@ -273,7 +331,7 @@ class _Lock:
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            if self.path.exists() and time.time() - self.path.stat().st_mtime > LOCK_STALE_S:
+            if self.path.exists() and (time.time() - self.path.stat().st_mtime > LOCK_STALE_S or self._dead_owner()):
                 self.path.unlink(missing_ok=True)
             fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             os.write(fd, str(os.getpid()).encode())
@@ -282,6 +340,23 @@ class _Lock:
         except FileExistsError:
             self.ok = False
         return self
+
+    def _dead_owner(self) -> bool:
+        """Rodada 28s: trava deixada por um processo que já morreu (servidor reiniciado no meio do download) é
+        retomada na hora — antes o site ficava até 2 h sem conseguir baixar a base."""
+        try:
+            pid = int(self.path.read_text().strip() or 0)
+        except (OSError, ValueError):
+            return False
+        if not pid or pid == os.getpid() or os.name == "nt":   # no Windows os.kill(pid, 0) ENCERRA o processo
+            return False
+        try:
+            os.kill(pid, 0)
+            return False
+        except ProcessLookupError:
+            return True
+        except Exception:                              # noqa: BLE001 — sem permissão = vivo
+            return False
 
     def __exit__(self, *a):
         if self.ok:
@@ -371,8 +446,9 @@ def _cleanup_old_versions(keep: set) -> None:
                 pass                                   # ainda aberto (Windows): fica para o próximo início
 
 
-def promote_pending() -> Optional[str]:
-    """Passo 4 — só ao iniciar o processo, antes de qualquer conexão com o banco."""
+def promote_pending(keep_also: Optional[set] = None) -> Optional[str]:
+    """Passo 4 — ao iniciar o processo, antes de qualquer conexão com o banco (ou ao vivo com o site parado,
+    `live_promote`, mantendo o arquivo anterior até o próximo início)."""
     import shutil
 
     st_ = _state()
@@ -396,7 +472,7 @@ def promote_pending() -> Optional[str]:
     if staging:
         shutil.rmtree(staging, ignore_errors=True)
     apply_pointer()
-    _cleanup_old_versions({str(db)})
+    _cleanup_old_versions({str(db)} | set(keep_also or ()))
     try:
         from src.data_hub.db import DataHubDB
 
@@ -522,8 +598,48 @@ def _prepare(repo: str, progress, force_check: bool) -> Optional[str]:
 _REFRESHER = {"on": False}
 
 
+LIVE_IDLE_S = int(os.getenv("TIL_SITE_TROCA_PARADO_S", "900"))
+
+
+def live_promote(idle_s: Optional[int] = None) -> Optional[str]:
+    """Rodada 28s: com o site sempre acordado (visita automática), o processo quase nunca reinicia — a versão nova
+    preparada pelo robô diário ficaria esperando para sempre. Troca AO VIVO quando ninguém usa o site há `idle_s`:
+    artefatos copiados, ponteiro na versão nova, conexões livres fechadas, catálogo e caches da tela limpos. O arquivo
+    anterior FICA no disco (alguma consulta antiga ainda pode estar lendo) e sai no próximo início."""
+    st_ = _state()
+    if not st_.get("pendente"):
+        return None
+    try:
+        from src.data_hub import activity
+
+        if activity.ui_active(LIVE_IDLE_S if idle_s is None else idle_s):
+            return None
+    except Exception:                                  # noqa: BLE001
+        return None
+    old = st_.get("db")
+    msg = promote_pending(keep_also={str(old)} if old else None)
+    try:
+        from src.data_hub import db as D
+
+        D.close_pool()
+        with D.DataHubDB._CAT.setdefault("__lock__", {"l": __import__("threading").Lock()})["l"]:
+            for k in [k for k in D.DataHubDB._CAT if k != "__lock__"]:
+                D.DataHubDB._CAT.pop(k, None)
+    except Exception:                                  # noqa: BLE001
+        pass
+    try:
+        import streamlit as st
+
+        st.cache_data.clear()
+        st.cache_resource.clear()
+    except Exception:                                  # noqa: BLE001
+        pass
+    boot_log(f"troca ao vivo: {msg or 'nada pendente'}")
+    return msg
+
+
 def start_refresher() -> None:
-    """Thread que confere a versão nova a cada 6 h (só no site)."""
+    """Thread que confere a versão nova a cada 6 h (só no site) e troca ao vivo com o site parado."""
     if _REFRESHER["on"] or not site_repo():
         return
     import threading
@@ -531,14 +647,30 @@ def start_refresher() -> None:
     _REFRESHER["on"] = True
 
     def loop():
+        last = time.time()
         while True:
-            time.sleep(max(600, CHECK_EVERY_S))
+            time.sleep(600)
             try:
-                ensure_site(force_check=True, live=True)   # só prepara; a troca é no próximo início
+                if time.time() - last >= max(600, CHECK_EVERY_S):
+                    last = time.time()
+                    ensure_site(force_check=True, live=True)   # só prepara; a troca é com o site parado
+                with _Lock() as lk:
+                    if lk.ok:
+                        live_promote()
             except Exception:
                 pass
 
     threading.Thread(target=loop, name="til-site-refresh", daemon=True).start()
+
+
+def prefetch() -> None:
+    """Rodada 28s: começa a baixar a base assim que o servidor acorda (antes do login). Só baixa para o servidor —
+    nada é mostrado a quem não entrou; quem entra encontra a base pronta ou quase."""
+    try:
+        if site_repo() and not _GATE.get("done") and active_db() is None:
+            _boot_start()
+    except Exception:                                  # noqa: BLE001
+        pass
 
 
 def site_status() -> dict:
