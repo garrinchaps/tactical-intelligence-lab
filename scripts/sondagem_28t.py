@@ -37,11 +37,11 @@ def show(title, rows, limit=60):
         print(f"   … +{len(rows) - limit}")
 
 
-TOP = {"Premier League": "%Premier League%", "LaLiga": "%LaLiga%", "Serie A (ITA)": "Serie A",
+TOP = {"Premier League": "%Premier League%", "LaLiga": "La Liga", "Serie A (ITA)": "Serie A",
        "Bundesliga": "Bundesliga", "Ligue 1": "Ligue 1", "Brasileirão": "%Brasileir%"}
 
 
-def backtest(db, n_per_league: int = 120, seed: int = 7) -> None:
+def backtest(db, n_per_league: int = 450, seed: int = 7) -> None:
     from src.analytics import score_probs as SP
 
     rng = np.random.default_rng(seed)
@@ -94,10 +94,11 @@ def backtest(db, n_per_league: int = 120, seed: int = 7) -> None:
         ll = float(-np.log(P[np.arange(len(P)), res]).mean())
         o_y = ((df["hs"] + df["as"]) >= 3).to_numpy()
         ob = float(((np.array(over) - o_y) ** 2).mean())
-        ext = P.max(axis=1) >= .8
+        ext = P.max(axis=1) >= .7
         return {"k": k, "brier_1x2": round(brier, 4), "logloss_1x2": round(ll, 4), "brier_over25": round(ob, 4),
-                "prev_max>=80%": int(ext.sum()),
-                "acerto_quando>=80%": (round(float((P[ext].argmax(axis=1) == res[ext]).mean()), 3) if ext.any() else None),
+                "prev_max>=70%": int(ext.sum()),
+                "media_prevista_quando>=70%": (round(float(P[ext].max(axis=1).mean()), 3) if ext.any() else None),
+                "acerto_quando>=70%": (round(float((P[ext].argmax(axis=1) == res[ext]).mean()), 3) if ext.any() else None),
                 "P": P, "over": np.array(over)}
 
     freq = np.bincount(res, minlength=3) / len(res)
@@ -187,8 +188,40 @@ def main() -> int:
                 show(f"C. TIL-023 posse média de {team}",
                      [("últimos 5", avg(5)), ("últimos 10", avg(10)), ("últimos 40", avg(40)), ("todos desde 07/2025", avg(10 ** 6), len(vals))]
                      + [(k, round(sum(v) / len(v), 1), len(v)) for k, v in comps.items()])
+    standings_probe()
     backtest(db)
     return 0
+
+
+def standings_probe() -> None:
+    """TIL-001: a MESMA conta da tela da competição (Brasileirão Série A 2026)."""
+    import warnings
+
+    warnings.filterwarnings("ignore")
+    from src.data_hub.comp_names import harmonize_seasons, same_competition
+    from src.ui.context import cached_catalog
+    from src.ui.pages.competition import league_dedupe, standings
+    from src.ui.pages.search_all import one_per_game
+
+    cat = cached_catalog(include_score_only=True)
+    names = same_competition(cat["competition_name"].dropna().unique(), "Brasileirão Série A")
+    allm = cat[cat["competition_name"].isin(names)].copy()
+    allm["season_name"] = harmonize_seasons(allm)
+    sea = allm[allm["season_name"].astype(str) == "2026"]
+    show("A6. nomes unificados como Brasileirão Série A", [(n,) for n in names])
+    print(f"\n### A7. 2026: {len(sea)} linhas no catálogo · fontes {sea['data_source'].value_counts().to_dict()}")
+    one = one_per_game(sea)
+    ded = league_dedupe(one)
+    print(f"  depois de one_per_game: {len(one)} jogos ('Jogos na temporada' da tela) · depois de league_dedupe: {len(ded)}")
+    tab = standings(ded)
+    show("A8. tabela calculada (time, J, P)", [(r.time, r.J, r.P) for r in tab.itertuples()], 40)
+    cz = one[(one["home_team_name"].str.contains("Cruzeiro")) | (one["away_team_name"].str.contains("Cruzeiro"))]
+    print(f"  Cruzeiro em one_per_game: {len(cz)} · por fonte {cz['data_source'].value_counts().to_dict()}")
+    short = [r.time for r in tab.itertuples() if r.J < 38]
+    for t in short[:4]:
+        tt = ded[(ded["home_team_name"] == t) | (ded["away_team_name"] == t)]
+        print(f"  {t}: {len(tt)} jogos na tabela · nomes dos adversários com 1 jogo só: "
+              f"{sorted(set(tt['home_team_name']) | set(tt['away_team_name']))[:30]}")
 
 
 if __name__ == "__main__":
