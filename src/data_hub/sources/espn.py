@@ -158,9 +158,15 @@ class EspnProvider:
                 row = stat_row(team, key, s.get("displayValue", s.get("value"))) if key else None
                 if row:
                     box["team_stats"].append(row)
+        from src.data_hub import minutes as MIN
+
+        st_type = (comp.get("status") or header.get("status") or {}).get("type") or {}
+        end = MIN.match_end(" ".join(str(st_type.get(k) or "") for k in ("detail", "shortDetail", "name")))
         for r in summary.get("rosters", []) or []:
             team = (r.get("team") or {}).get("displayName", "")
             formation = r.get("formation") or ""
+            # rodada 28r: o resumo não traz minutos — calculados pela súmula (titular/entrada/saída/vermelho)
+            mins = MIN.from_espn_roster(r.get("roster", []) or [], end)
             for p in r.get("roster", []) or []:
                 ath = p.get("athlete") or {}
                 if not ath.get("displayName"):
@@ -174,7 +180,8 @@ class EspnProvider:
                 stats = {s.get("name"): s.get("value") for s in p.get("stats", []) or [] if s.get("name")}
                 if stats:
                     box["player_stats"].append({"team_name": team, "player_name": ath["displayName"],
-                                                "position": pos.get("abbreviation") or "", "minutes": None,
+                                                "position": pos.get("abbreviation") or "",
+                                                "minutes": mins.get(ath["displayName"]),
                                                 "rating": None, "stats": stats})
         for ke in summary.get("keyEvents", []) or []:
             clock = (ke.get("clock") or {}).get("displayValue", "") or ""
@@ -193,7 +200,12 @@ class EspnProvider:
 
             narr = NARR.parse(summary.get("commentary") or [], (record["home_team_name"], record["away_team_name"]))
             box["player_stats"] = NARR.merge_player_stats(box["player_stats"], narr["players"])
-            box["shots"] = narr["shots"]
+            res = {}
+            for lu in box["lineups"]:
+                res.setdefault(lu["team_name"], []).append(lu["player_name"])
+            res = {t: NARR.player_resolver(ns) for t, ns in res.items()}
+            box["shots"] = [{**sh, "player_name": res[sh.get("team_name")](sh.get("player_name"))}
+                            if sh.get("team_name") in res else sh for sh in narr["shots"]]
         record["data_level"] = DataLevel.BOXSCORE if (box["team_stats"] or box["lineups"]) else DataLevel.RESULT
         return record, box
 
@@ -474,6 +486,12 @@ class EspnProvider:
                 say(f"  espn narração {mid}: {exc}")
             if i % 50 == 0:
                 say(f"  narrações: {i}/{min(limit, len(todo))}")
+        try:                                               # rodada 28r: nome da narração = nome da escalação
+            with self.db.connect() as conn:
+                NARR.repair_names(conn, since=since)
+                conn.commit()
+        except Exception:                                  # noqa: BLE001
+            pass
         say(f"  narrações lidas: {tot['narracoes']} · sem narração: {tot['sem_narracao']} · ainda faltam {tot['pendentes']}")
         return tot
 
@@ -551,7 +569,7 @@ class EspnProvider:
                                    "AND player_name = ?", (mid, team, name)).fetchone()
                 if row:
                     st = CORE.merge_player_rows(_json.loads(row[0] or "{}"), vals)
-                    conn.execute("UPDATE match_player_stats SET stats_json = ?, minutes = COALESCE(minutes, ?) "
+                    conn.execute("UPDATE match_player_stats SET stats_json = ?, minutes = COALESCE(?, minutes) "
                                  "WHERE match_id = ? AND team_name = ? AND player_name = ?",
                                  (CORE.dumps(st), vals.get("minutes"), mid, team, name))
                 else:
@@ -653,7 +671,15 @@ class EspnProvider:
             with self.db.connect() as conn:
                 _C.repair_units(conn)
                 fixed_gk = _C.repair_goal_kicks(conn)      # rodada 28o: tiro de meta contado como gol
+                from src.data_hub import minutes as _MIN
+
+                from src.data_hub.sources import espn_commentary as _NARR
+
+                _NARR.repair_names(conn, since=since)      # rodada 28r: nome da narração = nome da escalação
+                fixed_min = _MIN.fill_from_timeline(conn, since=since)  # r28r: minutos pela súmula (o resto: worker)
                 conn.commit()
+            if fixed_min.get("linhas"):
+                say(f"  minutos pela súmula: {fixed_min['linhas']} linhas de jogador em {fixed_min['jogos']} jogo(s)")
             if fixed_gk.get("jogos"):
                 say(f"  {fixed_gk['jogos']} jogo(s) com tiro de meta contado como gol: lances serão baixados de novo")
         except Exception:                                  # noqa: BLE001

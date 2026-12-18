@@ -126,24 +126,33 @@ def build_player_index(db) -> pd.DataFrame:
                      for r in ev.itertuples()]
         except Exception:
             pass
-        # Índice também inclui atletas com estatísticas de boxscore (FotMob), mesmo sem eventos com coordenadas.
+        # Índice também inclui atletas com estatísticas por jogador (FotMob, ESPN…), mesmo sem eventos com coordenadas.
+        # Rodada 28r: antes só a FotMob entrava — com a FotMob fechada (401), os atletas dos jogos novos da ESPN
+        # abriam "Jogador sem dados na base" mesmo com centenas de minutos.
+        labels = {"fotmob": "FotMob (estatísticas)", "espn": "ESPN (estatísticas)",
+                  "api_football": "API-Football (estatísticas)"}
         try:
             query_fm = (
-                "SELECT s.player_name AS nome, s.team_name AS clube, COUNT(DISTINCT s.match_id) AS jogos, "
-                "MAX(CASE WHEN json_valid(s.stats_json) THEN CAST(json_extract(s.stats_json, '$.fotmob_id') AS TEXT) END) AS fotmob_id "
+                "SELECT s.player_name AS nome, s.team_name AS clube, m.data_source AS src, "
+                "COUNT(DISTINCT s.match_id) AS jogos, "
+                "MAX(CASE WHEN m.data_source = 'fotmob' AND json_valid(s.stats_json) "
+                "THEN CAST(json_extract(s.stats_json, '$.fotmob_id') AS TEXT) END) AS fotmob_id "
                 "FROM match_player_stats s JOIN matches m ON m.match_id = s.match_id "
-                "WHERE m.data_source = 'fotmob' AND s.player_name IS NOT NULL "
-                "GROUP BY s.player_name, s.team_name")
+                "WHERE COALESCE(m.data_source, '') NOT IN ('simulated', 'upload') AND s.player_name IS NOT NULL "
+                "AND (s.minutes IS NULL OR s.minutes > 0) "
+                "GROUP BY s.player_name, s.team_name, m.data_source")
             try:
                 fm = pd.read_sql_query(query_fm, conn)
             except Exception:
                 # SQLite sem JSON1: mantém o índice de nomes/clubes, apenas sem IDs do provedor.
                 fm = pd.read_sql_query(
-                    "SELECT s.player_name AS nome, s.team_name AS clube, COUNT(DISTINCT s.match_id) AS jogos "
+                    "SELECT s.player_name AS nome, s.team_name AS clube, m.data_source AS src, "
+                    "COUNT(DISTINCT s.match_id) AS jogos "
                     "FROM match_player_stats s JOIN matches m ON m.match_id = s.match_id "
-                    "WHERE m.data_source = 'fotmob' AND s.player_name IS NOT NULL "
-                    "GROUP BY s.player_name, s.team_name", conn)
-            rows += [{"nome": r.nome, "clube": r.clube, "fonte": "FotMob (estatísticas)", "jogos": int(r.jogos),
+                    "WHERE COALESCE(m.data_source, '') NOT IN ('simulated', 'upload') AND s.player_name IS NOT NULL "
+                    "GROUP BY s.player_name, s.team_name, m.data_source", conn)
+            rows += [{"nome": r.nome, "clube": r.clube,
+                      "fonte": labels.get(str(r.src), f"{r.src} (estatísticas)"), "jogos": int(r.jogos),
                       "fotmob_id": getattr(r, "fotmob_id", None)} for r in fm.itertuples()]
         except Exception:
             pass

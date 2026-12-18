@@ -316,7 +316,9 @@ def main(argv=None) -> int:
             # rodada 28g: narração dos jogos baixados antes (chances criadas, chutes por zona, faltas sofridas, mapa de chutes)
             (sync + ["espn_narracao", "--limite", str(a.resumos)], "ESPN: narração lance a lance dos jogos anteriores", 90),
             # rodada 28h: API core — números Opta por jogador, chutes com xG e posição exata, momentum e lances
-            (sync + ["espn_detalhes", "--limite", str(a.core)], "ESPN: números completos (Opta), xG e lances", 100)]
+            (sync + ["espn_detalhes", "--limite", str(a.core)], "ESPN: números completos (Opta), xG e lances", 100),
+            # rodada 28r: o resumo da ESPN não traz minutos — sem eles o jogador some do Scout e dos Rankings
+            (["-m", "src.data_hub.minutes"], "Minutos pela súmula (titular, entrada, saída, vermelho)", 30)]
     etapas: dict = {}
     for args, label, tmin in plan:
         etapas[label] = _run(args, label, tmin)

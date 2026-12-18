@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.006 testes verdes na rodada 28q).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.020 testes verdes na rodada 28r).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1690,6 +1690,27 @@ Rodada 28q (18/12/2026, 1.006 testes verdes) — auditoria crítica rodando o ap
   responde o número pedido na 1ª linha (`themes.direct_team_metrics`), antes da comparação geral.
 - Conferido sem erro: Buscar, Escalação, Scout, Rankings, Comparar, jogo (todas as seções e lados), time, jogador,
   competição, Dados, Bastidores e 7 perguntas no Assistente (0 exceções). Base de dev pequena: Scout/Escalação sem dados.
+
+Rodada 28r (18/12/2026, 1.020 testes verdes) — números da ESPN sumiam do Scout/Rankings/página do jogador:
+- ✅ CAUSA GRANDE: os números por jogador do resumo da ESPN chegavam SEM minutos (o Scout, os Rankings e as avaliações
+  filtram minutos > 0 → os atletas sumiam). `src/data_hub/minutes.py`: minutos pela súmula (titular do início até a troca
+  ou vermelho; quem entra, do minuto da troca, mínimo 1; banco = 0; acréscimos não contam; 120 com prorrogação). O resumo
+  novo já grava; `python -m src.data_hub.minutes` completa a base inteira (só linhas vazias, idempotente; worker
+  `espn_minutos_sumula_r28r`, passo 9b do `atualizar_tudo.ps1`, robô do site). A ficha Opta (`espn_detalhes`) substitui a
+  estimativa pelo minuto exato. Base de teste (Brasileirão real ESPN): Scout 112 → 484 jogadores, Rankings 326 → 618.
+- ✅ Narração com nome por extenso ("Kaio Pantaleão") × escalação ("Kaio") virava 2 linhas: `espn_commentary.player_resolver`
+  (candidato único; apelido não é adivinhado) no resumo novo e `repair_names` no que já está gravado (chutes junto).
+- ✅ Posições da ESPN no Scout (F, CM-L, CF-R, CD, SW…) passam por `positions.classify` antes da moda — quem só tinha
+  esses códigos era descartado do universo (Alan Patrick, Arthur Cabral, Andreas Pereira).
+- ✅ Página do jogador: o índice só lia números por jogador da FotMob → todo atleta só com jogos ESPN abria "Jogador sem
+  dados na base". Agora todas as fontes (rótulo "ESPN (estatísticas)").
+- ✅ Assistente em jogo ESPN: "quem jogou melhor?" dizia "a fonte não traz números individuais" (falso) → diz que não há
+  nota e mostra participação em gol/chute no alvo com o critério escrito; "pior em campo" recusa com honestidade;
+  "quantos minutos o X jogou?" responde pela súmula (antes falava de finalizações).
+- ✅ Escalação: FotMob fechada não dispara mais "baixando em segundo plano" eterno; Scout: verba 0 explicada como
+  desconhecida (não corta por preço), "Valor do elenco" sem "Sem refer…"; painel do clube diz de quantos jogos saem os
+  líderes ("4 gols em 19 jogos"); "abaixo do nível DO Brasileirão"; `atualizar_tudo.ps1` troca os passos FotMob (fechada)
+  por ESPN (temporada, elencos, resumos, narração, detalhes Opta, minutos); chaves repetidas em dicionários removidas.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

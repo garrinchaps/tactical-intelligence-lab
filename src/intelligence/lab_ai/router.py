@@ -132,7 +132,7 @@ def _best_player(q, c: Ctx):
     worst = _has(q, r"pior")
     r = c.ratings()
     if r.empty:
-        return "Não tenho nota por jogador neste jogo (a fonte não traz números individuais)."
+        return _best_by_contribution(q, c, worst)
     team = c.named_team(q)
     if team:
         r = r[r["equipe"].map(_fold) == _fold(team)]
@@ -150,6 +150,49 @@ def _best_player(q, c: Ctx):
     if craque and not worst:
         head += f" A FotMob elegeu **{craque}** o craque do jogo."
     return f"{head}\n\n**Ranking** ({lead.fonte}, mínimo 20 min):\n\n{lines}"
+
+
+def _best_by_contribution(q, c: Ctx, worst: bool) -> str:
+    """Rodada 28r: jogo cuja fonte NÃO publica nota (ESPN: gols, assistências, chutes, faltas, cartões, defesas).
+    Antes a resposta dizia "a fonte não traz números individuais" — falso. Agora: diz que não há nota e mostra quem
+    mais participou dos gols e das finalizações no alvo, com o critério escrito (não é nota)."""
+    ps = (c.box or {}).get("player_stats")
+    if ps is None or getattr(ps, "empty", True):
+        return "Não tenho números por jogador neste jogo — não dá para apontar o melhor sem inventar."
+    if worst:
+        return ("A fonte deste jogo não publica nota por jogador, e com gols, chutes e cartões não dá para apontar o "
+                "pior em campo com honestidade (errar passe, perder duelo e marcação não estão medidos).")
+    team = c.named_team(q)
+    rows = []
+    for x in ps.itertuples():
+        if team and _fold(x.team_name) != _fold(team) and _fold(c.pt(x.team_name)) != _fold(c.pt(team)):
+            continue
+        stt = x.stats if isinstance(getattr(x, "stats", None), dict) else {}
+        g = float(stt.get("totalGoals") or stt.get("goals") or 0)
+        a = float(stt.get("goalAssists") or stt.get("assists") or 0)
+        sot = float(stt.get("shotsOnTarget") or 0) if str(x.position or "").upper() not in ("G", "GK") else 0.0
+        sv = float(stt.get("saves") or 0) if str(x.position or "").upper() in ("G", "GK") else 0.0
+        ch = float(stt.get("chances_created") or 0)
+        pts = 3 * g + 2 * a + sot + 0.5 * sv + 0.5 * ch
+        if pts > 0:
+            rows.append((pts, x.player_name, x.team_name, g, a, sot, sv, ch, x.minutes))
+    if not rows:
+        return ("A fonte deste jogo não publica nota por jogador, e ninguém teve gol, assistência, chute no alvo ou "
+                "defesa registrados — não dá para apontar um destaque sem inventar.")
+    rows.sort(key=lambda r: (-r[0], -(r[8] or 0)))
+
+    def desc(r):
+        parts = [f"{int(r[3])} gol(s)" if r[3] else "", f"{int(r[4])} assistência(s)" if r[4] else "",
+                 f"{int(r[5])} chute(s) no gol" if r[5] else "", f"{int(r[6])} defesa(s)" if r[6] else "",
+                 f"{int(r[7])} chance(s) criada(s)" if r[7] else ""]
+        mins = f" em {int(r[8])} min" if r[8] == r[8] and r[8] is not None else ""
+        return ", ".join(p for p in parts if p) + mins
+    lead = rows[0]
+    lines = "\n".join(f"{i}. {r[1]} ({c.pt(r[2])}) — {desc(r)}" for i, r in enumerate(rows[:5], 1))
+    return (f"A fonte deste jogo não publica nota por jogador. Pelo que ela mede, quem mais decidiu foi "
+            f"**{lead[1]}** ({c.pt(lead[2])}): {desc(lead)}.\n\n**Participação em gol e finalizações no alvo** "
+            f"(critério: gol 3, assistência 2, chute no gol 1, defesa do goleiro ½, chance criada ½ — não é nota):"
+            f"\n\n{lines}")
 
 
 def _substitution(q, c: Ctx):

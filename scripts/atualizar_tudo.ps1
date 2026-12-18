@@ -57,13 +57,15 @@ try {
     Step "4. Índices de velocidade do banco (só cria os que faltam)" { & $py -m src.tools.criar_indices } "indices_r27s" 168
     Step "5. Resultados dos dias que faltam + detalhes desses jogos" { & $py -c "from src.tools.sync_silencioso import catch_up; print(catch_up())" }
     if (-not $Rapido) {
-        Step "6. Elencos (idade, país, valor) do Brasil (com estaduais e Série D) e da América do Sul" { & $py -m src.data_hub.sync --only fotmob_elencos --ligas brasil estaduais sulamericanas } "elencos_r27e" 168
-        Step "6b. Elencos atuais de TODAS as ligas (idade, país, valor, posição; ~25 min, 1x por semana)" { & $py -m src.data_hub.sync --only fotmob_elencos } "elencos_todas_r27i" 168
+        # rodada 28r: a FotMob fechou a API (HTTP 401 desde 12/2026) — as etapas dela só perdiam tempo. A ESPN é a fonte
+        # dos jogos novos: resultados, estatísticas, escalações, números por jogador, narração e ficha Opta.
+        Step "6. ESPN: resultados e próximos jogos do ano (todas as ligas)" { & $py -m src.data_hub.sync --only espn_temporada } "espn_temporada_r28r" 12
+        Step "6b. ESPN: elencos atuais e lesões (1x por semana)" { & $py -m src.data_hub.sync --only espn_elencos } "espn_elencos_r28r" 168
         Step "6c. Idade de quem ainda não tem (Wikidata, nomes únicos; até 3.000 por vez)" { & $py -m src.data_hub.sources.wikidata --limite 3000 } "idades_wikidata" 72
-        Step "7. Estatísticas dos jogos das Séries A, B e C" { & $py -m src.data_hub.sync --only fotmob_jogos --ligas brasil --limite 3000 } "jogos_brasil" 20
-        Step "8. Estatísticas das ligas sul-americanas" { & $py -m src.data_hub.sync --only fotmob_jogos --ligas sulamericanas --limite 2000 } "jogos_sulamericanas" 20
-        Step "9a. Calendário das seleções de base (Mundiais, Sul-Americano, Euros, Ásia, CONCACAF, Toulon, Olimpíadas, amistosos Sub-21, Premier League Sub-18; 5 anos)" { & $py -m src.data_hub.sync --only fotmob_temporada --ligas base --temporadas 5 } "base_calendario" 168
-        Step "9b. Detalhes de TODOS os jogos de base (números por jogador de cada jogo; retomável)" { & $py -m src.data_hub.sync --only fotmob_jogos --ligas base --temporadas 5 --limite 20000 } "base_jogos" 20
+        Step "7. ESPN: estatísticas, escalações e números por jogador (retomável)" { & $py -m src.data_hub.sync --only espn_resumos --limite 3000 } "espn_resumos_r28r" 20
+        Step "8. ESPN: narração lance a lance (chances criadas, mapa de chutes)" { & $py -m src.data_hub.sync --only espn_narracao --limite 3000 } "espn_narracao_r28r" 20
+        Step "9. ESPN: ficha Opta completa, xG e lances (os jogos mais recentes primeiro)" { & $py -m src.data_hub.sync --only espn_detalhes --limite 400 } "espn_detalhes_r28r" 20
+        Step "9b. Minutos pela súmula (sem eles o jogador some do Scout e dos Rankings)" { & $py -m src.data_hub.minutes } "minutos_r28r" 20
         Step "10. Apelidos de times entre fontes" { & $py -m src.data_hub.team_alias } "apelidos" 24
         Step "11. Rankings (avaliação de jogadores)" { & $py -m src.scout.evaluation } "rankings_r27c" 20
     }

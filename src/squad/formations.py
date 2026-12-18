@@ -66,7 +66,6 @@ SUBPOS_ROLE = {
     "defender": "D?", "midfield": "M?", "attack": "F?", "lwb": "LWB", "rwb": "RWB",
     # rodada 5: códigos genéricos (só o setor) e códigos já resolvidos
     "d?": "D?", "m?": "M?", "f?": "F?", "cd-l": "CB", "cd-r": "CB", "am-l": "LW", "am-r": "RW", "lf": "LW", "rf": "RW",
-    "right winger": "RW", "left winger": "LW", "centre-forward": "ST",
 }
 GROUP_ROLE = {"goalkeeper": "GK", "defender": "D?", "midfield": "M?", "attack": "F?"}
 

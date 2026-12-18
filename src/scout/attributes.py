@@ -146,8 +146,12 @@ def level_label(ovr: Any, ref: Optional[float], liga: str) -> str:
     if o >= 86:
         return "nível de elite mundial"
     d = o - ref
-    return (f"destaque para a {liga}" if d >= 6 else f"bom para a {liga}" if d >= 0 else
-            f"razoável para a {liga}" if d >= -5 else f"abaixo do nível da {liga}")
+    # rodada 28r: artigo pelo gênero do nome ("abaixo do nível DO Brasileirão", não "da Brasileirão")
+    masc = str(liga).split(" ")[0].lower() in {"brasileirão", "campeonato", "paulistão", "carioca", "mineiro",
+                                                "gauchão", "mundial", "torneio", "estadual"}
+    a, da = ("o", "do") if masc else ("a", "da")
+    return (f"destaque para {a} {liga}" if d >= 6 else f"bom para {a} {liga}" if d >= 0 else
+            f"razoável para {a} {liga}" if d >= -5 else f"abaixo do nível {da} {liga}")
 
 
 def star_html(s: Optional[float], color: str = "#22D3EE") -> str:
