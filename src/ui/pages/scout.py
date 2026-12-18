@@ -1499,8 +1499,12 @@ def render(_ctx=None):
                                             key=f"scout_budget_{_slug(team)}",
                                             help="Estimada pelas maiores compras do clube nos últimos 5 anos e pelo valor "
                                                  "do time titular. Ajuste se souber a verba real.")
-                bc2.caption(f"Estimativa do laboratório: € {budget0:.1f} mi por contratação grande "
-                            f"(o que o clube já provou que paga). Não é orçamento oficial nem inclui salários.")
+                if budget0 > 0:
+                    bc2.caption(f"Estimativa do laboratório: € {budget0:.1f} mi por contratação grande "
+                                f"(o que o clube já provou que paga). Não é orçamento oficial nem inclui salários.")
+                else:   # rodada 28r: sem compras nem valor do elenco na base, "€ 0,0 mi" parecia um teto real
+                    bc2.caption("Verba desconhecida: a base não tem compras nem valor de mercado do elenco deste "
+                                "clube. Com 0, as sugestões NÃO são cortadas pelo preço — ponha a verba real se souber.")
                 try:
                     _pool5 = _apply_ai_filters(pool, f5)
                     if team and "clube" in _pool5:
@@ -1595,7 +1599,9 @@ def render(_ctx=None):
             k[1].metric("Qualidade média", f"{quality:.0f}/100" if pd.notna(quality) else "—",
                         help="Média de quem jogou nos últimos 12 meses, pesada pelos minutos (reserva sem minuto não puxa).")
             k[2].metric("Idade média", f"{age:.1f}" if pd.notna(age) else "—")
-            k[3].metric("Valor do elenco", _money(financial.get("valor_elenco_eur")))
+            _ve = _money(financial.get("valor_elenco_eur"))
+            k[3].metric("Valor do elenco", "—" if _ve == "Sem referência" else _ve,   # rodada 28r: cabia "Sem refer…"
+                        help="Sem valor de mercado do elenco na base." if _ve == "Sem referência" else None)
             k[4].metric("Jogos analisados", diagnosis.get("partidas_analisadas", 0))
             st.caption(f"Elenco: {squad_data.get('fonte','fontes locais')} · FotMob/estatísticas de partidas · "
                        "Transfermarkt/mercado e contratos. Referência de ingestão: " + data.get("atualizacao", "n/d"))

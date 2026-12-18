@@ -227,12 +227,50 @@ def parse(commentary: List[Dict[str, Any]], teams: Tuple[str, str] = ("", "")) -
     return {"players": players, "shots": shots}
 
 
+def _fold(name: str) -> str:
+    import unicodedata
+
+    t = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode().lower()
+    return " ".join(re.sub(r"[^a-z0-9 ]", " ", t).split())
+
+
+def player_resolver(names):
+    """Rodada 28r: a narração escreve o nome por extenso ("Kaio Pantaleão", "Walter Kannemann") e a escalação usa o
+    nome de camisa ("Kaio", "Wálter Kannemann") — o mesmo atleta virava duas linhas. Devolve o nome da escalação quando
+    há UM candidato só: grafia igual sem acento, ou todas as palavras de um nome dentro do outro. Senão, o original
+    (apelido como "Huguinho" não é adivinhado)."""
+    names = [n for n in dict.fromkeys(names) if n]
+    folded = {n: _fold(n) for n in names}
+
+    def resolve(name: str) -> str:
+        if not name or name in folded:
+            return name
+        f = _fold(name)
+        same = [n for n, g in folded.items() if g == f]
+        if len(same) == 1:
+            return same[0]
+        tok = set(f.split())
+        if not tok:
+            return name
+        inside = [n for n, g in folded.items() if g and (tok <= set(g.split()) or set(g.split()) <= tok)]
+        return inside[0] if len(inside) == 1 else name
+
+    return resolve
+
+
 def merge_player_stats(rows: List[Dict[str, Any]], derived: Dict[Tuple[str, str], Dict[str, float]]) -> List[Dict[str, Any]]:
     """Junta os números da narração aos números por jogador da ESPN SEM sobrescrever chave oficial. Quem aparece na
-    narração e não tem linha (raro) ganha uma linha só com o que foi narrado."""
+    narração e não tem linha (raro) ganha uma linha só com o que foi narrado. Rodada 28r: o nome da narração é
+    trocado pelo da escalação do mesmo time quando o candidato é único (`player_resolver`)."""
     idx = {(r.get("team_name", ""), r.get("player_name", "")): r for r in rows}
+    by_team: Dict[str, List[str]] = {}
+    for t, n in idx:
+        by_team.setdefault(t, []).append(n)
+    resolvers = {t: player_resolver(ns) for t, ns in by_team.items()}
     out = list(rows)
     for key, vals in derived.items():
+        if key[0] in resolvers:
+            key = (key[0], resolvers[key[0]](key[1]))
         r = idx.get(key)
         if r is None:
             r = {"team_name": key[0], "player_name": key[1], "position": "", "minutes": None, "rating": None,
@@ -265,3 +303,54 @@ def save_shots(conn, match_id: int, shots: List[Dict[str, Any]]) -> int:
     conn.executemany(f"INSERT INTO match_shots (match_id, {', '.join(SHOT_COLS)}) VALUES (?{', ?' * len(SHOT_COLS)})",
                      [(int(match_id), *[s.get(k) for k in SHOT_COLS]) for s in shots])
     return len(shots)
+
+
+def repair_names(conn, since: Optional[str] = None) -> Dict[str, int]:
+    """Rodada 28r: junta, no banco, a linha criada pela narração com nome por extenso à linha da escalação do mesmo
+    atleta (candidato único no mesmo time — `player_resolver`); o que já existe na linha da escalação não muda. Os
+    chutes da narração ganham o mesmo nome. Idempotente; linha sem candidato único fica como está."""
+    import json as _json
+
+    params: list = []
+    cond = ""
+    if since:
+        cond = " AND m.match_date >= ?"
+        params.append(since)
+    rows = conn.execute(
+        "SELECT p.match_id, p.team_name, p.player_name, p.stats_json FROM match_player_stats p "
+        "JOIN matches m ON m.match_id = p.match_id WHERE m.data_source = 'espn' AND p.minutes IS NULL" + cond +
+        " AND NOT EXISTS (SELECT 1 FROM match_lineups l WHERE l.match_id = p.match_id AND l.team_name = p.team_name "
+        "AND l.player_name = p.player_name)", params).fetchall()
+    out = {"linhas": 0, "chutes": 0}
+    cache: Dict[Tuple[int, str], Any] = {}
+    for mid, team, name, js in rows:
+        key = (mid, team)
+        if key not in cache:
+            names = [r[0] for r in conn.execute("SELECT player_name FROM match_lineups WHERE match_id = ? AND "
+                                                "team_name = ?", (mid, team))]
+            cache[key] = player_resolver(names) if names else None
+        res = cache[key]
+        right = res(name) if res else name
+        if right == name:
+            continue
+        row = conn.execute("SELECT stats_json FROM match_player_stats WHERE match_id = ? AND team_name = ? AND "
+                           "player_name = ?", (mid, team, right)).fetchone()
+        if row:
+            st = _json.loads(row[0] or "{}")
+            for k, v in _json.loads(js or "{}").items():
+                st.setdefault(k, v)
+            conn.execute("UPDATE match_player_stats SET stats_json = ? WHERE match_id = ? AND team_name = ? AND "
+                         "player_name = ?", (_json.dumps(st, ensure_ascii=False), mid, team, right))
+            conn.execute("DELETE FROM match_player_stats WHERE match_id = ? AND team_name = ? AND player_name = ?",
+                         (mid, team, name))
+        else:
+            conn.execute("UPDATE match_player_stats SET player_name = ? WHERE match_id = ? AND team_name = ? AND "
+                         "player_name = ?", (right, mid, team, name))
+        out["linhas"] += 1
+        try:
+            cur = conn.execute("UPDATE match_shots SET player_name = ? WHERE match_id = ? AND team_name = ? AND "
+                               "player_name = ? AND source = ?", (right, mid, team, name, SOURCE))
+            out["chutes"] += cur.rowcount or 0
+        except Exception:                                   # noqa: BLE001 — base sem a tabela de chutes
+            pass
+    return out

@@ -39,7 +39,7 @@ ALIASES = {   # chave dobrada (sem acento, minúscula, sem temporada) → chave 
     "brazil campeonato paulista": "campeonato paulista", "carioca": "campeonato carioca",
     "campeonato carioca": "campeonato carioca", "brazil campeonato carioca": "campeonato carioca",
     "gaucho": "campeonato gaucho", "campeonato gaucho": "campeonato gaucho",
-    "fifa club world cup": "mundial de clubes", "fifa world cup club": "mundial de clubes",
+    "fifa world cup club": "mundial de clubes",
     "intercontinental cup": "copa intercontinental", "fifa intercontinental cup": "copa intercontinental",
 }
 _SEASON_RX = re.compile(r"\s*\b(19|20)\d{2}(\s*[/-]\s*(19|20)?\d{2})?\b\s*")

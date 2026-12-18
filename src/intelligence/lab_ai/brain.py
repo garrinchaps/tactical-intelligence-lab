@@ -1083,6 +1083,57 @@ def h_result(g: Game, q: str, team: str, memory) -> Optional[str]:
                   "(só os lances do StatsBomb trazem as cobranças).")
 
 
+_MINUTES_Q = re.compile(r"quantos minutos|quanto tempo .*(jogou|em campo|ficou)|minutos .*(jogou|em campo)|"
+                        r"jogou quantos minutos|tempo em campo|que minuto .*(entrou|saiu)|quando .*(entrou|saiu)|"
+                        r"\b(entrou|saiu) (em|aos|no) que minuto")
+
+
+def h_player_minutes(g: Game, q: str) -> Optional[str]:
+    """Rodada 28r: tempo em campo pela súmula (titular/entrada/saída/vermelho) — antes caía em "finalizações"."""
+    if not _MINUTES_Q.search(_fold(q)) or len(str(q).split()) > 18:   # pergunta longa = composta, não é isso
+        return None
+    who = players_in(g, q)
+    if not who:
+        return None
+    out = []
+    p = _players(g)
+    lu = g.lineups if isinstance(g.lineups, pd.DataFrame) else pd.DataFrame()
+    tl = g.timeline
+    for name in who[:3]:
+        row = p[p["player"] == name] if not p.empty and "player" in p else pd.DataFrame()
+        mins = row["minutes"].iloc[0] if len(row) and "minutes" in row else None
+        st = lu.loc[lu["player_name"] == name].iloc[0] if not lu.empty and "player_name" in lu and \
+            (lu["player_name"] == name).any() else None
+        starter = None if st is None else bool(int(_f(st.get("is_starter")) or 0))
+        sub_in = sub_out = None
+        for e in tl or []:
+            if e.get("type") != "Substitution" or _f(e.get("minute")) is None:
+                continue
+            if e.get("player") == name and sub_in is None:
+                sub_in = int(_f(e.get("minute")))
+            if e.get("related") == name and sub_out is None:
+                sub_out = int(_f(e.get("minute")))
+        how = ("titular" if starter else "reserva" if starter is False else "")
+        if starter and sub_out is not None:
+            how += f", saiu aos {sub_out}'"
+        elif starter is False and sub_in is not None:
+            how += f", entrou aos {sub_in}'" + (f" e saiu aos {sub_out}'" if sub_out is not None else "")
+        if mins is not None and pd.notna(mins):
+            if float(mins) == 0:
+                out.append(f"**{name}** ficou no banco e não entrou ({g.score()}).")
+            else:
+                out.append(f"**{name}** jogou **{int(mins)} min**" + (f" ({how})" if how else "") + ".")
+        elif starter is False and sub_in is None:
+            out.append(f"**{name}** estava no banco e não aparece entrando ({g.score()}).")
+        else:
+            out.append(f"Não tenho os minutos de **{name}** neste jogo" + (f" ({how})" if how else "") +
+                       " — a fonte não trouxe.")
+    if not out:
+        return None
+    return "**Resposta direta:** " + " ".join(out) + \
+        "\n\n_Minutos pela súmula: titular conta do início; quem entra, do minuto da troca; acréscimos não entram._"
+
+
 # ------------------------------------------------------------------------------------------------- jogador: gols
 def _player_shots(g: Game, name: str) -> pd.DataFrame:
     s = g.shots
@@ -1605,6 +1656,10 @@ def _respond_core(question: str, meta: Dict[str, Any], df, box, focus: str = "",
         src = "lances do jogo" if g.has_events else f"estatísticas da partida ({meta.get('data_source') or 'fonte'})"
         return {"markdown": md + f"\n\n_Fonte: {src}; {g.score()}._", "intent": force_intent, "confianca": 1.0,
                 "team": team, "probs": {}}
+    if not force_intent:                                   # rodada 28r: "quantos minutos o Dudu jogou?"
+        mins_md = h_player_minutes(g, question)
+        if mins_md:
+            return {"markdown": mins_md, "intent": "minutos", "confianca": 1.0, "team": focus or g.home, "probs": {}}
     if not force_intent and is_scorer_question(question):
         force_intent = "gols"
     if force_intent:                                       # rodada 27r: interpretação escolhida pelo usuário

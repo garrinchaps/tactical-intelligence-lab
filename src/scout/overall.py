@@ -175,12 +175,12 @@ REFERENCE_TARGETS.update({
     "Manuel Locatelli": 81, "James Garner": 78, "Waldemar Anton": 79, "Christos Tzolis": 79,
     "Thiago Almada": 82, "Leandro Paredes": 82,
     # rodada 27n: nomes de uma palavra só, com o clube (sem risco de homônimo)
-    "Otávio|Cruzeiro": 71, "Kaiki|Como": 77,
+    "Kaiki|Como": 77,
     # rodada 27o: lista mundial do usuário (Douglas Luiz/Foden/Rabiot/Curtis Jones altos; Raphinha +2; Gabriel ≥ Saliba)
     "Douglas Luiz": 79, "Phil Foden": 85, "Adrien Rabiot": 81, "Curtis Jones": 78, "Raphinha": 91,
     "Gabriel|Arsenal": 88, "William Saliba": 87,
     # rodada 27o-b: convocados da seleção principal, top 3 do Brasil na posição (pedido do usuário); Lautaro 87–88
-    "Otávio|Cruzeiro": 73, "Jonathan Jesus|Cruzeiro": 79, "Lautaro Martínez": 87,
+    "Jonathan Jesus|Cruzeiro": 79, "Lautaro Martínez": 87,
     # rodada 27q: Melk (Ceará, 2.607 min, 7,23) "muito melhor" que 63; Lorenzo (Cuiabá) "um pouco melhor" que 65
     "Melk|Ceará": 73, "Lorenzo|Cuiabá": 68,
 })
