@@ -125,11 +125,13 @@ def rival_context(profile: Dict[str, Any], reference: Dict[str, Any]) -> Dict[st
             return None
     out = {}
     pos = rel("posse_pct")
+    nj = p.get("jogos") or p.get("n_jogos")
+    janela = f" média em {int(nj)} jogos com estatísticas" if nj else " média dos jogos com estatísticas"
     if pos is not None and pos >= .1:
-        out["momento"] = (f"eles ficam com a bola ({p.get('posse_pct'):.0f}% de posse): a jogada nasce na TRANSIÇÃO, "
+        out["momento"] = (f"eles ficam com a bola ({p.get('posse_pct'):.0f}% de posse,{janela}): a jogada nasce na TRANSIÇÃO, "
                           "logo depois de recuperar, antes de a linha deles se recompor")
     elif pos is not None and pos <= -.1:
-        out["momento"] = (f"eles abrem mão da bola ({p.get('posse_pct'):.0f}% de posse) e se fecham: a jogada é de ATAQUE "
+        out["momento"] = (f"eles abrem mão da bola ({p.get('posse_pct'):.0f}% de posse,{janela}) e se fecham: a jogada é de ATAQUE "
                           "POSICIONAL — paciência, circular até o lado dele e acelerar só quando o 1×1 estiver montado")
     ppda = rel("ppda_aprox")
     if ppda is not None and ppda <= -.15:

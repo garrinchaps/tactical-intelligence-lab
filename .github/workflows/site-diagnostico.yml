@@ -18,7 +18,7 @@ on:
         default: "sim"
         type: string
       sondagem:
-        description: "Rodar a sondagem dos casos reportados na base real (sim/nao; só contagens e nomes)"
+        description: "Sondagem na base real (sim / 28t = temporada, posse e backtest das previsões / nao; só contagens e métricas agregadas)"
         default: "nao"
         type: string
 
@@ -57,6 +57,10 @@ jobs:
         if: inputs.sondagem == 'sim'
         working-directory: app
         run: python ../tool/scripts/sondagem_dados.py
+      - name: Sondagem da rodada 28t (temporada, janelas e backtest das previsões)
+        if: inputs.sondagem == '28t'
+        working-directory: app
+        run: python ../tool/scripts/sondagem_28t.py
       - name: Memória de cada passo da preparação
         if: inputs.passos == 'sim'
         working-directory: app

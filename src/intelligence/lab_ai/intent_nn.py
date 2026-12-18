@@ -664,8 +664,33 @@ def retrain_all(tries: int = 4) -> Dict[str, Any]:
         r = train_once(p, save=True)
         runs.append({k: r.get(k) for k in ("params", "acerto_validacao", "acerto_real", "acerto_banco", "acerto_banco_top2", "promovida",
                                            "segundos")})
+    champ = champion_meta() or {}
+    used = I.in_use()
+    ref = champ if used == "rede" else nb
     return {"naive_bayes": {k: nb.get(k) for k in ("acerto_validacao", "acerto_real", "acerto_banco", "acerto_banco_top2")},
-            "rede": runs, "em_uso": I.in_use()}
+            "rede": runs, "em_uso": used,
+            # rodada 28t (TIL-018): quem está em uso, de quando, e o que cada métrica mede
+            "campea_em_uso": ({"id": champ.get("id"), "quando": champ.get("quando"),
+                               "nota_escolha": selection_score(champ),
+                               **{k: champ.get(k) for k in ("acerto_validacao", "acerto_real", "acerto_banco",
+                                                            "acerto_banco_top2")}} if used == "rede" else "naive_bayes"),
+            "generalizacao_estimada": {"banco_top1": ref.get("acerto_banco"), "banco_top2": ref.get("acerto_banco_top2"),
+                                       "n_banco": ref.get("n_banco")},
+            "como_ler": METRICS_GLOSSARY}
+
+
+METRICS_GLOSSARY = {
+    "acerto_validacao": "perguntas GERADAS pela gramática, separadas do treino — mede se aprendeu a gramática; "
+                        "não é generalização",
+    "acerto_real": "48 perguntas reais separadas; a gramática foi escrita conhecendo esse estilo — teste pequeno e "
+                   "otimista, nunca usado para escolher",
+    "acerto_banco": "1/4 das perguntas do usuário fora do treino, rótulo APROXIMADO (seção + regras) — o número mais "
+                    "perto de generalização (top-1)",
+    "acerto_banco_top2": "o rótulo certo está entre as 2 leituras mais prováveis (o cérebro testa as duas)",
+    "promovida": "o candidato passou a nota de escolha da campeã (50% validação + 50% banco top-2); false = a campeã "
+                 "antiga continua em uso",
+    "em_uso": "modelo que responde hoje: rede (campeã) ou naive_bayes, pela nota de escolha",
+}
 
 
 if __name__ == "__main__":

@@ -710,6 +710,7 @@ class EspnProvider:
                 tot["errors"] += 1
                 say(f"  espn core {mid}: recusado ({exc})")
                 if refused >= 5:
+                    tot["recusado"] = True                 # rodada 28t: etapa BLOQUEADA, não "concluída"
                     say("  a ESPN recusou 5 pedidos seguidos — parando (nada foi marcado como 'sem dado').")
                     break
             except Exception as exc:
