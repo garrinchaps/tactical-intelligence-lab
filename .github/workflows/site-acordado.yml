@@ -1,0 +1,33 @@
+# Rodada 28s — visita o site a cada 6 h para ele não "dormir" (o plano grátis do Streamlit desliga o app depois de
+# horas sem visita; acordar + preparar a base levava minutos). Só abre a tela de entrada: não entra, não lê dados.
+name: Site - manter acordado
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-acordado
+  cancel-in-progress: true
+
+jobs:
+  visitar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Navegador
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Visitar o site
+        env:
+          TIL_SITE_URL: ${{ vars.TIL_SITE_URL || 'https://tactical-intelligence-lab.streamlit.app' }}
+        run: python scripts/manter_site_acordado.py

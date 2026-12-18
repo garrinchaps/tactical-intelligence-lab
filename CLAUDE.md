@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.020 testes verdes na rodada 28r).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.028 testes verdes na rodada 28s).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1711,6 +1711,22 @@ Rodada 28r (18/12/2026, 1.020 testes verdes) — números da ESPN sumiam do Scou
   desconhecida (não corta por preço), "Valor do elenco" sem "Sem refer…"; painel do clube diz de quantos jogos saem os
   líderes ("4 gols em 19 jogos"); "abaixo do nível DO Brasileirão"; `atualizar_tudo.ps1` troca os passos FotMob (fechada)
   por ESPN (temporada, elencos, resumos, narração, detalhes Opta, minutos); chaves repetidas em dicionários removidas.
+
+Rodada 28s (18/12/2026, 1.028 testes verdes) — "o app está extremamente lento e não carrega nada nunca":
+- Medição com a base REAL no GitHub Actions (`site-diagnostico.yml`, ferramenta corrigida: antes esperava o menu lateral
+  escondido e dava "início 728 s" e "5 s em toda tela" falsos; agora mede abrir, clicar e lista as partes lentas):
+  abertura do zero 34 s (download incluso), telas 1,5–4 s, clique 0,4 s, memória 1,4–2,3 GB.
+- ✅ Site: o download da base (~650 MB) rodava DENTRO da tela de quem entrou primeiro — recarregar a página interrompia
+  e recomeçava do zero, e a 2ª aba achava a trava, seguia SEM base e marcava o site como pronto (app vazio até o servidor
+  reiniciar). Agora é uma thread do servidor (`baixar_nucleo._boot_start`), toda aba espera a mesma, erro mostra
+  "Tentar de novo"; começa já na tela de senha (`prefetch`); trava de processo morto é retomada na hora (`_Lock`).
+- ✅ Site sempre acordado: `site-acordado.yml` visita a cada 6 h (`scripts/manter_site_acordado.py`, só a tela de
+  entrada). Como o processo quase não reinicia mais, a versão nova do robô diário entra AO VIVO com o site parado há
+  15 min (`baixar_nucleo.live_promote`: ponteiro, conexões, catálogo e caches; o arquivo antigo sai no próximo início).
+- ✅ PC: o reparo da 28r (minutos pela súmula + nomes da narração) rodava a base inteira numa transação só, assim que o
+  app abria — a trava de escrita ficava presa por muitos minutos e o arquivo de escrita do SQLite inchava (toda leitura
+  lenta). Agora grava em lotes (`commit_every`), espera a tela parada antes e entre os lotes (`activity.wait_idle`);
+  `python -m src.data_hub.minutes` também grava aos poucos.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

@@ -312,9 +312,14 @@ def run_repairs(db, path: Path = REPAIRS_PATH) -> Dict[str, Any]:
 
                 import sqlite3 as _sq
 
+                from src.data_hub import activity as _act
+
+                _act.wait_idle(max_wait_s=6 * 3600, step_s=20)   # rodada 28s: nunca disputa a base com a tela
+                _pause = (lambda: _act.wait_idle(max_wait_s=6 * 3600, step_s=20))
                 with db.connect() as conn:
                     try:
-                        res = {**NARR.repair_names(conn), **MIN.fill_from_timeline(conn)}
+                        res = {**NARR.repair_names(conn, commit_every=500, pause=_pause),
+                               **MIN.fill_from_timeline(conn, commit_every=100, pause=_pause)}
                     except _sq.OperationalError as exc:      # base sem as tabelas de escalação/linha do tempo
                         if "no such" not in str(exc):
                             raise
