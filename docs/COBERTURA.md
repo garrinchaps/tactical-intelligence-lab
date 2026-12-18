@@ -1,5 +1,11 @@
 # Cobertura da base — Tactical Intelligence Lab
 
+> **Atenção (rodada 28p, 18/12/2026):** esta é a FOTOGRAFIA de 17/11/2026 da base do PC. A cobertura atual do site
+> aparece em cada execução do robô diário: resumo da execução no GitHub Actions ("Frescor e cobertura") e
+> `site_estado.json`, com última partida e jogos com estatísticas/lances por competição nos últimos 30 dias. No PC, o
+> arquivo é refeito por `python -m src.data_hub.coverage`.
+
+
 Gerado em 17/11/2026 19:56 a partir de `tactical_lab.db` · **437.347 partidas reais** (simulações e uploads fora da conta).
 
 

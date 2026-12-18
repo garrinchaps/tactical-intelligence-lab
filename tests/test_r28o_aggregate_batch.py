@@ -27,6 +27,8 @@ def _row(source: str, match_id: int, day: str, rating: float) -> dict:
         "home_score": 1,
         "away_score": 0,
         "src": source,
+        "home": True,          # o preparo dos jogos calcula mando e resultado antes de agregar
+        "result": "V",
     })
     return row
 

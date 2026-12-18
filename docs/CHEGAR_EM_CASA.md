@@ -8,6 +8,39 @@ o PC ligado e na tomada.
 
 ---
 
+## Versão curta (rodada 28p, 18/12/2026)
+
+Se o seu PC ainda está no ramo antigo (`claude/gifted-knuth-q93cbz`) ou você nunca rodou o `deixar_perfeito.ps1`,
+siga a parte A inteira, com calma. Ela guarda tudo antes de mexer.
+
+Se você já rodou o `deixar_perfeito.ps1` uma vez, está na `main`, e só quer a versão nova, faça isto com o app fechado:
+
+```bash
+cd C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB
+```
+```bash
+.\venv\Scripts\Activate.ps1
+```
+```bash
+git pull
+```
+```bash
+pip install -r requirements.txt
+```
+```bash
+python -m pytest -q
+```
+```bash
+streamlit run app.py
+```
+
+- O `pytest` deve terminar com todos os testes verdes (perto de 1.000). Se algum falhar, mande o print da última tela.
+- Se o `pip install` reclamar da biblioteca de YAML, rode `pip uninstall huggingface_hub`. Desde a 28p nada no
+  programa usa essa biblioteca. O download do banco usa o cliente próprio `src/tools/hf_http.py`.
+- O app abre em `http://localhost:8501`. Ele só aceita conexões do próprio PC; o celular entra pelo site (parte C).
+
+---
+
 ## A. No PC (obrigatório)
 
 ### A1. Reinicie o PC antes de começar
