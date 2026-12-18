@@ -144,21 +144,17 @@ def ensure_database(
             "Configure HF_TOKEN ou forneça DATABASE_PATH/TACTICAL_DB_PATH."
         )
 
-    try:
-        from huggingface_hub import hf_hub_download
-    except ImportError as exc:                      # dependência opcional (não está no requirements.txt)
-        raise RuntimeError("Para baixar o banco da nuvem instale à parte: pip install huggingface_hub. "
-                           "No PC com o banco local, este script não é necessário.") from exc
+    # rodada 28p (Mesa #33, item PyYAML): cliente HTTP próprio — huggingface_hub puxava a biblioteca de YAML proibida
+    import sys
+    import tempfile
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from src.tools.hf_http import HFRepo
 
     target.parent.mkdir(parents=True, exist_ok=True)
     print(f"Baixando banco de {selected_repo}...")
-
-    gz_path = hf_hub_download(
-        repo_id=selected_repo,
-        filename="tactical_lab.db.gz",
-        repo_type="dataset",
-        token=selected_token,
-    )
+    gz_path = Path(tempfile.mkdtemp(prefix="til_fetch_")) / "tactical_lab.db.gz"
+    HFRepo(selected_repo, selected_token, kind="dataset").download("tactical_lab.db.gz", gz_path)
 
     temp_db = target.with_name(target.name + ".partial")
     try:

@@ -139,6 +139,14 @@ class NeuralNetwork:
         guarda os pesos da melhor época e para depois de `patience` épocas sem melhora.
         refit_scaler=False: mantém a padronização já aprendida (ajuste fino a partir de outra rede).
         """
+        # rodada 28p (ideia do PR #1 do Codex, sem trazer o resto da linhagem antiga): entrada inválida para cedo, com
+        # mensagem clara — antes um rótulo 2 ou um otimizador escrito errado treinavam calados (SGD) e davam lixo
+        if optimizer not in ("sgd", "adam"):
+            raise ValueError(f"optimizer desconhecido: {optimizer!r} (use 'sgd' ou 'adam')")
+        if len(X) != len(y):
+            raise ValueError(f"X tem {len(X)} linhas e y tem {len(y)}")
+        if len(X) and not np.isin(np.unique(np.asarray(y)), (0, 1)).all():
+            raise ValueError("a rede espera rótulos binários (0 = sem perigo, 1 = perigo)")
         # v36: conjuntos grandes treinam em float32 (≈2× mais rápido no NumPy, mesma qualidade para esta rede);
         # conjuntos pequenos (testes, verificação de gradiente) seguem em float64
         dt = np.float32 if len(X) > 20_000 else np.float64

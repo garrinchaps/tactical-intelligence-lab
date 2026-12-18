@@ -169,7 +169,70 @@ def decide_state(token_ok: bool, steps_ok: list, diff: list, scout_ok: bool, nee
     return PUBLISHED
 
 
-def report_state(state: str, detail: str = "", out_dir=None) -> int:
+def coverage_manifest(db: Path, days: int = 30, top: int = 25, today: str | None = None) -> dict:
+    """Rodada 28p (Mesa #33: "tentativa ≠ dado novo ≠ publicação ≠ cobertura"): FRESCOR e COBERTURA reais da base
+    depois da execução, por fonte e por competição — última partida, jogos nos últimos `days` dias e quantos desses têm
+    estatísticas/lances/números por jogador. Só leitura; nunca falha a execução (erro vira `erro`)."""
+    from datetime import date, timedelta
+
+    ref = date.fromisoformat(today) if today else date.today()
+    since = (ref - timedelta(days=days)).isoformat()
+    upto = ref.isoformat()
+    out: dict = {"janela_dias": days, "ate": upto, "por_fonte": [], "por_competicao": []}
+    try:
+        with closing_connect(f"file:{db}?mode=ro", uri=True) as c:
+            cols = {r[1] for r in c.execute("PRAGMA table_info(matches)")}
+            tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            src = "COALESCE(data_source,'?')" if "data_source" in cols else "'?'"
+            lvl = "COALESCE(data_level,'')" if "data_level" in cols else "''"
+
+            def has(t):
+                return (f"EXISTS(SELECT 1 FROM {t} x WHERE x.match_id=m.match_id)" if t in tables else "0")
+
+            base = (f"SELECT m.match_id, {src} AS fonte, m.competition_name AS comp, substr(m.match_date,1,10) AS d, "
+                    f"{lvl} AS lvl FROM matches m WHERE m.home_score IS NOT NULL")
+            for r in c.execute(f"SELECT fonte, COUNT(*), MAX(d) FROM ({base}) GROUP BY fonte ORDER BY 2 DESC"):
+                out["por_fonte"].append({"fonte": r[0], "partidas": r[1], "ultima": r[2]})
+            q = (f"SELECT comp, MAX(d), SUM(d >= :s AND d <= :u), "
+                 f"SUM(d >= :s AND d <= :u AND est), SUM(d >= :s AND d <= :u AND jog), SUM(d >= :s AND d <= :u AND lvl='EVENTS') "
+                 f"FROM (SELECT b.*, {has('match_team_stats').replace('m.', 'b.')} AS est, "
+                 f"{has('match_player_stats').replace('m.', 'b.')} AS jog FROM ({base}) b) "
+                 f"GROUP BY comp HAVING SUM(d >= :s AND d <= :u) > 0 ORDER BY 3 DESC LIMIT :top")
+            for r in c.execute(q, {"s": since, "u": upto, "top": top}):
+                n = int(r[2] or 0)
+                out["por_competicao"].append({
+                    "competicao": r[0], "ultima": r[1], "jogos_janela": n, "com_estatisticas": int(r[3] or 0),
+                    "com_numeros_por_jogador": int(r[4] or 0), "com_lances": int(r[5] or 0),
+                    "cobertura_estatisticas": round(100 * (r[3] or 0) / n) if n else None})
+    except Exception as exc:                       # noqa: BLE001 — o manifesto nunca derruba a execução
+        out["erro"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
+def manifest_markdown(m: dict) -> str:
+    if not m:
+        return ""
+    lines = [f"### Frescor e cobertura (últimos {m.get('janela_dias')} dias até {m.get('ate')})", ""]
+    if m.get("erro"):
+        return "\n".join(lines + [f"Manifesto indisponível: {m['erro']}", ""])
+    lines += ["| Fonte | Partidas com placar | Última partida |", "|---|---:|---|"]
+    lines += [f"| {r['fonte']} | {r['partidas']} | {r['ultima'] or '—'} |" for r in m.get("por_fonte", [])]
+    lines += ["", "| Competição | Última | Jogos na janela | Com estatísticas | Com números por jogador | Com lances |",
+              "|---|---|---:|---:|---:|---:|"]
+    for r in m.get("por_competicao", []):
+        pct = "—" if r["cobertura_estatisticas"] is None else f"{r['cobertura_estatisticas']}%"
+        lines.append(f"| {r['competicao']} | {r['ultima']} | {r['jogos_janela']} | {r['com_estatisticas']} ({pct}) | "
+                     f"{r['com_numeros_por_jogador']} | {r['com_lances']} |")
+    if m.get("etapas"):
+        lines += ["", "| Etapa | Resultado |", "|---|---|"]
+        lines += [f"| {k} | {'ok' if v else 'falhou'} |" for k, v in m["etapas"].items()]
+    if m.get("scout_idade_h") is not None:
+        lines += ["", f"Fotografia do Scout: {m['scout_idade_h']:.0f} h de idade antes desta execução"
+                      + (" (refeita agora)" if m.get("scout_refeito") else "")]
+    return "\n".join(lines) + "\n"
+
+
+def report_state(state: str, detail: str = "", out_dir=None, manifest: dict | None = None) -> int:
     import json
 
     line = f"Estado da atualização: {state}" + (f" — {detail}" if detail else "")
@@ -179,14 +242,17 @@ def report_state(state: str, detail: str = "", out_dir=None) -> int:
         try:
             with open(summ, "a", encoding="utf-8") as fh:
                 fh.write(f"## {line}\n")
+                if manifest:
+                    fh.write("\n" + manifest_markdown(manifest))
         except OSError:
             pass
     if out_dir is not None:
         try:
             Path(out_dir).mkdir(parents=True, exist_ok=True)
-            (Path(out_dir) / "site_estado.json").write_text(
-                json.dumps({"estado": state, "detalhe": detail, "em": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
-                           ensure_ascii=False), encoding="utf-8")
+            payload = {"estado": state, "detalhe": detail, "em": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            if manifest:
+                payload["manifesto"] = manifest
+            (Path(out_dir) / "site_estado.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         except OSError:
             pass
     return EXIT_CODES.get(state, 1)
@@ -245,13 +311,16 @@ def main(argv=None) -> int:
     # rodada 28f: a FotMob fechou a API (HTTP 401) — a ESPN traz resultados, calendário, estatísticas por jogo,
     # escalações e números por jogador (sem xG). Cada etapa em processo próprio.
     sync = ["-m", "src.data_hub.sync", "--only"]
-    steps: list = []
-    steps.append(_run(sync + ["espn_temporada"], "ESPN: resultados e próximos jogos do ano", 30))
-    steps.append(_run(sync + ["espn_resumos", "--limite", str(a.resumos)], "ESPN: estatísticas, escalações e números por jogador", 90))
-    # rodada 28g: narração dos jogos baixados antes (chances criadas, chutes por zona, faltas sofridas, mapa de chutes)
-    steps.append(_run(sync + ["espn_narracao", "--limite", str(a.resumos)], "ESPN: narração lance a lance dos jogos anteriores", 90))
-    # rodada 28h: API core — números Opta por jogador, chutes com xG e posição exata, momentum e lances com coordenadas
-    steps.append(_run(sync + ["espn_detalhes", "--limite", str(a.core)], "ESPN: números completos (Opta), xG e lances", 100))
+    plan = [(sync + ["espn_temporada"], "ESPN: resultados e próximos jogos do ano", 30),
+            (sync + ["espn_resumos", "--limite", str(a.resumos)], "ESPN: estatísticas, escalações e números por jogador", 90),
+            # rodada 28g: narração dos jogos baixados antes (chances criadas, chutes por zona, faltas sofridas, mapa de chutes)
+            (sync + ["espn_narracao", "--limite", str(a.resumos)], "ESPN: narração lance a lance dos jogos anteriores", 90),
+            # rodada 28h: API core — números Opta por jogador, chutes com xG e posição exata, momentum e lances
+            (sync + ["espn_detalhes", "--limite", str(a.core)], "ESPN: números completos (Opta), xG e lances", 100)]
+    etapas: dict = {}
+    for args, label, tmin in plan:
+        etapas[label] = _run(args, label, tmin)
+    steps: list = list(etapas.values())
     if a.semanal or time.gmtime().tm_wday == 0:
         _run(sync + ["espn_elencos"], "ESPN: elencos atuais e lesões (semanal)", 40)
         _run(sync + ["transfermarkt"], "Transfermarkt: valores, clubes e transferências (semanal)", 40)
@@ -266,11 +335,16 @@ def main(argv=None) -> int:
         scout_ok = _run(["-m", "src.scout.snapshot"], "Scout: fotografia completa do mercado (notas e potencial)", 120)
     needs_cut = not man.get("teto_mb")            # rodada 28f: pacote antigo (base de 3,4 GB) → refaz com teto já
     state = decide_state(True, steps, diff, scout_ok, needs_cut)
+    # rodada 28p: manifesto de frescor/cobertura em TODO estado final (antes só a linha do estado)
+    mf = coverage_manifest(db)
+    mf.update({"etapas": etapas, "tabelas_mudaram": diff, "partidas_novas": a0[0] - b0[0],
+               "linhas_estatistica_novas": a0[1] - b0[1], "scout_idade_h": min(_scout_age_h(man), 1e6),
+               "scout_refeito": scout_ok})
     if state == FAILED:
-        return report_state(FAILED, "todas as etapas de coleta falharam e nenhuma tabela mudou", work)
+        return report_state(FAILED, "todas as etapas de coleta falharam e nenhuma tabela mudou", work, mf)
     if state == NO_NEW_DATA:
         print("Nada novo (nenhuma tabela publicada mudou e o Scout não foi refeito) — não reenviei.")
-        return report_state(NO_NEW_DATA, f"{sum(bool(x) for x in steps)} de {len(steps)} etapas ok", work)
+        return report_state(NO_NEW_DATA, f"{sum(bool(x) for x in steps)} de {len(steps)} etapas ok", work, mf)
     if diff:
         print("Tabelas que mudaram: " + ", ".join(diff))
     finalize_db(db)
@@ -280,9 +354,9 @@ def main(argv=None) -> int:
         try:
             SP.send(work)
         except Exception as exc:                   # noqa: BLE001 — o envio falhou: estado FAILED, job vermelho
-            return report_state(FAILED, f"envio ao dataset falhou: {type(exc).__name__}", work)
+            return report_state(FAILED, f"envio ao dataset falhou: {type(exc).__name__}", work, mf)
     print(f"Concluído em {time.time() - t0:.0f} s.")
-    return report_state(PUBLISHED, f"+{a0[0] - b0[0]} partidas, tabelas: {', '.join(diff) or 'Scout refeito'}", work)
+    return report_state(PUBLISHED, f"+{a0[0] - b0[0]} partidas, tabelas: {', '.join(diff) or 'Scout refeito'}", work, mf)
 
 
 if __name__ == "__main__":

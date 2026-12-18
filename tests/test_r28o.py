@@ -135,7 +135,7 @@ def test_drop_played_removes_past_and_scored_fixtures(tmp_path):
     db_file = tmp_path / "t.db"
     c = sqlite3.connect(db_file)
     c.execute("CREATE TABLE matches (match_date TEXT, home_team_name TEXT, away_team_name TEXT, home_score INT)")
-    future = (pd.Timestamp.utcnow() + pd.Timedelta(days=2)).strftime("%Y-%m-%d")
+    future = (pd.Timestamp.now("UTC") + pd.Timedelta(days=2)).strftime("%Y-%m-%d")
     c.execute("INSERT INTO matches VALUES (?, 'Paris FC', 'Paris Saint-Germain', 1)", (future,))
     c.commit()
 

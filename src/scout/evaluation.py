@@ -261,17 +261,24 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     # dos desarmes). Antes um único denominador misturava coberturas e derrubava o por 90 de quem tinha jogos ESPN.
     src = g["src"] if "src" in g else pd.Series("", index=g.index)
     pub = g[list(METRICS)].notna().groupby(src).mean() >= .2
-    for m in METRICS:
-        pm = src.map(pub[m]).fillna(False).astype(bool) & has_any
-        g[f"_cov_{m}"] = g["minutes"].where(pm, 0)
-    cov_by = {m: G[f"_cov_{m}"].sum().values for m in METRICS}
+    # Agrega as colunas derivadas em bloco: evita fragmentar g e out com dezenas de insercoes.
+    cov_columns = {
+        m: g["minutes"].where(src.map(pub[m]).fillna(False).astype(bool) & has_any, 0)
+        for m in METRICS
+    }
+    cov_frame = pd.DataFrame(cov_columns, index=g.index)
+    cov_sums = cov_frame.groupby([g[c] for c in key], sort=False).sum()
+    cov_by = {m: cov_sums[m].to_numpy() for m in METRICS}
+
+    metric_columns = {}
     for m in METRICS:
         published = G[m].count().values > 0
         tot = G[m].sum(min_count=1).fillna(0).values
         cov_m = cov_by[m]
-        out[f"{m}_tot"] = np.where(published, tot, np.nan)
-        out[f"{m}_p90"] = np.where(published & (cov_m > 0), tot * 90 / np.clip(cov_m, 1, None), np.nan)
-        out[f"{m}_min_cob"] = cov_m
+        metric_columns[f"{m}_tot"] = np.where(published, tot, np.nan)
+        metric_columns[f"{m}_p90"] = np.where(published & (cov_m > 0), tot * 90 / np.clip(cov_m, 1, None), np.nan)
+        metric_columns[f"{m}_min_cob"] = cov_m
+    out = pd.concat([out, pd.DataFrame(metric_columns, index=out.index)], axis=1)
     def ratio(a, b, minimum=5):
         ta, tb = out[f"{a}_tot"], out[f"{b}_tot"]
         return (100 * ta / tb).where(tb >= minimum)

@@ -1,3 +1,7 @@
+> **Documento histórico (rodada 28p, 18/12/2026).** O guia CANÔNICO de publicação é `docs/PUBLICAR_SITE.md`: o
+> site roda no Streamlit Community Cloud (branch `site`), com a base num dataset privado do Hugging Face e atualização
+> diária pelo GitHub Actions. Este plano (app no PC + túnel) fica só como registro das decisões de novembro.
+
 # Plano de publicação 100% GRATUITO — Tactical Intelligence Lab no ar para a apresentação
 
 19/11/2026 · Substitui o plano anterior (VPS paga). Meta: **custo zero** neste mês, link público para o professor na

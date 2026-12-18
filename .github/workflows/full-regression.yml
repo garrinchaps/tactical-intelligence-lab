@@ -3,8 +3,11 @@ name: Full regression and project audit
 on:
   push:
     branches:
+      - main
       - codex/**
-      - claude/gifted-knuth-q93cbz
+      - claude/**
+      - chatgpt/**
+      - ai-team/**
   pull_request:
     branches:
       - codex/fotmob-depth-routing
@@ -23,16 +26,22 @@ concurrency:
 
 jobs:
   full-regression:
+    # rodada 28p (Mesa #33): matriz testada — 3.11 (CI histórico) e 3.13 (Python do site no Streamlit Cloud)
+    name: full-regression (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: requirements.txt
 
@@ -52,3 +61,31 @@ jobs:
 
       - name: Run complete automated test suite
         run: python -m pytest -q --tb=short
+
+  web-build:
+    name: Build web (React / TypeScript / Vite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install locked web dependencies
+        run: npm ci
+
+      - name: Compile and build web application
+        run: npm run build
+
+      - name: Dependency audit (report only)
+        # a Mesa pediu o resultado do npm audit; aqui o registro é acessível. Só informa (não bloqueia o build).
+        run: npm audit --audit-level=high || echo "::warning::npm audit encontrou vulnerabilidades (ver log acima)"
