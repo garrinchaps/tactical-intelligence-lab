@@ -65,15 +65,16 @@ def test_explicit_replace_creates_consistent_backup(monkeypatch, tmp_path):
     monkeypatch.setenv("TACTICAL_DB_PATH", str(database))
     monkeypatch.setenv(fetch_db.DB_REPLACE_ENV, "1")
     monkeypatch.setenv("HF_TOKEN", "test-token")
-    monkeypatch.setattr(fetch_db, "hf_hub_download", lambda **kwargs: str(remote_gzip), raising=False)
+    # rodada 28p: download pelo cliente HTTP próprio (sem huggingface_hub/PyYAML)
+    import shutil
 
-    # hf_hub_download é importado dentro de ensure_database; injeta módulo substituto.
-    import sys
-    import types
+    from src.tools import hf_http
 
-    fake_module = types.ModuleType("huggingface_hub")
-    fake_module.hf_hub_download = lambda **kwargs: str(remote_gzip)
-    monkeypatch.setitem(sys.modules, "huggingface_hub", fake_module)
+    def _fake_download(self, path, dest, progress=None):
+        shutil.copyfile(remote_gzip, dest)
+        return dest
+
+    monkeypatch.setattr(hf_http.HFRepo, "download", _fake_download)
 
     fetch_db.ensure_database()
 

@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (972 testes verdes na rodada 28n).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.001+ testes verdes na rodada 28p).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1658,6 +1658,27 @@ Rodada 28o (16/12/2026, 988 testes verdes) — reclamações de 14/12 com prints
   (`squad_quality`), liga nacional vence o estadual (`engine.pick_league`). Séries A–D do ano seguinte pela tabela
   (`src/analytics/divisions.py`, página da competição). Prova fixa 232/232.
 - Não feito: aba própria para a base na Escalação; idade/país da Série B depende dos elencos baixados.
+
+Rodada 28p (18/12/2026, 1.001+ testes verdes) — o que a Mesa pediu e ainda não estava no programa:
+- ✅ PR #36 do Codex integrado (casca React com /healthz, estado vazio, foco; `aggregate` do evaluation em blocos;
+  CI com `web-build`); o teste novo dele falhava no CI (`KeyError: 'home'` — faltavam campos da preparação) e foi
+  corrigido. CI agora testa Python 3.11 E 3.13 (o do site) e roda `npm audit` (só informa).
+- ✅ Biblioteca de YAML fora de vez: `scripts/fetch_db.py` baixa pelo cliente próprio `src/tools/hf_http.py` (antes
+  importava huggingface_hub, que puxa a biblioteca proibida). Se o `pip` do PC reclamar: `pip uninstall huggingface_hub`.
+- ✅ Robô do site: manifesto de FRESCOR E COBERTURA em todo estado final (`site_atualizar.coverage_manifest`): por fonte
+  (partidas, última) e por competição (última partida, jogos nos últimos 30 dias, quantos com estatísticas, números por
+  jogador e lances), etapas ok/falhou, partidas novas, idade do Scout — no resumo do GitHub Actions e no site_estado.json.
+- ✅ API: política por rota (`apps/api/policy.py` + `docs/API_POLITICA.md`); teste falha se aparecer rota sem decisão e
+  confere 401 nas pesadas com `TIL_API_PRIVADA=1` (padrão continua aberto — decisão do dono).
+- ✅ `docs/RECONCILIACAO_PRS.md`: cada PR aberto contra a main (#28 e #23 já estão dentro; #25/#26 só documentos e um
+  workflow que não deve entrar; cadeia #2–#7 é história paralela de 17/11; #1: a validação de entrada da rede de perigo
+  foi trazida — rótulo não binário, otimizador desconhecido, tamanhos diferentes). Nenhum PR fechado (decisão do dono).
+- ✅ Pandas 4: `.at` em coluna nova (vira erro no pandas 4) corrigido no elenco da Escalação e no Scout; a suíte roda
+  com `-W error::pandas.errors.Pandas4Warning` verde; `Timestamp.utcnow` saiu do teste; colunas do peso no tempo do Scout
+  num bloco só (aviso de DataFrame fragmentado).
+- ✅ Documentos: STATUS_DA_MIGRACAO reescrito (Streamlit é a referência, React é casca), COBERTURA.md e
+  PLANO_PUBLICACAO.md marcados como fotografia/histórico (canônico: PUBLICAR_SITE.md), CHEGAR_EM_CASA.md com versão curta.
+- Não feito: aba própria para a base na Escalação; paridade do React; RLS do Supabase (só o dono).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

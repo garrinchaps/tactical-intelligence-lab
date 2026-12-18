@@ -43,6 +43,16 @@ export type FuzzyPressureResult = {
 
 const API_URL = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ?? "";
 
+export async function checkApiHealth(): Promise<boolean> {
+  const response = await fetch(`${API_URL}/healthz`, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(5_000),
+  });
+  if (!response.ok) return false;
+  const data = (await response.json()) as { status?: string };
+  return data.status === "ok";
+}
+
 export async function fetchMatches(level?: string): Promise<Match[]> {
   const params = new URLSearchParams({ limit: "30" });
   if (level) params.set("data_level", level);

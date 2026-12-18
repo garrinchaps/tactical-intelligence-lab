@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   evaluateFuzzyPlayer,
   evaluateFuzzyPressure,
+  checkApiHealth,
   fetchMatches,
   fetchModels,
   type FuzzyPlayerResult,
@@ -23,6 +24,7 @@ export function App() {
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
   const [models, setModels] = useState<ModelCard[]>([]);
   const [playerRating, setPlayerRating] = useState<FuzzyPlayerResult | null>(null);
   const [pressure, setPressure] = useState<FuzzyPressureResult | null>(null);
@@ -30,6 +32,7 @@ export function App() {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setError("");
     fetchMatches(level)
       .then((items) => active && setMatches(items))
       .catch((reason: unknown) => active && setError(reason instanceof Error ? reason.message : "Erro inesperado."))
@@ -38,6 +41,25 @@ export function App() {
       active = false;
     };
   }, [level]);
+
+  useEffect(() => {
+    let active = true;
+    const check = async () => {
+      try {
+        const healthy = await checkApiHealth();
+        if (active) setApiStatus(healthy ? "online" : "offline");
+      } catch {
+        if (active) setApiStatus("offline");
+      }
+    };
+
+    void check();
+    const intervalId = window.setInterval(() => void check(), 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, []);
 
   useEffect(() => {
     fetchModels().then(setModels).catch(() => setModels([]));
@@ -63,7 +85,10 @@ export function App() {
           <span className="eyebrow">INTELLIGENCE PLATFORM</span>
           <h1>Tactical Intelligence Lab</h1>
         </div>
-        <span className="status"><i /> Data Hub online</span>
+        <span className={`status status-${apiStatus}`} role="status" aria-live="polite">
+          <i aria-hidden="true" />
+          {apiStatus === "online" ? "API online" : apiStatus === "offline" ? "API indisponível" : "Verificando API…"}
+        </span>
       </header>
       <section className="hero">
         <div>
@@ -81,11 +106,12 @@ export function App() {
       </section>
       <LabAssistant matches={matches} />
       <GeneticPanel />
-      <section className="panel">
+      <section className="panel" aria-busy={loading}>
         <div className="panel-heading"><div><span className="eyebrow">RECENTES</span><h3>Partidas disponíveis</h3></div><span className="count">{matches.length} carregadas</span></div>
-        {loading && <p className="muted">Carregando catálogo…</p>}
-        {error && <p className="error">{error} Verifique se a API está disponível.</p>}
-        {!loading && !error && <div className="match-list">{matches.map((match) => (
+        {loading && <p className="muted" role="status" aria-live="polite">Carregando catálogo…</p>}
+        {error && <p className="error" role="alert">{error} Verifique se a API está disponível.</p>}
+        {!loading && !error && matches.length === 0 && <p className="muted empty-state" role="status">Nenhuma partida encontrada para este filtro.</p>}
+        {!loading && !error && matches.length > 0 && <div className="match-list">{matches.map((match) => (
           <article className="match" key={match.match_id}>
             <div><span className="competition">{match.competition_name} · {match.season_name}</span><strong>{match.home_team_name}</strong><strong>{match.away_team_name}</strong></div>
             <div className="score"><b>{match.home_score ?? "–"} : {match.away_score ?? "–"}</b><span>{match.data_level ?? "SEM NÍVEL"}</span></div>

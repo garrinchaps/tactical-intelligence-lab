@@ -131,6 +131,9 @@ def apply_scout_overall(squad: pd.DataFrame, team: str) -> pd.DataFrame:
     except Exception:
         return squad
     out = squad.copy()
+    for c in ("nota", "qualidade", "nota_base", "nota_fonte", "potencial"):   # rodada 28p: .at numa coluna nova
+        if c not in out.columns:                                             # vira erro no pandas 4
+            out[c] = None
     for i, player in out.iterrows():
         name = str(player.get("nome") or "").strip()
         if not name or name.casefold() in {"nan", "none"}:

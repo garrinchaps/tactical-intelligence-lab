@@ -742,16 +742,21 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
             if k in raw:
                 tmp[k] = pd.to_numeric(raw[k], errors="coerce") * tw
         sums = tmp.groupby("_pid").sum(min_count=1)
+        # rodada 28p: colunas montadas num bloco só (uma a uma deixavam o DataFrame fragmentado — aviso de desempenho)
+        new_cols: Dict[str, pd.Series] = {}
         for k in P90_KEYS:
             if k in sums:
-                career[f"{k}_p90w"] = (sums[k] * 90 / mins_w.replace(0, np.nan)).reindex(career.index).round(3)
+                new_cols[f"{k}_p90w"] = (sums[k] * 90 / mins_w.replace(0, np.nan)).reindex(career.index).round(3)
         if "passes_acc" in sums:
-            career["passes_acc_p90w"] = (sums["passes_acc"] * 90 / mins_w.replace(0, np.nan)).reindex(career.index).round(2)
+            new_cols["passes_acc_p90w"] = (sums["passes_acc"] * 90 / mins_w.replace(0, np.nan)).reindex(career.index).round(2)
         if "duel_won" in sums:
-            career["duel_won_p90w"] = (sums["duel_won"] * 90 / mins_w.replace(0, np.nan)).reindex(career.index).round(2)
+            new_cols["duel_won_p90w"] = (sums["duel_won"] * 90 / mins_w.replace(0, np.nan)).reindex(career.index).round(2)
         for out_k, (a, b) in rate_pairs.items():
             if a in sums and b in sums:
-                career[f"{out_k}_w"] = (100 * sums[a] / sums[b].where(sums[b] >= 6)).reindex(career.index).round(1)
+                new_cols[f"{out_k}_w"] = (100 * sums[a] / sums[b].where(sums[b] >= 6)).reindex(career.index).round(1)
+        if new_cols:
+            career = pd.concat([career.drop(columns=[c for c in new_cols if c in career.columns]),
+                                pd.DataFrame(new_cols, index=career.index)], axis=1)
     except Exception as exc:
         report(f"Peso no tempo indisponível ({type(exc).__name__}); usando os totais do período: {exc}")
 
@@ -3427,6 +3432,9 @@ def fill_homonyms_from_club(db, universe: pd.DataFrame, days: int = 365) -> pd.D
     by_core = solo.groupby(["core", "club_core"], as_index=False).agg(**agg)
     key = dict(zip(zip(by_core["core"], by_core["club_core"]),
                    by_core[["mins", "games", "rating"]].itertuples(index=False, name=None)))
+    for c in ("minutos_12m", "jogos_12m", "rating_12m", "minutos", "jogos", "fonte_clube_observado"):
+        if c not in u.columns:                    # rodada 28p: .at numa coluna nova vira erro no pandas 4
+            u[c] = None
     for i in u.index[need]:
         for club_col in ("clube", "clube_tm"):
             c = _safe_str(u.at[i, club_col]) if club_col in u else ""
@@ -4490,6 +4498,8 @@ def merge_identity_gaps(u: pd.DataFrame) -> pd.DataFrame:
         return u
     if aliases:
         prior = d.get("apelidos_core", pd.Series("", index=d.index)).fillna("").astype(str)
+        if "apelidos_core" not in d.columns:
+            d["apelidos_core"] = None
         for i, v in aliases.items():
             d.at[i, "apelidos_core"] = "|".join(dict.fromkeys([x for x in prior[i].split("|") if x] + v))
     return d.drop(index=list(drop))
@@ -4590,6 +4600,8 @@ def identity_sanity(u: pd.DataFrame, clubs: Optional[pd.DataFrame] = None) -> pd
     bad_youth = r2 & est
     if not (bad_tm.any() or bad_youth.any()):
         return u
+    if "identidade_conflito" not in d.columns:      # rodada 28p: .at numa coluna nova vira erro no pandas 4
+        d["identidade_conflito"] = None
     split_rows = []
     for i in d.index[bad_tm]:
         if "transfermarkt_id" in d and _safe_str(d.at[i, "transfermarkt_id"]) not in ("", "nan", "None"):
