@@ -34,6 +34,14 @@ def _fake_st(calls):
     return st
 
 
+def _wait_done(BN, limit=5.0):
+    """A thread do teste termina ANTES de desfazer os remendos (senão ela chama o remendo do próximo teste)."""
+    deadline = time.time() + limit
+    while not BN._BOOT["done"] and time.time() < deadline:
+        pass
+    assert BN._BOOT["done"]
+
+
 @pytest.fixture
 def boot(monkeypatch):
     from src.tools import baixar_nucleo as BN
@@ -68,6 +76,7 @@ def test_sem_base_a_tela_espera_e_nunca_marca_pronto(boot, monkeypatch):
     assert BN._GATE.get("done") is None
     assert calls.count("rerun") == 3 and "info" in calls
     gate["open"] = True
+    _wait_done(BN)
 
 
 def test_uma_so_thread_de_download_para_todas_as_abas(boot, monkeypatch):
@@ -91,6 +100,7 @@ def test_uma_so_thread_de_download_para_todas_as_abas(boot, monkeypatch):
         time.sleep(0.01)
     assert n["calls"] == 1
     release["v"] = True
+    _wait_done(BN)
 
 
 def test_base_pronta_libera_o_app(boot, monkeypatch, tmp_path):
