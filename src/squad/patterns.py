@@ -84,11 +84,18 @@ def mechanisms(me: str, rival: str, mine: Dict[str, Any], theirs: Dict[str, Any]
         ev.append(f"{an} joga direto ({_f(pa.get('pct_bolas_longas'), 0)}% de bolas longas)")
         st += r_dir / 2
     if ev and r_pos is not None and r_pos >= .08:
-        add("transicao", "Transição rápida contra quem fica com a bola", ev, st,
-            f"recuperar e acelerar — {dn} sai para o ataque com muita gente e deixa o campo aberto atrás",
-            ["Momento: logo após a recuperação, nos primeiros 5–8 segundos, antes de a linha deles voltar.",
-             "Primeira bola vertical ou em diagonal para o jogador mais aberto; não parar a jogada para organizar.",
-             f"Atacar com 3 contra 2 e terminar a jogada antes de {dn} recompor o meio."])
+        if attack:
+            add("transicao", "Transição rápida contra quem fica com a bola", ev, st,
+                f"recuperar e acelerar — {dn} sai para o ataque com muita gente e deixa o campo aberto atrás",
+                ["Momento: logo após a recuperação, nos primeiros 5–8 segundos, antes de a linha deles voltar.",
+                 "Primeira bola vertical ou em diagonal para o jogador mais aberto; não parar a jogada para organizar.",
+                 f"Atacar com 3 contra 2 e terminar a jogada antes de {dn} recompor o meio."])
+        else:   # rodada 28t (TIL-009): no espelho, quem fica com a bola somos NÓS — o texto é de proteção
+            add("transicao", "Proteger a perda de bola (transição deles)", ev, st,
+                f"quando {dn} ataca com muita gente, deixar sobra atrás — {an} vive de recuperar e acelerar",
+                ["Momento: nos 5–8 segundos depois de perdermos a bola, que é quando eles aceleram.",
+                 "Sempre 2 zagueiros + 1 volante atrás da linha da bola enquanto atacamos (cobertura da perda).",
+                 f"Perdeu: o jogador mais perto pressiona na hora ou faz a falta tática; o resto corre para trás antes de {an} sair."])
 
     # 2) bloco baixo: o defensor abre mão da bola e marca atrás → ataque posicional, entrada da área, cutback
     ev, st = [], 0.0
@@ -100,7 +107,7 @@ def mechanisms(me: str, rival: str, mine: Dict[str, Any], theirs: Dict[str, Any]
         ev.append(f"{dn} marca mais atrás (PPDA aproximado {_f(pd_.get('ppda_aprox'))} × {_f(ref.get('ppda_aprox'))})")
         st += r_ppda / 2
     r_fora = _rel(pd_.get("finalizacoes_contra_area"), None)
-    if ev:
+    if ev and attack:
         add("bloco_baixo", "Ataque posicional contra bloco baixo", ev, st,
             f"paciência para mover o bloco de {dn} e atacar a entrada da área, sem cruzar por cruzar",
             ["Circular de um lado para o outro até o bloco deslizar; acelerar só quando o lado oposto abrir.",
@@ -117,12 +124,18 @@ def mechanisms(me: str, rival: str, mine: Dict[str, Any], theirs: Dict[str, Any]
     if r_cr is not None and r_cr >= .1:
         ev.append(f"{an} cruza {_f(pa.get('cruzamentos'))} vezes por jogo")
         st += r_cr / 2
-    if ev and (r_cc or 0) >= .12:
+    if ev and (r_cc or 0) >= .12 and attack:
         add("cruzamento", "Jogo pelos lados com cruzamento", ev, st,
             f"levar a bola aos corredores — {dn} deixa cruzar mais que a média",
             ["Ponta e lateral do mesmo lado em dupla: um prende o marcador, o outro chega ao fundo.",
              "Cruzamento antecipado para o primeiro poste e rasteiro para a marca do pênalti; alguém no segundo poste.",
              "Volante na entrada da área para a sobra do cruzamento rebatido."])
+    elif ev and (r_cc or 0) >= .12:
+        add("cruzamento", "Proteger os lados e a área dos cruzamentos", ev, st,
+            f"não deixar {an} cruzar à vontade — {dn} cede mais cruzamentos que a média",
+            ["Lateral e ponta do mesmo lado fecham juntos: o cruzador não pode receber de frente para a área.",
+             "Zagueiros marcam a primeira trave e a marca do pênalti; o volante protege a entrada da área (rebote).",
+             "Ponta do lado oposto volta para o segundo poste."])
 
     # 4) pressão na saída: o defensor sai jogando curto e o atacante pressiona alto
     ev, st = [], 0.0
@@ -134,12 +147,19 @@ def mechanisms(me: str, rival: str, mine: Dict[str, Any], theirs: Dict[str, Any]
     if r_ppda_a is not None and r_ppda_a <= -.12:
         ev.append(f"{an} pressiona alto (PPDA aproximado {_f(pa.get('ppda_aprox'))})")
         st += -r_ppda_a / 2
-    if len(ev) >= 1 and (r_lb or 0) <= -.12:
+    if len(ev) >= 1 and (r_lb or 0) <= -.12 and attack:
         add("pressao_saida", "Pressão na saída de bola", ev, st,
             f"pressionar a primeira construção de {dn} e roubar perto da área deles",
             ["Gatilho: passe do goleiro para o zagueiro ou passe para trás — o time inteiro sobe junto.",
              "Fechar o volante deles com o meia (sem ele, a saída curta morre) e orientar a bola para um lado.",
              "Recuperou: finalizar em poucos toques, a defesa deles ainda está aberta."])
+    elif len(ev) >= 1 and (r_lb or 0) <= -.12:
+        # rodada 28t (TIL-009): no espelho a saída curta é a NOSSA e quem pressiona é o rival — proteger a nossa saída
+        add("pressao_saida", "Proteger a nossa saída de bola", ev, st,
+            f"{an} pode pressionar a nossa saída curta — ter a saída longa pronta e não perder a bola perto da nossa área",
+            ["Opção segura: goleiro ou zagueiro com a bola longa para o centroavante quando a pressão vier coordenada.",
+             "Volante se oferece de frente entre os zagueiros (saída com 3) para ter sempre um passe livre.",
+             "Nunca o passe para dentro com o receptor de costas e marcado na nossa intermediária."])
 
     # 5) segunda bola: o defensor joga muito longo → disputa e sobra
     ev, st = [], 0.0

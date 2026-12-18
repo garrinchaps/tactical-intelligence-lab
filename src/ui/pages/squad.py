@@ -843,7 +843,7 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
     pc, sc = st.columns([1.05, 1])
     with pc:
         st.markdown(MV.double_pitch(xm, xr, f"{team} ({fm})", f"{rival} ({fr})", flags), unsafe_allow_html=True)
-        st.caption("Número no círculo = qualidade (0–100, a mesma do Scout; com * = estimada pela escalação, sem nota no Scout). Anel laranja com número = defensor deles que a IA marcou "
+        st.caption("Número no círculo = qualidade (0–100, a mesma do Scout); “—” = sem avaliação no Scout (nenhum número é inventado). Anel laranja com número = defensor deles que a IA marcou "
                    "como alvo (ver o confronto com o mesmo número ao lado). Passe o mouse para ver nome e posição.")
     with sc:
         st.markdown("#### ⚔️ Onde ganhar o jogo")

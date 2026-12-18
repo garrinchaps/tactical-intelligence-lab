@@ -84,7 +84,8 @@ def _dot(s: Dict[str, Any], top: float, left: float, color: str, flag: Optional[
     ring = "#F59E0B" if flag else "#E6F7FF"
     badge = (f'<span style="position:absolute;top:-6px;right:34px;background:#F59E0B;color:#06101F;border-radius:50%;'
              f'width:18px;height:18px;font-size:.7rem;font-weight:800;line-height:18px">{flag}</span>') if flag else ""
-    tip = html.escape(f"{name} · {s.get('papel_pt') or s.get('papel') or ''} · qualidade {qtxt}")
+    tip = html.escape(f"{name} · {s.get('papel_pt') or s.get('papel') or ''} · "
+                      + (f"qualidade {qtxt}" if qtxt != "—" else "sem avaliação no Scout"))
     return (f'<div title="{tip}" style="position:absolute;left:{left:.1f}%;top:{top:.1f}%;transform:translate(-50%,-50%);'
             f'width:104px;text-align:center">{badge}'
             f'<div style="margin:0 auto;width:34px;height:34px;border-radius:50%;background:{color};border:2px solid {ring};'
@@ -111,15 +112,12 @@ def unified_quality(xi: List[Dict[str, Any]], team: str) -> List[Dict[str, Any]]
             s["qualidade"] = round(float(q))
             s["qualidade_fonte"] = "Overall do Scout"
             s["qualidade_estimada"] = False
-        elif pd.notna(pd.to_numeric(s.get("nota"), errors="coerce")):
-            n = float(pd.to_numeric(s.get("nota"), errors="coerce"))
-            n = n * 10 if n <= 10 else n
-            s["qualidade"] = round(float(np.clip(n, 40, 85)))
-            s["qualidade_estimada"] = True
-            s["qualidade_fonte"] = "estimativa pela nota recente (sem overall no Scout)"
         else:
+            # rodada 28t (TIL-024): sem overall no Scout = "sem avaliação". Antes a nota interna da escalação virava
+            # número (cortado em 40–85, o "40*") e parecia a nota oficial do Scout.
             s["qualidade"] = None
-            s["qualidade_fonte"] = "overall indisponível no Scout"
+            s["qualidade_estimada"] = False
+            s["qualidade_fonte"] = "sem avaliação no Scout"
         out.append(s)
     return out
 
@@ -158,9 +156,18 @@ def double_pitch(my_xi: List[Dict[str, Any]], rv_xi: List[Dict[str, Any]], team:
 def finding_card(i: int, f: Dict[str, Any], kind: str = "forcar") -> str:
     color, tag = LEVEL.get(f.get("nivel"), ("#22D3EE", f.get("nivel", "").upper()))
     edge = {"forcar": "#22C55E", "proteger": "#EF4444", "estilo": "#22C55E", "evitar": "#EF4444"}.get(kind, color)
-    who = (f'<div style="font-size:.95rem;font-weight:800;color:#F5F7FB">{html.escape(f.get("atacante", ""))} '
-           f'<span style="color:#98A6BF;font-weight:600">×</span> {html.escape(f.get("defensor", ""))}</div>'
-           if f.get("atacante") else "")
+    from src.squad.game_plan import is_person   # rodada 28t (TIL-022): "nosso bloco" não é jogador
+
+    if is_person(f.get("atacante")) and str(f.get("defensor") or "").strip():
+        who = (f'<div style="font-size:.95rem;font-weight:800;color:#F5F7FB">{html.escape(f.get("atacante", ""))} '
+               f'<span style="color:#98A6BF;font-weight:600">×</span> {html.escape(f.get("defensor", ""))}</div>')
+    elif is_person(f.get("atacante")):
+        who = f'<div style="font-size:.95rem;font-weight:800;color:#F5F7FB">{html.escape(f.get("atacante", ""))}</div>'
+    elif str(f.get("defensor") or "").strip() and is_person(f.get("defensor")):
+        who = (f'<div style="font-size:.95rem;font-weight:800;color:#F5F7FB"><span style="color:#98A6BF;font-weight:600">'
+               f'Alvo (ação coletiva):</span> {html.escape(f.get("defensor", ""))}</div>')
+    else:
+        who = ""
     return (f'<div style="background:#0B1120;border:1px solid #1E2A44;border-left:5px solid {edge};border-radius:14px;'
             f'padding:.65rem .9rem;margin-bottom:.55rem">'
             f'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
