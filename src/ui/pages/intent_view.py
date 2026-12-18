@@ -44,6 +44,12 @@ def render(key: str = "intent") -> None:
                      "(promoção, algoritmo genético, rede × Naive Bayes) olha esse número. Cuidado: são poucas perguntas e "
                      "a gramática foi escrita conhecendo esse estilo — 100% aqui não quer dizer 100% em qualquer pergunta.")
     c[4].metric("Experimentos feitos", len(hist))
+    # rodada 28t (TIL-018): o que cada número mede — o "97%" não é generalização
+    st.info("**Como ler os acertos.** *Validação* = perguntas geradas pela mesma gramática do treino (mede se aprendeu "
+            "a gramática, não o mundo). *Prova real* = só "
+            f"{len(D.REAL_TEST)} perguntas, e a gramática foi escrita conhecendo esse estilo. *Banco* = suas perguntas fora "
+            "do treino com rótulo aproximado — é o número mais perto de **generalização**. Para dizer quanto a IA acerta "
+            "em perguntas novas, use o banco (top-1 e top-2), não os 95–97%.")
     _m = champ if I.in_use() == "rede" else nb
     c[5].metric("Validação do banco", f"{_pct((_m or {}).get('acerto_banco'))} · top-2 {_pct((_m or {}).get('acerto_banco_top2'))}",
                 help="1 de cada 4 perguntas do seu banco (≈ 160), fora do treino, com rótulo APROXIMADO (dado pela seção do "
@@ -174,7 +180,9 @@ def render(key: str = "intent") -> None:
                              "Resultado": "✅ entrou em uso" if h.get("promovida") else "mantida a anterior",
                              "Leitura": (h.get("diagnostico") or [""])[0]})
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-            st.caption("'Entrou em uso' = acertou mais a prova real que a rede anterior (empate → decide a validação).")
+            st.caption("'Entrou em uso' = nota de escolha maior que a da campeã (50% validação + 50% banco top-2). A prova "
+                       "real NÃO decide. 'Mantida a anterior' = a campeã antiga continua em uso — por isso pode aparecer "
+                       "'promovida: não' e 'em uso: rede' ao mesmo tempo.")
             h = pd.DataFrame([{"Nº": x.get("id"), "validação": x.get("acerto_validacao"), "prova real": x.get("acerto_real")}
                               for x in hist]).set_index("Nº")
             st.line_chart(h)
@@ -219,7 +227,8 @@ def render(key: str = "intent") -> None:
             "6. **Atualização:** SGD w ← w − η·∇; Momentum v ← 0,9v − η∇; Adam com médias m e v corrigidas.\n"
             "7. **Parada antecipada:** guarda os pesos da época com menor perda de validação; para após *paciência* épocas "
             "sem melhora.\n"
-            "8. **Promoção:** a rede nova só entra em uso se acertar mais a prova real.\n"
+            "8. **Promoção:** a rede nova só entra em uso se a nota de escolha (50% validação + 50% banco top-2) "
+            "passar a da campeã — a prova real fica de fora para continuar sendo teste.\n"
             "9. **Sugestão do próximo treino:** lê o diagnóstico (subajuste, sobreajuste, instável, ainda melhorando, "
             "distante da realidade) e muda os hiperparâmetros na direção certa.\n"
             "10. **Algoritmo genético:** busca a melhor combinação de hiperparâmetros por seleção, cruzamento e mutação.")

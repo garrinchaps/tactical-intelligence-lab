@@ -265,11 +265,17 @@ def render(_ctx=None) -> None:
                                                  "pares": "Jogadores em 2 competições", "base": "Base"}),
                              hide_index=True, width="stretch")
         val = res.get("validacao") or {}
-        st.markdown(f"- **Estabilidade entre turnos** (nota nos jogos ímpares × pares, correlação de postos): "
-                    f"{val.get('estabilidade_turnos', '—')} em {val.get('estabilidade_n', 0)} jogadores — quanto mais "
-                    "perto de 1, mais a avaliação reflete o jogador e não o acaso.")
+        st.markdown(f"- **Estabilidade entre turnos** (nota da fonte nos jogos ímpares × pares do mesmo jogador, correlação "
+                    f"de postos de −1 a 1, jogadores com 10+ jogos): **{val.get('estabilidade_turnos', '—')}** "
+                    f"({val.get('estabilidade_leitura', '—')}) em {val.get('estabilidade_n', 0)} jogadores · temporada "
+                    f"inteira estimada (Spearman-Brown): {val.get('estabilidade_temporada_inteira', '—')}. Perto de 1 = a "
+                    "nota reflete o jogador; perto de 0 = acaso. Não é suavizada para parecer melhor.")
+        fam = val.get("estabilidade_por_familia") or {}
+        if fam:
+            st.markdown("- **Por posição:** " + " · ".join(f"{k} {v['r']} (n={v['n']})" for k, v in fam.items()))
         st.markdown(f"- **Jogadores sem minutos em ‘Melhores da temporada’:** {val.get('sem_minutos_no_ranking', '—')} "
-                    f"(deve ser 0) · **reservas (< 35% dos minutos):** {val.get('reservas_no_ranking_temporada', '—')} (deve ser 0)")
+                    f"(deve ser 0) · **abaixo da regra (< 35% dos minutos):** {val.get('reservas_no_ranking_temporada', '—')} "
+                    f"(deve ser 0) · limítrofes 35–40%: {val.get('limitrofes_35_40_no_ranking', '—')} (aceitos pela regra)")
         st.markdown(f"- **Média do desempenho por cobertura de dados:** {val.get('media_por_cobertura', {})} — se a "
                     "competição com mais estatísticas tivesse vantagem, a média da ‘completa’ ficaria bem acima.")
         st.caption(f"Gerado em {res.get('gerado', '—')} com {res.get('jogos', '—')} jogos em {res.get('segundos', '—')} s. "

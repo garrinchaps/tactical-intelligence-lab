@@ -585,14 +585,31 @@ def validate(games: pd.DataFrame, ev: pd.DataFrame) -> Dict[str, Any]:
         cnt = g.groupby(["core", "comp"]).size()
         half = half[cnt.reindex(half.index).fillna(0) >= 10] if len(half) else half
         if len(half) >= 20:
-            out["estabilidade_turnos"] = round(float(half[0].rank().corr(half[1].rank())), 3)
+            r = float(half[0].rank().corr(half[1].rank()))
+            out["estabilidade_turnos"] = round(r, 3)
             out["estabilidade_n"] = int(len(half))
+            # rodada 28t (TIL-020): escala e leitura. r = correlação de postos (Spearman, −1 a 1) entre a nota média nos
+            # jogos ímpares e nos pares do mesmo jogador (≥ 10 jogos). Spearman-Brown estima a confiabilidade da
+            # temporada inteira (o dobro de jogos): 2r/(1+r).
+            out["estabilidade_temporada_inteira"] = round(2 * r / (1 + r), 3) if r > -1 else None
+            out["estabilidade_leitura"] = ("alta" if r >= .7 else "moderada" if r >= .4 else "baixa")
+            if "role" in g:
+                rr = g[g["role"].astype(str) != ""]
+                fam = _group_mode(rr, ["core", "comp"], "role").map(lambda x: FAMILY_OF.get(x, ""))
+                per = {}
+                for f_, idx in half.groupby(fam.reindex(half.index).fillna("")).groups.items():
+                    sub = half.loc[idx]
+                    if f_ and len(sub) >= 20:
+                        per[f_] = {"r": round(float(sub[0].rank().corr(sub[1].rank())), 3), "n": int(len(sub))}
+                out["estabilidade_por_familia"] = per
     if not ev.empty:
         zero = ev[(ev["minutes"] <= 0) & ev["temporada"].notna()]
         out["sem_minutos_no_ranking"] = int(len(zero))
         both = ev.dropna(subset=["temporada"])
-        res = both[both["min_share"] < .4]
-        out["reservas_no_ranking_temporada"] = int(len(res))
+        # rodada 28t (TIL-020): a regra do ranking da temporada é ≥ 35% dos minutos; antes contava < 40% e chamava de
+        # "reservas" 434 jogadores que a regra aceita (35–40%). Agora: violações reais × limítrofes, separados.
+        out["reservas_no_ranking_temporada"] = int((both["min_share"] < .35).sum())
+        out["limitrofes_35_40_no_ranking"] = int(((both["min_share"] >= .35) & (both["min_share"] < .4)).sum())
         cov = ev.groupby(pd.cut(ev["n_metrics"], [-1, 8, 16, 99], labels=["básica", "média", "completa"]),
                          observed=False)["desempenho_90"].mean()
         out["media_por_cobertura"] = {str(k): (None if pd.isna(v) else round(float(v), 1)) for k, v in cov.items()}
