@@ -73,7 +73,8 @@ def mechanisms(me: str, rival: str, mine: Dict[str, Any], theirs: Dict[str, Any]
     ev, st = [], 0.0
     r_pos = _rel(pd_.get("posse_pct"), ref.get("posse_pct"))
     if r_pos is not None and r_pos >= .08:
-        ev.append(f"{dn} fica com a bola ({_f(pd_.get('posse_pct'), 0)}% × {_f(ref.get('posse_pct'), 0)}% das competições)")
+        ev.append(f"{dn} fica com a bola ({_f(pd_.get('posse_pct'), 0)}% de posse média nos {nd} jogos com estatísticas × "
+                  f"{_f(ref.get('posse_pct'), 0)}% da média dos times nas mesmas competições)")
         st += r_pos
     r_xgc = _rel(pd_.get("xg_contra"), ref.get("xg"))
     if r_xgc is not None and r_xgc >= .1:
@@ -100,7 +101,7 @@ def mechanisms(me: str, rival: str, mine: Dict[str, Any], theirs: Dict[str, Any]
     # 2) bloco baixo: o defensor abre mão da bola e marca atrás → ataque posicional, entrada da área, cutback
     ev, st = [], 0.0
     if r_pos is not None and r_pos <= -.08:
-        ev.append(f"{dn} abre mão da bola ({_f(pd_.get('posse_pct'), 0)}% de posse)")
+        ev.append(f"{dn} abre mão da bola ({_f(pd_.get('posse_pct'), 0)}% de posse média nos {nd} jogos com estatísticas)")
         st += -r_pos
     r_ppda = _rel(pd_.get("ppda_aprox"), ref.get("ppda_aprox"))
     if r_ppda is not None and r_ppda >= .12:
