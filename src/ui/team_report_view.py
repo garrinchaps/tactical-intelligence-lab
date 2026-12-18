@@ -66,8 +66,19 @@ def _youth_star(names: Sequence[str]) -> Optional[Dict[str, Any]]:
     return {"nome": r["nome"], "valor": f"{int(r['idade'])} anos · potencial {int(pot.max())}"}
 
 
-@st.cache_data(show_spinner=False, ttl=6 * 3600, max_entries=32, persist="disk")
-def _league_roster(names: tuple, version: str) -> pd.DataFrame:
+ROSTER_TTL_S = 6 * 3600
+
+
+def ttl_bucket(seconds: int = ROSTER_TTL_S, now: float = None) -> int:
+    """Rodada 28t (TIL-014): cache em disco do Streamlit IGNORA o `ttl` — a validade entra na chave: a janela muda a cada
+    `seconds` e o elenco é relido (transferência, lesão nova). `version` já muda quando chegam dados do time."""
+    import time
+
+    return int((time.time() if now is None else now) // max(int(seconds), 1))
+
+
+@st.cache_data(show_spinner=False, max_entries=32, persist="disk")
+def _league_roster(names: tuple, version: str, bucket: int = 0) -> pd.DataFrame:
     from src.analytics import team_report as TR
     from src.ui.context import get_service
 
@@ -126,6 +137,11 @@ def render(team: str, names: Sequence[str], version: str, key: str, my_team: str
             inj = ro[ro["lesao"].fillna("").astype(str) != ""]
             fm.panel("Lesões e suspensões", fm.RED, f"{len(inj)} no elenco atual (FotMob/ESPN)")
             fm.icon_list([("🩹", f"{r.get('name') or r.get('nome')} — {r['lesao']}") for _, r in inj.head(8).iterrows()], "con")
+            if "lesao_estado" in ro:          # rodada 28t (TIL-008): previsão vencida aparece à parte, como dúvida
+                old = ro[ro["lesao_estado"] == "vencida"]
+                if len(old):
+                    fm.icon_list([("⏳", f"{r.get('name') or r.get('nome')} — {r['lesao_nota']}") for _, r in old.head(8).iterrows()],
+                                 "neutral", "Informação de lesão vencida (não conta como desfalque)")
         if rk:
             fm.panel(f"Estatísticas da equipe · {rk.get('competicao')} {rk.get('temporada')}", fm.BLUE)
             fm.rank_list([("🏆", "Posição na tabela", f"{rk['posicao']}º de {rk['times']} · {rk['pontos']} pontos em {rk['jogos']} jogos"),
@@ -134,7 +150,7 @@ def render(team: str, names: Sequence[str], version: str, key: str, my_team: str
     ro = d.get("elenco")
     u = S.cached_universe()
     liga = _league_of(names)
-    lr = _league_roster(tuple(names), version)
+    lr = _league_roster(tuple(names), version, ttl_bucket())
     facts = TR.squad_facts(ro if isinstance(ro, pd.DataFrame) else pd.DataFrame(), u, liga, lr)
     if facts:
         fm.panel("Factos do elenco atual", fm.CYAN, f"média da liga: {liga}" if liga else "")
