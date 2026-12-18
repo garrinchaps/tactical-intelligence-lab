@@ -48,8 +48,12 @@ def test_existing_small_database_with_tables_is_not_overwritten(monkeypatch, tmp
     monkeypatch.delenv(fetch_db.DB_REPLACE_ENV, raising=False)
     monkeypatch.setenv("HF_TOKEN", "not-used")
 
-    with pytest.raises(RuntimeError, match="Nenhum dado foi substituído"):
-        fetch_db.ensure_database()
+    # rodada 28q: o banco do usuário é usado como está (antes: erro que derrubava o app) e nada é baixado
+    def _no_network(*a, **k):
+        raise AssertionError("não pode baixar nada")
+
+    monkeypatch.setattr(fetch_db, "_backup_existing_database", _no_network)
+    assert fetch_db.ensure_database() == str(database)
 
     assert database.read_bytes() == before
     with sqlite3.connect(database) as connection:

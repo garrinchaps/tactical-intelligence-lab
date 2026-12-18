@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.001+ testes verdes na rodada 28p).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.006 testes verdes na rodada 28q).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1679,6 +1679,17 @@ Rodada 28p (18/12/2026, 1.001+ testes verdes) — o que a Mesa pediu e ainda nã
 - ✅ Documentos: STATUS_DA_MIGRACAO reescrito (Streamlit é a referência, React é casca), COBERTURA.md e
   PLANO_PUBLICACAO.md marcados como fotografia/histórico (canônico: PUBLICAR_SITE.md), CHEGAR_EM_CASA.md com versão curta.
 - Não feito: aba própria para a base na Escalação; paridade do React; RLS do Supabase (só o dono).
+
+Rodada 28q (18/12/2026, 1.006 testes verdes) — auditoria crítica rodando o app de verdade (navegador em cada tela):
+- ✅ App inteiro caía com erro cru quando o banco existia pequeno (`fetch_db.ensure_database`): agora usa o banco como
+  está (nada é baixado nem trocado) e, se mesmo assim não der, a tela explica o que rodar (`context.get_service`).
+- ✅ Link colado à mão sem o "v" (`/jogo?match_id=…`, `/time?name=…`) abria a tela vazia — `nav.sync_url` completa.
+- ✅ Nome do time em português também no cabeçalho do jogo e na linha dos pênaltis (era "France" × placar "França").
+- ✅ Painel de fontes: fonte com partidas na base e sem registro de sincronização = "📦 dados na base" (não "nunca").
+- ✅ Assistente: "qual foi o xG de cada time?" (posse, escanteios, faltas, amarelos, chutes no gol, grandes chances)
+  responde o número pedido na 1ª linha (`themes.direct_team_metrics`), antes da comparação geral.
+- Conferido sem erro: Buscar, Escalação, Scout, Rankings, Comparar, jogo (todas as seções e lados), time, jogador,
+  competição, Dados, Bastidores e 7 perguntas no Assistente (0 exceções). Base de dev pequena: Scout/Escalação sem dados.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

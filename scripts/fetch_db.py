@@ -127,12 +127,14 @@ def ensure_database(
                 ) from exc
 
             if tables and not allow_replace:
-                raise RuntimeError(
-                    f"Banco SQLite existente em {target} possui {len(tables)} tabela(s), "
-                    "mas é menor que o limite de reconhecimento automático. "
-                    f"Nenhum dado foi substituído. Faça backup e defina {DB_REPLACE_ENV}=1 "
-                    "somente se a substituição remota for intencional."
+                # rodada 28q: antes isto levantava erro e o APP INTEIRO caía com um rastro técnico (instalação nova,
+                # base de demonstração, base pequena de teste). Banco íntegro com tabelas é do usuário: usa como está,
+                # sem baixar nem substituir nada. Trocar pela base remota continua exigindo o pedido explícito.
+                print(
+                    f"Banco SQLite existente em {target} ({len(tables)} tabela(s)) usado como está. "
+                    f"Nenhum dado foi substituído; para trocar pela base remota, faça backup e defina {DB_REPLACE_ENV}=1."
                 )
+                return str(target)
 
             if tables and allow_replace:
                 backup_path = _backup_existing_database(target)

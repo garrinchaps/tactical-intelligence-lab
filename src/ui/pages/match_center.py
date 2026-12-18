@@ -58,6 +58,7 @@ def render_events(ctx: MatchContext) -> None:
     aer_o = BenchmarkDiscrepancyEngine.extract_aerial_and_crossing_stats(df, opp)
     m = ctx.bundle.meta or {}
     from src.metrics.match_facts import goal_line, goals, shootout
+    from src.ui.names import pt as _pt                 # rodada 28q: "France" no meio de "França" no mesmo placar
 
     from src.ui.context import match_goals
 
@@ -70,7 +71,7 @@ def render_events(ctx: MatchContext) -> None:
                f"{m.get('round_name', '') or ''} · {m.get('match_date', '')}",
                home_goals=[goal_line(g) for g in gl if g["equipe"] == team],
                away_goals=[goal_line(g) for g in gl if g["equipe"] == opp],
-               extra_line=("Pênaltis: " + " x ".join(f"{t} {v}" for t, v in pen.items())) if pen else "")
+               extra_line=("Pênaltis: " + " x ".join(f"{_pt(t)} {v}" for t, v in pen.items())) if pen else "")
 
     st.markdown("##### Indicadores-chave")
     from src.ui.glossary import what_is
