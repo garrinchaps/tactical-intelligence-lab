@@ -649,6 +649,8 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
     """Rodada 25b: placares mais prováveis (estilo Sofascore), vitória/empate/derrota e classificação/título."""
     import plotly.graph_objects as go
 
+    from src.analytics import score_probs as SP
+
     home_is_me = f is None or str(f["home"]) in my_names
     home, away = (team, rival) if home_is_me else (rival, team)
     hn, an = (my_names, rv_names) if home_is_me else (rv_names, my_names)
@@ -660,7 +662,7 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
         kind = st.selectbox("Tipo de jogo", list(kinds), format_func=kinds.get, key=f"{w}_kind_{team}",
                             help="Em mata-mata o empate vai para prorrogação/pênaltis; no jogo de volta o placar da ida "
                                  "(achado na base) entra na conta; na final a classificação é o título.")
-        r = _predict_cached(home, away, tuple(hn), tuple(an), comp, kick, kind, version)
+        r = _predict_cached(home, away, tuple(hn), tuple(an), comp, kick, kind, f"{version}|r28t")
         if not r.get("ok"):
             st.caption(f"Sem probabilidades: {r.get('motivo')}.")
             return
@@ -706,6 +708,16 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
                    "Dixon-Coles para placares baixos. Base: " + " · ".join(
                        f"{k}: {v.get('jogos', 0)} jogos, ≈{v.get('jogos_efetivos', v.get('jogos', 0))} efetivos ({v.get('com_xg', 0)} com xG)" for k, v in bs.items()) +
                    ". Não considera desfalques nem a escalação do dia.")
+        if xg.get("entre_niveis"):
+            st.caption("⚠️ Os dois times não têm competição em comum nos jogos da base: a força de cada um foi medida "
+                       "contra adversários de níveis diferentes. A diferença foi puxada pela metade para a média — "
+                       "trate como palpite largo, não como favoritismo medido.")
+        bt = SP.BACKTEST
+        st.caption(f"Como o modelo se saiu em jogos passados (teste fora da amostra, {bt['jogos']} jogos de 6 ligas, "
+                   f"dez/2026): erro de Brier {bt['brier_1x2']:.3f} contra {bt['brier_ingenuo']:.3f} de quem chuta "
+                   f"sempre as frequências médias (menor = melhor); só {bt['previsoes_70']} previsões passaram de 70% "
+                   f"e acertaram {100 * bt['acerto_70']:.0f}% — amostra pequena. Mede times da MESMA liga; entre "
+                   "níveis diferentes não foi testado.")
 
 
 def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None:

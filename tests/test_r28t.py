@@ -218,3 +218,128 @@ def test_til013_moda_vetorizada_igual_a_mode():
     fast = _group_mode(df, ["k"], "v")
     slow = df.groupby("k")["v"].agg(lambda x: x.mode().iat[0])
     assert fast.sort_index().tolist() == slow.sort_index().tolist()
+
+
+# ---------------------------------------------------------------- TIL-020 — estabilidade explicada e contagem certa
+def test_til020_reservas_pela_regra_de_35_e_estabilidade_explicada():
+    from src.scout.evaluation import validate
+
+    rng = np.random.default_rng(3)
+    rows = []
+    for p in range(40):
+        skill = rng.normal(6.8, .5)
+        for i in range(14):
+            rows.append({"core": f"p{p}", "comp": "L", "day": f"2026-{1 + i // 28:02d}-{1 + i % 28:02d}", "minutes": 90,
+                         "rating": skill + rng.normal(0, .3), "role": "ST" if p % 2 else "CB"})
+    ev = pd.DataFrame({"minutes": [900, 1000, 1200], "temporada": [70, 71, 72], "min_share": [.30, .37, .8],
+                       "n_metrics": [10, 10, 10], "desempenho_90": [60, 61, 62]})
+    v = validate(pd.DataFrame(rows), ev)
+    assert v["reservas_no_ranking_temporada"] == 1 and v["limitrofes_35_40_no_ranking"] == 1
+    assert v["estabilidade_leitura"] in ("alta", "moderada", "baixa")
+    assert v["estabilidade_temporada_inteira"] >= v["estabilidade_turnos"]
+    assert set(v["estabilidade_por_familia"]) == {"ST", "CB"}
+
+
+def test_til018_metricas_do_classificador_explicadas():
+    from src.intelligence.lab_ai.intent_nn import METRICS_GLOSSARY
+
+    assert "não é generalização" in METRICS_GLOSSARY["acerto_validacao"]
+    assert "generalização" in METRICS_GLOSSARY["acerto_banco"]
+    assert "campeã antiga continua em uso" in METRICS_GLOSSARY["promovida"]
+    src = (ROOT / "src" / "ui" / "pages" / "intent_view.py").read_text(encoding="utf-8")
+    assert "só entra em uso se acertar mais a prova real" not in src
+
+
+# ---------------------------------------------------------------- fadiga: carga e recuperação (camada separada)
+@pytest.mark.parametrize("dates,mins,role,level", [
+    (["2026-12-16", "2026-12-14", "2026-12-11"], [90, 90, 90], "CM", "alta"),          # 270 min em 7 dias
+    (["2026-12-16", "2026-12-14"], [90, 25], "ST", "alta"),                            # 2 jogos em 7 dias, 2 de descanso
+    (["2026-12-14", "2026-12-07"], [90, 90], "CB", "normal"),
+    (["2026-12-16"], [90], "LB", "média"),                                             # 90 min e 2 dias de descanso
+    (["2026-12-15", "2026-12-12"], [None, None], "CM", "sem dado de minutos"),         # fonte sem minutos ≠ zero
+])
+def test_carga_por_minutos_e_descanso(dates, mins, role, level):
+    from src.squad.load import player_load
+
+    g = pd.DataFrame({"data": dates, "minutos": mins})
+    r = player_load(g, "2026-12-18", role)
+    assert r["nivel"] == level, r
+
+
+def test_carga_nao_muda_a_qualidade_e_explica():
+    from src.squad.load import player_load
+    from src.squad.matchday import reasons
+
+    r = player_load(pd.DataFrame({"data": ["2026-12-16", "2026-12-14", "2026-12-11"], "minutos": [90, 90, 90]}),
+                    "2026-12-18", "CM")
+    assert "270 min em 7 dias" in r["porque"] and "não mede distância" in r["premissa"]
+    row = {"nome": "X", "carga": r["nivel"], "carga_porque": r["porque"], "posicoes": {}}
+    txt = " ".join(reasons(row, "CM", pd.DataFrame(), 10))
+    assert "carga alta" in txt and "não mede lesão" in txt
+
+
+# ---------------------------------------------------------------- TIL-001 (tabela do painel do clube com 32–34 jogos)
+def _league_catalog(n_sources=5):
+    teams = [f"Clube {chr(65 + i)}" for i in range(20)]
+    rows, mid = [], 1
+    day0 = pd.Timestamp("2026-01-28")
+    rot = teams[1:]
+    rounds = []
+    for r in range(19):  # método do círculo: cada time joga 1 vez por rodada
+        cur = [teams[0]] + rot
+        rounds.append([(cur[i], cur[19 - i]) for i in range(10)])
+        rot = rot[-1:] + rot[:-1]
+    rounds += [[(a, h) for h, a in rd] for rd in rounds]  # returno
+    for k, rd in enumerate(rounds):
+        date = (day0 + pd.Timedelta(days=7 * k)).date().isoformat()
+        for j, (h, a) in enumerate(rd):
+            for s in range(n_sources):
+                rows.append({"match_id": mid, "home_team_name": h, "away_team_name": a, "home_score": (k + j) % 4,
+                             "away_score": (k * 3 + j) % 3, "match_date": date,
+                             "competition_name": "Brasileirão Série A", "season_name": "2026",
+                             "data_level": "RESULT", "source": f"fonte{s}"})
+                mid += 1
+    return pd.DataFrame(rows), teams
+
+
+def test_til001_tabela_do_clube_tem_38_jogos_com_varias_fontes(monkeypatch):
+    from src.analytics import team_report as TR
+
+    cat, teams = _league_catalog()
+    assert len(cat) == 1900
+
+    class DB:
+        def stable_version(self):
+            return 1
+
+        def catalog_memo(self, v):
+            return cat
+    r = TR.team_ranks(DB(), [teams[0]])
+    t = r["tabela"]
+    assert len(t) == 20
+    assert set(t["J"]) == {38}, t[["time", "J"]].to_string()
+    assert r["jogos"] == 38
+
+
+# ---------------------------------------------------------------- TIL-010 (gols esperados inflados entre níveis)
+def test_til010_forca_entre_niveis_diferentes_e_puxada_para_a_media():
+    from src.analytics import score_probs as SP
+
+    forte = {"jogos": 40, "jogos_efetivos": 15, "ataque": 2.5, "defesa": .9, "competicoes": ["Brasileirão Série A"]}
+    fraco = {"jogos": 40, "jogos_efetivos": 15, "ataque": .9, "defesa": 2.4, "competicoes": ["Mineiro Módulo II"]}
+    mesmo = dict(fraco, competicoes=["Brasileirão Série A"])
+    sem = SP.expected_goals(forte, mesmo)
+    entre = SP.expected_goals(forte, fraco)
+    assert sem["entre_niveis"] is False and entre["entre_niveis"] is True
+    assert sem["mandante"] > 4          # o caso do 4,48: mesma conta, níveis tratados como iguais
+    assert entre["mandante"] < 3.2       # metade do desvio de cada força
+    assert entre["mandante"] > entre["visitante"]   # o favorito continua favorito
+    p = SP.outcome(SP.score_matrix(entre["mandante"], entre["visitante"]))
+    assert max(p.values()) < .8
+
+
+def test_til010_backtest_documentado_e_melhor_que_o_ingenuo():
+    from src.analytics import score_probs as SP
+
+    b = SP.BACKTEST
+    assert b["brier_1x2"] < b["brier_ingenuo"] and b["logloss"] < b["logloss_ingenuo"]

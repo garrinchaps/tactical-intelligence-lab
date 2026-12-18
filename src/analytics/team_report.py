@@ -336,7 +336,9 @@ def team_ranks(db, names: Sequence[str], comp: Optional[str] = None, season: Opt
     ck, sk = comp_key(comp), season_key(season)
     sub = cat[cat["home_score"].notna() & (cat["competition_name"].map(comp_key) == ck)]
     hs = harmonize_seasons(sub).values
-    m = sub[(hs == sk) | (sub["season_name"].map(season_key).values == sk)].sort_values("match_date", ascending=False).head(1500)
+    # rodada 28t (TIL-001): SEM corte de linhas antes de juntar as fontes — o ".head(1500)" daqui cortava as cópias
+    # mais antigas (Brasileirão 2026 = 1.787 linhas de 5 fontes) e as primeiras rodadas sumiam: 32–34 jogos na tabela
+    m = sub[(hs == sk) | (sub["season_name"].map(season_key).values == sk)].sort_values("match_date", ascending=False)
     m = unify_names(m)
     if comp_format(comp) == "liga":
         m = league_dedupe(m)
