@@ -585,3 +585,31 @@ def test_site_workflows_publish_only_on_manual_dispatch():
     assert re.search(r"(?m)^\s+environment:\s*site\s*$", t)
     # rodada 27y: SHA opcional (vazio = ponta da main), sempre conferido (40 caracteres e pertence à main)
     assert "[0-9a-f]{40}" in t and "merge-base --is-ancestor" in t and "rev-parse origin/main" in t
+
+
+def test_r28s_live_swap_only_when_idle_and_keeps_old_file(tmp_path, monkeypatch, hf):
+    """Rodada 28s: site sempre acordado → a versão nova entra AO VIVO quando ninguém usa o site; o arquivo antigo
+    fica no disco (consulta antiga ainda lendo) e só sai no próximo início."""
+    import os
+    import time as _t
+
+    from src.data_hub import activity
+
+    BN = _site_env(tmp_path, monkeypatch)
+    _db(tmp_path / "full.db")
+    _publish_with_artifacts(tmp_path, hf, {"data/processed/evaluations.parquet": b"PAR1v1"})
+    BN.ensure_site(force_check=True)
+    old_db = BN._pointer_db()
+    _t.sleep(1.1)
+    (tmp_path / "full.db").unlink()
+    _db(tmp_path / "full.db", n=6)
+    _publish_with_artifacts(tmp_path, hf, {"data/processed/evaluations.parquet": b"PAR1v2"})
+    BN.ensure_site(force_check=True, live=True)
+    monkeypatch.setattr(activity, "ui_active", lambda *a, **k: True)
+    assert BN.live_promote() is None and BN._pointer_db() == old_db          # alguém usando: não troca
+    monkeypatch.setattr(activity, "ui_active", lambda *a, **k: False)
+    assert "atualizada" in BN.live_promote()
+    new_db = BN._pointer_db()
+    assert new_db != old_db and os.environ["TACTICAL_DB_PATH"] == str(new_db) and old_db.exists()
+    assert (tmp_path / "data/processed/evaluations.parquet").read_bytes() == b"PAR1v2"
+    assert BN.live_promote() is None                                         # nada mais pendente

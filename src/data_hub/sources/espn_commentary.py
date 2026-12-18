@@ -305,7 +305,7 @@ def save_shots(conn, match_id: int, shots: List[Dict[str, Any]]) -> int:
     return len(shots)
 
 
-def repair_names(conn, since: Optional[str] = None) -> Dict[str, int]:
+def repair_names(conn, since: Optional[str] = None, commit_every: int = 0, pause=None) -> Dict[str, int]:
     """Rodada 28r: junta, no banco, a linha criada pela narração com nome por extenso à linha da escalação do mesmo
     atleta (candidato único no mesmo time — `player_resolver`); o que já existe na linha da escalação não muda. Os
     chutes da narração ganham o mesmo nome. Idempotente; linha sem candidato único fica como está."""
@@ -323,7 +323,11 @@ def repair_names(conn, since: Optional[str] = None) -> Dict[str, int]:
         "AND l.player_name = p.player_name)", params).fetchall()
     out = {"linhas": 0, "chutes": 0}
     cache: Dict[Tuple[int, str], Any] = {}
-    for mid, team, name, js in rows:
+    for i, (mid, team, name, js) in enumerate(rows, 1):
+        if commit_every and i % commit_every == 0:       # rodada 28s: grava aos poucos (não prende a trava de escrita)
+            conn.commit()
+            if pause:
+                pause()
         key = (mid, team)
         if key not in cache:
             names = [r[0] for r in conn.execute("SELECT player_name FROM match_lineups WHERE match_id = ? AND "

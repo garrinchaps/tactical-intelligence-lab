@@ -74,11 +74,13 @@ def match_end(detail: Any) -> int:
 
 
 def fill_from_timeline(conn, match_ids: Optional[Iterable[int]] = None, source: str = "espn",
-                       since: Optional[str] = None) -> Dict[str, int]:
+                       since: Optional[str] = None, commit_every: int = 0, pause=None) -> Dict[str, int]:
     """Completa `match_player_stats.minutes` que estão VAZIOS usando a escalação + a linha do tempo já gravadas.
 
     Só mexe em linhas sem minutos de jogos da fonte pedida que tenham escalação; nunca troca um minuto já gravado.
-    Idempotente: na segunda vez não há linha vazia para completar."""
+    Idempotente: na segunda vez não há linha vazia para completar.
+    Rodada 28s: `commit_every` grava a cada N jogos (a trava de escrita do SQLite não fica presa minutos — a tela e as
+    outras gravações seguem) e `pause()` é chamada entre os lotes (o processo de fundo espera a tela ficar parada)."""
     params: list = [source]
     where = ""
     if match_ids is not None:
@@ -95,7 +97,11 @@ def fill_from_timeline(conn, match_ids: Optional[Iterable[int]] = None, source: 
         f"WHERE p.minutes IS NULL AND m.data_source = ?{where} "
         "AND EXISTS (SELECT 1 FROM match_lineups l WHERE l.match_id = p.match_id)", params)]
     filled = 0
-    for mid in todo:
+    for i, mid in enumerate(todo, 1):
+        if commit_every and i % commit_every == 0:
+            conn.commit()
+            if pause:
+                pause()
         lu = conn.execute("SELECT team_name, player_name, is_starter FROM match_lineups WHERE match_id = ?",
                           (mid,)).fetchall()
         tl = conn.execute("SELECT minute, extra_minute, player_name, related_player, event_type, detail "
@@ -143,7 +149,8 @@ def repair_all(db=None) -> Dict[str, int]:
 
     db = db or DataHubDB()
     with db.connect() as conn:
-        out = {**{f"nomes_{k}": v for k, v in NARR.repair_names(conn).items()}, **fill_from_timeline(conn)}
+        out = {**{f"nomes_{k}": v for k, v in NARR.repair_names(conn, commit_every=2000).items()},
+               **fill_from_timeline(conn, commit_every=300)}
         conn.commit()
     return out
 
