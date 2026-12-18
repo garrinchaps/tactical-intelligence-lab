@@ -3,8 +3,11 @@ name: Full regression and project audit
 on:
   push:
     branches:
+      - main
       - codex/**
-      - claude/gifted-knuth-q93cbz
+      - claude/**
+      - chatgpt/**
+      - ai-team/**
   pull_request:
     branches:
       - codex/fotmob-depth-routing
@@ -27,10 +30,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
@@ -52,3 +55,27 @@ jobs:
 
       - name: Run complete automated test suite
         run: python -m pytest -q --tb=short
+
+  web-build:
+    name: Build web (React / TypeScript / Vite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install locked web dependencies
+        run: npm ci
+
+      - name: Compile and build web application
+        run: npm run build
