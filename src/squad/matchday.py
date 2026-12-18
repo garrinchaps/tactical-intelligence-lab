@@ -231,7 +231,8 @@ def suspensions(db, last_match_id: Optional[int], team_names: Sequence[str],
 
 
 def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional[pd.DataFrame] = None,
-                 season_games: int = 40, target_competition: Optional[str] = None) -> Dict[str, Any]:
+                 season_games: int = 40, target_competition: Optional[str] = None,
+                 ref_day: Optional[str] = None) -> Dict[str, Any]:
     """
     Tabela por jogador com conceitos SEPARADOS (v36, avaliação 2.0):
       qualidade (0–10)  = temporada: fatia de jogos como titular + gols/assistências por jogo (+ valor de mercado, só
@@ -399,6 +400,15 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
         f.append(round(10 * (0.6 * r.titular_ult5 / G5 + 0.4 * min(ga5 / 0.5, 1.0)), 1))
     df["qualidade"], df["fase"], df["nota_base"] = q, f, base
     df["nota"] = (df["qualidade"] * 10).round()                  # compatibilidade com as telas antigas (0–100)
+    # rodada 28t — carga e recuperação: camada SEPARADA (não muda qualidade, fase nem chance de começar)
+    try:
+        from src.squad.load import team_loads
+
+        loads = team_loads(db, team_names, ref_day or date.today().isoformat(), dict(zip(df["nome"], df["papel"])), canon)
+    except Exception:
+        loads = {}
+    df["carga"] = [(loads.get(n) or {}).get("nivel", "sem dado") for n in df["nome"]]
+    df["carga_porque"] = [(loads.get(n) or {}).get("porque", "sem jogos recentes na base") for n in df["nome"]]
     forms = Counter(lu.drop_duplicates("match_id").head(3)["formation"].dropna()) if not lu.empty else Counter()
     newest = pd.to_datetime(lu["data"], errors="coerce").max() if not lu.empty else None
     stale = None if newest is None or pd.isna(newest) else int((pd.Timestamp(date.today()) - newest).days)
@@ -621,6 +631,9 @@ def reasons(row: Dict[str, Any], slot_role: str, bench: pd.DataFrame, n_games: i
             out.append(f"{_rpt(slot_role)} em {share}% das vezes que começou jogando")
     elif row.get("papel") and row["papel"] != slot_role:
         out.append(f"adaptado: costuma jogar de {_rpt(row['papel'])}")
+    if row.get("carga") in ("alta", "média"):
+        out.append(f"🔋 carga {row['carga']}: {row.get('carga_porque', '')} — prontidão para o próximo jogo pede atenção "
+                   "(estimativa por minutos e descanso; não mede lesão)")
     if row.get("gols") or row.get("assistencias"):
         out.append(f"{row.get('gols', 0)} gol(s) e {row.get('assistencias', 0)} assistência(s) nos jogos da janela com "
                    "números por jogador")
