@@ -276,7 +276,7 @@ def _baselines_loop(db) -> None:
 
 
 REPAIRS_PATH = Path("data/processed/reparos_feitos.json")
-REPAIRS = ("espn_unidades_r28i", "espn_tiro_de_meta_r28o")
+REPAIRS = ("espn_unidades_r28i", "espn_tiro_de_meta_r28o", "espn_minutos_sumula_r28r")
 
 
 def run_repairs(db, path: Path = REPAIRS_PATH) -> Dict[str, Any]:
@@ -304,6 +304,21 @@ def run_repairs(db, path: Path = REPAIRS_PATH) -> Dict[str, Any]:
 
                 with db.connect() as conn:
                     res = CORE.repair_goal_kicks(conn)
+                    conn.commit()
+            elif name == "espn_minutos_sumula_r28r":
+                from src.data_hub import minutes as MIN
+
+                from src.data_hub.sources import espn_commentary as NARR
+
+                import sqlite3 as _sq
+
+                with db.connect() as conn:
+                    try:
+                        res = {**NARR.repair_names(conn), **MIN.fill_from_timeline(conn)}
+                    except _sq.OperationalError as exc:      # base sem as tabelas de escalação/linha do tempo
+                        if "no such" not in str(exc):
+                            raise
+                        res = {"linhas": 0, "obs": "base sem escalações/linha do tempo"}
                     conn.commit()
             else:
                 continue

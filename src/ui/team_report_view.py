@@ -216,11 +216,15 @@ def render_dashboard(team: str, names: Sequence[str], version: str, key: str) ->
             fm.rank_list([("🏆", "Posição", f"{rk['posicao']}º de {rk['times']} · {rk['pontos']} pts"),
                           ("⚽", "Gols marcados", f"{rk['gols_pro']} — {rk['gols_pro_rank']}"),
                           ("🧱", "Gols sofridos", f"{rk['gols_contra']} — {rk['gols_contra_rank']}")])
-        fm.panel("Dados dos jogadores", fm.CYAN)
+        # rodada 28r: diz de onde saem os números (antes "Melhor marcador: 4 gols" parecia a temporada inteira
+        # quando só 21 de 38 jogos tinham números por jogador)
+        fm.panel("Dados dos jogadores", fm.CYAN,
+                 f"{pl.get('recorte', '')} · {pl.get('jogos', 0)} jogo(s) com números por jogador" if pl else "")
         lead = [("⚽", "Melhor marcador", pl.get("melhor_marcador")), ("⭐", "Melhor nota média", pl.get("melhor_nota")),
                 ("🅰️", "Mais assistências", pl.get("mais_assistencias")), ("🔗", "Mais passes certos", pl.get("mais_passes_pct")),
                 ("🏅", "Mais vezes melhor do time", pl.get("mais_melhor_em_campo"))]
-        fm.rank_list([(ic, t, f"{x['nome']} · {x['valor']}") for ic, t, x in lead if x])
+        fm.rank_list([(ic, t, f"{x['nome']} · {x['valor']}" + (f" em {x['jogos']} jogo(s)" if x.get('jogos') else ""))
+                      for ic, t, x in lead if x])
     hist = rk.get("historico_posicao") or []
     if len(hist) >= 3:
         h = pd.DataFrame(hist)

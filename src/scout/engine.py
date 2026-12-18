@@ -798,6 +798,15 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     # rodada 19: registro sem posição (FotMob só marca o goleiro nos números por jogador) não vota na posição
     _pos = raw["position"].fillna("").astype(str).str.strip()
     _pos = _pos[~_pos.isin(["", "SUB", "Sub", "sub", "?"])]
+    # rodada 28r: códigos da ESPN (CM-L, CF-R, CD, SW, e "F" = a vaga 9) viram o papel certo antes da votação — antes
+    # ficavam sem papel e quem só tinha esses códigos SUMIA do Scout (Alan Patrick, Arthur Cabral, Carlos Vinícius…)
+    if len(_pos) and "match_id" in raw:
+        from src.squad.positions import classify
+
+        _src = raw.loc[_pos.index, "match_id"].map(
+            lambda m: "espn" if pd.notna(m) and 500_000_000 <= int(m) < 2_000_000_000 else "")
+        _pos = pd.Series([(classify(p, s)[0] if s == "espn" and classify(p, s)[1] else p)
+                          for p, s in zip(_pos, _src)], index=_pos.index)
     positions = (_pos.groupby(raw.loc[_pos.index, "_pid"], sort=False).agg(lambda v: v.mode().iloc[0])
                  if len(_pos) else pd.Series(dtype=str))
 
@@ -934,14 +943,14 @@ def attach_espn_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
     """Rodada 28n — quem continua SEM nascimento/país depois do elenco da FotMob (fechada em 12/2026) recebe o do
     elenco publicado pela ESPN (`espn_rosters`: nascimento e cidadania), pelo MESMO nome no MESMO clube e só quando o
     casamento é único. Nada é inventado: sem casamento, a lacuna continua lacuna."""
-    for c in ("nascimento_fm", "nacionalidade_fm"):
+    for c in ("nascimento_fm", "nacionalidade_fm", "posicao_fm"):
         if c not in hist:
             hist[c] = None
     try:
         with db.connect() as conn:
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'espn_rosters'").fetchone():
                 return hist
-            er = pd.read_sql_query("SELECT name, team, birth, citizenship, fetched_at FROM espn_rosters", conn)
+            er = pd.read_sql_query("SELECT name, team, birth, citizenship, position, fetched_at FROM espn_rosters", conn)
     except Exception:                                       # noqa: BLE001
         return hist
     if er.empty:
@@ -960,6 +969,15 @@ def attach_espn_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
             val = k[miss].map(er[src_col])
             val = val.where(val.astype(str).str.strip().ne("") & val.notna(), None)
             hist.loc[miss, dst] = val.values
+    # rodada 28r: quem só entrou do banco tem "SUB" em todas as escalações e ficava SEM posição — fora do Scout
+    # (na base de teste, 128 de 499 atletas: Alan Patrick, Arthur Cabral, Carlos Vinícius…). A posição do elenco
+    # da ESPN (G/D/M/F: só o setor) entra quando os jogos não dão nenhuma.
+    obs = hist.get("posicao_observada", pd.Series("", index=hist.index)).map(_safe_str)
+    miss = obs.eq("") & (hist["posicao_fm"].isna() | hist["posicao_fm"].astype(str).str.strip().isin(["", "None", "nan"]))
+    if miss.any():
+        val = k[miss].map(er["position"])
+        val = val.where(val.astype(str).str.strip().isin(["G", "D", "M", "F"]), None)
+        hist.loc[miss, "posicao_fm"] = val.values
     return hist
 
 
@@ -1168,9 +1186,10 @@ def build_market_universe(tm_players: Optional[pd.DataFrame], history: Optional[
         history_frame["core"] = history_frame["core"].map(_safe_str)
         history_frame = history_frame[history_frame["core"] != ""].drop_duplicates("core", keep="last")
         history_columns = [col for col in history_frame.columns if col != "core"]
-        for col in history_columns:
-            if col not in p:
-                p[col] = None
+        _missing = [col for col in history_columns if col not in p]
+        if _missing:  # um bloco só (antes coluna a coluna: aviso de DataFrame fragmentado)
+            p = pd.concat([p, pd.DataFrame({c: [None] * len(p) for c in _missing}, index=p.index)], axis=1)
+        p = p.copy()
 
     # rodada 24: cada linha do cadastro só recebe o histórico de UMA pessoa e só quando a identidade confere —
     # mesmo nome + (clube, nascimento, posição de goleiro × linha, nacionalidade). Homônimo vira perfil próprio.

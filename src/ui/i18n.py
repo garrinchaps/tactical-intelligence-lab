@@ -104,7 +104,7 @@ T: Dict[str, tuple] = {
     "Valores": ("Values", "Valores"), "Totais": ("Totals", "Totales"), "Por 90 minutos": ("Per 90 minutes", "Por 90 minutos"),
     "Ordenar por": ("Sort by", "Ordenar por"),
     "Os 11 em campo num minuto": ("The 11 on the pitch at a given minute", "Los 11 en el campo en un minuto"),
-    "Minuto do recorte": ("Minute", "Minuto"), "👤 Jogadores": ("👤 Players", "👤 Jugadores"),
+    "Minuto do recorte": ("Minute", "Minuto"),
     "Equipe em foco": ("Team in focus", "Equipo en foco"),
     "🏅 Nota (0–10)": ("🏅 Rating (0–10)", "🏅 Nota (0–10)"),
     # estados comuns
