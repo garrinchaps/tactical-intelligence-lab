@@ -55,6 +55,9 @@ def source_health(db, now: Optional[datetime] = None) -> pd.DataFrame:
             status = "🧪 exemplos internos (fora das análises reais)"
         elif s in CLOSED_SOURCES:
             status = CLOSED_SOURCES[s]
+        elif last is None and int(lv.loc[lv["source"].map(parent_source) == s, "n"].sum()) > 0:
+            # rodada 28q: base com partidas gravadas por cópia/pacote (sem registro de sincronização) não é "nunca"
+            status = "📦 dados na base (sem registro de sincronização)"
         elif last is None:
             status = "— nunca sincronizada"
         elif st == "DESATIVADA":
