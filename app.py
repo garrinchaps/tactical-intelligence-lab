@@ -323,13 +323,13 @@ def main() -> None:
     page = st.navigation(MAIN + list(VIEWS.values()) + BACKSTAGE, position="hidden")
     from src.ui import gate                              # rodada 18: link público pede senha; no PC entra direto
 
-    try:                                                 # rodada 28s: o servidor começa a baixar a base já ao acordar
+    gate.require()                                       # visitantes não autenticados não podem disparar download/preparo da base privada
+    try:                                                 # rodada 28s: prepara a base somente após autenticação autorizada
         from src.tools.baixar_nucleo import prefetch
 
         prefetch()
     except Exception:
         pass
-    gate.require()                                       # depois do menu: o visitante cai na tela que pediu
     try:                                                 # rodada 22: servidor na nuvem baixa a base núcleo na 1ª vez
         from src.tools.baixar_nucleo import first_run_gate  # rodada 27p: só DEPOIS do login (visitante não dispara)
 
