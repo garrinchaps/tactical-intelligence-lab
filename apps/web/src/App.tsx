@@ -132,19 +132,22 @@ export function App() {
       </section>
       <section className="panel fuzzy-panel">
         <div className="panel-heading">
-          <div><span className="eyebrow">EXPLICABILIDADE</span><h3>Indicadores fuzzy</h3></div>
-          <span className="count">Mamdani · Sugeno</span>
+          <div><span className="eyebrow">EXPLICABILIDADE · DEMONSTRAÇÃO</span><h3>Cenários fuzzy ilustrativos</h3></div>
+          <span className="count">Entradas fixas · não vinculadas a uma partida</span>
         </div>
+        <p className="muted">Estes resultados demonstram o funcionamento do modelo com parâmetros fixos. Não representam a avaliação de um jogador nem a pressão de uma partida selecionada.</p>
         <div className="fuzzy-grid">
           <article className="fuzzy-card">
-            <span className="eyebrow">RATING DE JOGADOR</span>
-            <strong>{playerRating ? `${playerRating.score.toFixed(1)} / 100` : "–"}</strong>
+            <span className="eyebrow">EXEMPLO FIXO · RATING FUZZY</span>
+            <strong>{playerRating ? `Exemplo: ${playerRating.score.toFixed(1)} / 100` : "–"}</strong>
+            <p>Entradas ilustrativas: intensidade defensiva 75; precisão de passe 85.</p>
             <p>{playerRating?.explanation ?? "Aguardando API…"}</p>
             <small>{playerRating?.activated_rules.length ?? 0} regras ativadas</small>
           </article>
           <article className="fuzzy-card">
-            <span className="eyebrow">PRESSÃO TERRITORIAL</span>
-            <strong>{pressure ? `${pressure.pressure_index.toFixed(1)} / 100` : "–"}</strong>
+            <span className="eyebrow">EXEMPLO FIXO · PRESSÃO TERRITORIAL</span>
+            <strong>{pressure ? `Exemplo: ${pressure.pressure_index.toFixed(1)} / 100` : "–"}</strong>
+            <p>Entradas ilustrativas: posse 65%; entradas territoriais 70; finalizações 50; minuto 45.</p>
             <p>{pressure?.explanation ?? "Aguardando API…"}</p>
             <small>{pressure ? `${Object.keys(pressure.rule_weights).length} pesos de regras` : ""}</small>
           </article>
