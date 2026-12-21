@@ -53,6 +53,9 @@ def player_load(games: pd.DataFrame, ref_day: Any, role: str = "") -> Dict[str, 
         else:
             break
     why = [f"{m7:.0f} min em 7 dias ({j7} jogo(s))", f"{m14:.0f} min em 14 dias", f"{rest} dia(s) de descanso"]
+    gaps = int(mins[g["_d"] >= ref - pd.Timedelta(days=14)].isna().sum())
+    if gaps:                                 # r28u: fonte parcial não vira descanso — é dito
+        why.append(f"{gaps} jogo(s) em 14 dias sem minutos na fonte (contados como 0: a carga pode ser maior)")
     if streak >= 2:
         why.append(f"{streak} jogos seguidos com 75+ min")
     if m7 >= HIGH_7D or (j7 >= 2 and rest < 3) or (streak >= 4 and rest < 4):
@@ -67,7 +70,7 @@ def player_load(games: pd.DataFrame, ref_day: Any, role: str = "") -> Dict[str, 
     elif str(role).upper() in RUNNERS and lvl != "normal":
         note = "posição de muita corrida: a carga pesa mais"
     return {"nivel": lvl, "min_7d": round(m7), "min_14d": round(m14), "jogos_7d": j7, "descanso_dias": rest,
-            "sequencia_75": streak, "porque": " · ".join(why) + (f" ({note})" if note else ""),
+            "sequencia_75": streak, "jogos_sem_minutos": gaps, "porque": " · ".join(why) + (f" ({note})" if note else ""),
             "premissa": "regra de minutos e descanso (não mede distância, sprints nem lesão)"}
 
 
@@ -95,3 +98,22 @@ def team_loads(db, team_names: Sequence[str], ref_day: Any, roles: Optional[Dict
     d["_day"] = pd.to_datetime(d["data"], errors="coerce").dt.normalize()
     d = d.sort_values("minutos", ascending=False, na_position="last").drop_duplicates(["jogador", "_day"])
     return {p: player_load(grp, ref, (roles or {}).get(p, "")) for p, grp in d.groupby("jogador")}
+
+
+LEVEL_ORDER = {"alta": 0, "média": 1, "normal": 2, "sem dado de minutos": 3, "sem dado": 4}
+LEVEL_ICON = {"alta": "🔴", "média": "🟠", "normal": "🟢", "sem dado de minutos": "⚪", "sem dado": "⚪"}
+LIMITS = ("Prontidão pelos MINUTOS e dias de descanso nos jogos da base. Não mede distância, sprints, GPS, sono, "
+          "esforço percebido nem lesão — não é diagnóstico médico nem previsão de lesão, e não mexe na nota, na chance "
+          "de começar nem nas probabilidades do jogo.")
+
+
+def load_rows(players: pd.DataFrame, only: Optional[Sequence[str]] = None) -> pd.DataFrame:
+    """Rodada 28u (TIL-FUT-049/SQUAD-062): tabela de prontidão para a tela — carga, ícone e porquê de cada atleta,
+    da mais alta para a sem dado. `only`: limita aos nomes (ex.: o XI provável)."""
+    if players is None or players.empty or "carga" not in players:
+        return pd.DataFrame(columns=["Jogador", "Carga", "Por quê"])
+    d = players if only is None else players[players["nome"].isin(list(only))]
+    d = d.assign(_o=d["carga"].map(lambda x: LEVEL_ORDER.get(str(x), 5))).sort_values(["_o", "nome"])
+    return pd.DataFrame({"Jogador": d["nome"].values,
+                         "Carga": [f"{LEVEL_ICON.get(str(c), '⚪')} {c}" for c in d["carga"]],
+                         "Por quê": d.get("carga_porque", pd.Series([""] * len(d))).fillna("").values})

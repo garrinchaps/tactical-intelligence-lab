@@ -627,6 +627,31 @@ def _teams_with_lineups(days: int = 400) -> List[str]:
     return [r[0] for r in rows if r[0]]
 
 
+def _xi_names(xi) -> list:
+    try:
+        return [str(p.get("jogador")) for p in (xi or []) if isinstance(p, dict) and p.get("jogador")]
+    except Exception:                              # noqa: BLE001
+        return []
+
+
+def _load_panel(mine, theirs, team, rival, xm, xr) -> None:
+    """Rodada 28u (TIL-FUT-049): carga e recuperação de quem deve começar, lado a lado — camada à parte."""
+    from src.squad import load as L
+
+    with st.expander("🔋 Carga e recuperação (minutos e descanso)", expanded=False):
+        st.caption(L.LIMITS)
+        c1, c2 = st.columns(2)
+        for col, df, name, xi in ((c1, mine, team, xm), (c2, theirs, rival, xr)):
+            with col:
+                names = _xi_names(xi)
+                t = L.load_rows(df, names or None)
+                st.markdown(f"**{name}** — " + ("XI provável" if names else "elenco"))
+                if t.empty:
+                    st.caption("Sem minutos por jogador nos jogos recentes da base.")
+                else:
+                    st.dataframe(t, hide_index=True, width="stretch")
+
+
 def _grouped(rows, field: str) -> str:
     """Rodada 10: 'Motivo: nome1, nome2…' em vez de repetir a mesma frase para cada atleta."""
     from collections import OrderedDict
@@ -638,11 +663,12 @@ def _grouped(rows, field: str) -> str:
 
 
 @st.cache_data(show_spinner=False, max_entries=64, persist="disk")
-def _predict_cached(home, away, home_names, away_names, comp, kickoff, kind, version):
+def _predict_cached(home, away, home_names, away_names, comp, kickoff, kind, version, neutral=False):
     from src.analytics import score_probs as SP
     from src.ui.context import get_service
 
-    return SP.predict(get_service().db, home, away, list(home_names), list(away_names), comp, kickoff, kind)
+    return SP.predict(get_service().db, home, away, list(home_names), list(away_names), comp, kickoff, kind,
+                      neutral=bool(neutral))
 
 
 def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
@@ -662,7 +688,10 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
         kind = st.selectbox("Tipo de jogo", list(kinds), format_func=kinds.get, key=f"{w}_kind_{team}",
                             help="Em mata-mata o empate vai para prorrogação/pênaltis; no jogo de volta o placar da ida "
                                  "(achado na base) entra na conta; na final a classificação é o título.")
-        r = _predict_cached(home, away, tuple(hn), tuple(an), comp, kick, kind, f"{version}|r28t")
+        neutral = st.checkbox("Campo neutro (sem vantagem de mando)", value=kind == "final", key=f"{w}_neutral_{team}_{kind}",
+                              help="Finais em jogo único e jogos em outro país normalmente não têm mandante de verdade. "
+                                   "A base não diz se o estádio é neutro: confira e marque aqui.")
+        r = _predict_cached(home, away, tuple(hn), tuple(an), comp, kick, kind, f"{version}|r28u", neutral)
         if not r.get("ok"):
             st.caption(f"Sem probabilidades: {r.get('motivo')}.")
             return
@@ -678,7 +707,9 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
         c[0].metric(f"Vitória {home}", f"{ph}%")
         c[1].metric("Empate", f"{pe}%")
         c[2].metric(f"Vitória {away}", f"{pa}%")
-        st.caption("Resultado nos 90 minutos (sem prorrogação). Estimativa para o jogo que ainda vai acontecer.")
+        st.caption("**Previsão-base** (sem desfalques nem escalação do dia) · resultado nos 90 minutos, sem prorrogação · "
+                   f"{r.get('modelo', SP.MODEL_VERSION)} · dados até hoje · "
+                   + ("campo neutro (sem vantagem de mando)." if r.get("neutro") else f"{home} com o mando (+10%)."))
         if r.get("classificacao"):
             cl = r["classificacao"]
             word = "título" if r.get("titulo") else "classificação"
@@ -687,6 +718,9 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
                         f"**{100 * cl['visitante']:.0f}%** — {100 * cl['prorrogacao_ou_penaltis']:.0f}% de ir para "
                         "prorrogação/pênaltis" + (f" · ida em {ida['data']}: {home} {ida['gols_mandante_hoje']} x "
                                                    f"{ida['gols_visitante_hoje']} {away}" if ida else ""))
+            st.caption("Empate no fim vai para a prorrogação (1/3 dos gols esperados) e os pênaltis entram como 50% × 50% — "
+                       "isso é PREMISSA, não medida (a base não tem cobradores e goleiros de pênalti)."
+                       + ("" if ida or r.get("tipo") != "volta" else " Jogo de ida não encontrado na base: conta como 0 x 0."))
         m = np.array(r["matriz"])[:6, :6]
         fig = go.Figure(go.Heatmap(z=100 * m, x=[str(j) for j in range(6)], y=[str(i) for i in range(6)],
                                    colorscale=[[0, "#0B1120"], [.5, "#1D4ED8"], [1, "#22D3EE"]], showscale=False,
@@ -702,6 +736,9 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
                               f"**{100 * p['prob']:.1f}%**" for p in r["placares"][:6]))
         b.caption(f"Gols esperados: {home} {xg['mandante']:.2f} × {xg['visitante']:.2f} {away} · mais de 2,5 gols "
                   f"{100 * r['over_2_5']:.0f}% · ambos marcam {100 * r['ambos_marcam']:.0f}%")
+        if (r.get("massa_fora") or 0) > .005:
+            st.caption(f"Placares com 8+ gols de um lado (≈{100 * r['massa_fora']:.1f}%) ficam fora da matriz 0–7 e foram "
+                       "redistribuídos entre os placares mostrados.")
         bs = r.get("base") or {}
         st.caption("ESTIMATIVA: força de cada time nos últimos 40 jogos com estatísticas, os mais recentes pesando mais (o 12º vale metade) — 70% gols esperados + 30% gols, "
                    "puxada para a média com poucos jogos), mando de campo ±10%, placares por Poisson com correção de "
@@ -934,6 +971,7 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
                     st.markdown(f"**Dúvidas ({len(dv)}):** " + _grouped(dv.itertuples(), "duvida"))
                 st.markdown("**Por que cada jogador do rival deve começar**")
                 _xi_cards(xr, "#EF4444", rival)
+            _load_panel(a["jogadores"], b["jogadores"], team, rival, xm, xr)
     with tabs[2]:
         if tabs[2].open is not False:          # rodada 27e: só a aba aberta é montada
             k1, k2 = st.columns(2)
