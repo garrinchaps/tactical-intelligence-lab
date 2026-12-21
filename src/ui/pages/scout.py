@@ -893,6 +893,7 @@ def _dossier(player, roster):
             "rating_ajustada":"Nota ajustada","_opponent_level":"Nível adversário (0–100)",
             "_opponent_adjustment":"Ajuste por adversário"}).head(15))
     realism, fit, syn = _d(player.get("realismo")), _d(player.get("compatibilidade")), _d(player.get("sinergia"))
+    _score_breakdown(player)
     st.markdown("**Motivo da indicação**")
     st.write(player.get("motivo_principal") or "Encaixe com uma necessidade detectada no elenco.")
     st.markdown(f"**Realismo:** {realism.get('score','—')}% · {realism.get('rotulo','sem estimativa')} · "
@@ -910,6 +911,22 @@ def _dossier(player, roster):
     for x in syn.get("companheiros", []):
         st.write(f"• **{x['nome']}** — {_role(x['papel'])}: {x['motivo']}")
     st.caption(syn.get("limite", "A sinergia é uma aproximação por posição e estatísticas; não é tracking."))
+
+
+def _score_breakdown(player) -> None:
+    """Rodada 28u (TIL-SCOUT-058): de onde vem a nota da indicação, pedaço por pedaço."""
+    parts = player.get("score_partes")
+    if not isinstance(parts, dict) or not parts:
+        return
+    with st.expander(f"🧮 Como a nota da indicação ({player.get('score_scout', '—')}) foi feita", expanded=False):
+        rows = [{"Parte": E.SCOUT_LABELS.get(k, k), "Valor (0–100)": round(v.get("valor", 0)),
+                 "Peso": f"{100 * v.get('peso', 0):.0f}%", "Pontos": round(v.get("contribuicao", 0), 1),
+                 "Dado": "⚠️ sem dado — valor neutro" if v.get("imputado") else "medido"} for k, v in parts.items()]
+        comparison_table(pd.DataFrame(rows))
+        st.caption("A nota da indicação mistura o jogador (qualidade) com a chance de o negócio sair (viabilidade, que "
+                   "usa valor de mercado e verba) e com o elenco. Não é o overall. Os pesos são regra do laboratório, "
+                   "ainda sem validação fora da amostra." + (" Sem overall: além do valor neutro, −8 pontos."
+                                                              if (parts.get("qualidade") or {}).get("imputado") else ""))
 
 
 def _traits_short(player):
