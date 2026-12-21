@@ -27,6 +27,35 @@ def _fmt(n) -> str:
     return f"{int(n):,}".replace(",", ".")
 
 
+def overview_kpis(cat: pd.DataFrame, with_events: int) -> list:
+    """Rodada 28u (TIL-DATA-037): cada número do topo de Dados & Fontes tem o SEU registro de proveniência — antes os
+    cinco cartões mostravam o mesmo registro (valor = total do catálogo). O cartão composto "boxscore / placar" virou
+    dois. Devolve [(rótulo, valor mostrado, ProvenanceRecord)]."""
+    by = cat["data_level"].value_counts() if not cat.empty else pd.Series(dtype=int)
+    src, conn, lic = "banco SQLite local (database/tactical_lab.db)", "MatchDatabase", "conforme cada fonte"
+    n_ev, n_box, n_res = int(by.get(DataLevel.EVENTS, 0)), int(by.get(DataLevel.BOXSCORE, 0)), int(by.get(DataLevel.RESULT, 0))
+    dates = cat["match_date"][cat["match_date"].astype(str).str.len() >= 8] if not cat.empty else pd.Series(dtype=str)
+    last = str(dates.max()) if not dates.empty else None
+
+    def rec(key, label, value, method, inputs):
+        return ProvenanceRecord(key, label, value, src, conn, lic, "DERIVED", method, inputs=inputs)
+    return [
+        ("partidas no catálogo", _fmt(len(cat)), rec("db_partidas", "Partidas no catálogo", int(len(cat)),
+         "contagem de linhas do catálogo (tabela matches, todas as fontes e níveis, inclusive só placar)", ["matches"])),
+        ("com eventos oficiais", _fmt(n_ev), rec("db_eventos_nivel", "Partidas no nível EVENTS", n_ev,
+         "partidas do catálogo com data_level = EVENTS (a fonte publica lances; podem ainda não ter sido baixados)",
+         ["matches.data_level"])),
+        ("eventos já baixados (partidas)", _fmt(with_events), rec("db_eventos_baixados", "Partidas com lances gravados",
+         int(with_events), "COUNT(DISTINCT match_id) na tabela events (lances já gravados no banco)", ["events.match_id"])),
+        ("com estatísticas (boxscore)", _fmt(n_box), rec("db_boxscore", "Partidas no nível BOXSCORE", n_box,
+         "partidas do catálogo com data_level = BOXSCORE (estatísticas do jogo, sem lances)", ["matches.data_level"])),
+        ("só placar", _fmt(n_res), rec("db_placar", "Partidas no nível RESULT", n_res,
+         "partidas do catálogo com data_level = RESULT (só o placar)", ["matches.data_level"])),
+        ("jogo mais recente", last or "—", rec("db_ultimo_jogo", "Data do jogo mais recente", last,
+         "maior match_date do catálogo entre datas completas (AAAA-MM-DD)", ["matches.match_date"])),
+    ]
+
+
 def _overview(reg: ProvenanceRegistry) -> None:
     svc = get_service()
     from src.ui.context import cached_catalog
@@ -34,21 +63,10 @@ def _overview(reg: ProvenanceRegistry) -> None:
     cat = cached_catalog(include_score_only=True)       # aqui a base inteira, inclusive só placar
     with svc.db.connect() as conn:
         with_events = conn.execute("SELECT COUNT(DISTINCT match_id) FROM events").fetchone()[0]
-    by = cat["data_level"].value_counts() if not cat.empty else pd.Series(dtype=int)
-    p = reg.register(ProvenanceRecord("db", "Base local", len(cat), "banco SQLite local (database/tactical_lab.db)",
-                                      "MatchDatabase", "conforme cada fonte", "DERIVED", "contagem de linhas do catálogo"))
-    c = st.columns(5)
-    with c[0]:
-        kpi("partidas no catálogo", _fmt(len(cat)), p)
-    with c[1]:
-        kpi("com eventos oficiais", _fmt(by.get(DataLevel.EVENTS, 0)), p)
-    with c[2]:
-        kpi("eventos já baixados (partidas)", _fmt(with_events), p)
-    with c[3]:
-        kpi("boxscore / placar", f"{_fmt(by.get(DataLevel.BOXSCORE, 0))} / {_fmt(by.get(DataLevel.RESULT, 0))}", p)
-    with c[4]:
-        dates = cat["match_date"][cat["match_date"].astype(str).str.len() >= 8] if not cat.empty else pd.Series(dtype=str)
-        kpi("jogo mais recente", str(dates.max()) if not dates.empty else "—", p)
+    c = st.columns(3) + st.columns(3)
+    for col, (label, shown, rec) in zip(c, overview_kpis(cat, with_events)):
+        with col:
+            kpi(label, shown, reg.register(rec))
     if len(cat) < 500:
         note("Base pequena", "Clique em “Sincronizar agora” para trazer o catálogo completo do StatsBomb e da Wyscout.")
 
