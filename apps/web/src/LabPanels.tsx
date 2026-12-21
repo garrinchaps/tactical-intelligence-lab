@@ -103,15 +103,15 @@ export function GeneticPanel() {
   return (
     <section className="panel">
       <div className="panel-heading">
-        <div><span className="eyebrow">COMPUTAÇÃO EVOLUCIONÁRIA</span><h3>Escalação por algoritmo genético</h3></div>
-        <span className="count">elenco de EXEMPLO · no app usa o elenco real</span>
+        <div><span className="eyebrow">COMPUTAÇÃO EVOLUCIONÁRIA · DEMONSTRAÇÃO</span><h3>Simulação de escalação com elenco fictício</h3></div>
+        <span className="count">Elenco e observações sintéticos</span>
       </div>
-      <p className="muted">Aptidão = Σ nota × encaixe + bônus por explorar cada fraqueza do rival. Comparado com o melhor XI do algoritmo húngaro.</p>
-      <button onClick={() => void run()}>🧬 Rodar 150 gerações</button>
+      <p className="muted">Demonstração isolada do algoritmo: jogadores, notas e fragilidades do adversário são fictícios e fixos. O resultado não representa um clube, elenco, Scout ou partida real e não deve ser usado como recomendação de escalação.</p>
+      <button onClick={() => void run()}>🧬 Simular exemplo · 150 gerações</button>
       {error && <p className="error">{error}</p>}
       {res && (
         <div className="lab-answer">
-          <p><strong>Aptidão:</strong> {res.aptidao} (melhor XI húngaro: {res.aptidao_base}, ganho {res.ganho >= 0 ? "+" : ""}{res.ganho})</p>
+          <p><strong>Resultado ilustrativo (dados fictícios) — aptidão:</strong> {res.aptidao} (melhor XI húngaro: {res.aptidao_base}, ganho {res.ganho >= 0 ? "+" : ""}{res.ganho})</p>
           {res.mudancas.map(([papel, de, para], i) => <p className="md-li" key={i}>• {papel}: sai {de}, entra <strong>{para}</strong></p>)}
           <div className="ga-grid">{res.xi.map((s) => (
             <div key={s.vaga} className="ga-slot"><small>{s.papel_pt}</small><strong>{s.jogador}</strong><small>encaixe {s.encaixe} · bônus {s.bonus}</small></div>
