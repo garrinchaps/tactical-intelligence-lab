@@ -3145,10 +3145,12 @@ def normalize_vote_counts(value: Any) -> Tuple[int, int]:
 
 
 def apply_votes(ranked: pd.DataFrame, votes: Dict[str, Tuple[int, int]], col: str = "score_scout") -> pd.DataFrame:
-    """Cada 👍 líquido vale +3 no índice da sugestão (teto ±9) — ajusta a ordem sem apagar ninguém.
+    """Rodada 29: 👍/👎 são NOTA HUMANA SEPARADA — ficam registrados e exibidos (`votos_scout`, `nota_humana`,
+    origem: você), mas NÃO mudam a nota da indicação, a qualidade, o potencial nem a posição na lista.
 
-    A coluna votos_scout é sempre materializada como um par de inteiros, mesmo quando não há
-    feedback ainda. Isso impede que valores antigos/escalares sobrevivam na coluna.
+    Antes (rodada 20 → 28v) cada 👍 líquido somava +3 no índice (teto ±9) e reordenava a lista; o dono pediu
+    likes/dislikes fora da nota. A coluna votos_scout continua sempre um par de inteiros (valores legados/escalares
+    são normalizados). A ordem é a da nota (`col`), estável, igual com ou sem votos.
     """
     if ranked is None or ranked.empty:
         return ranked
@@ -3158,22 +3160,11 @@ def apply_votes(ranked: pd.DataFrame, votes: Dict[str, Tuple[int, int]], col: st
     vote_map = votes if isinstance(votes, dict) else {}
     pairs = [normalize_vote_counts(vote_map.get(str(key), (0, 0))) for key in core.tolist()]
     r["votos_scout"] = pd.Series(pairs, index=r.index, dtype=object)
-
-    if not vote_map or col not in r:
+    r["nota_humana"] = [f"👍 {u} · 👎 {d} (nota humana separada, origem: você — não muda a nota nem a ordem)"
+                        if (u or d) else "" for u, d in pairs]
+    if col not in r:
         return r
-
-    net = pd.Series([up - down for up, down in pairs], index=r.index, dtype=float)
-    bonus = (3 * net).clip(-9, 9)
-    # revisão 28v: sem nota continua sem nota (NaN + voto = NaN) — antes virava 0 + voto e ganhava nota inventada
-    r[col] = pd.to_numeric(r[col], errors="coerce") + bonus
-    # rodada 28v (TIL-SCOUT-078): o voto também é um ajuste da nota — fica registrado para a conta fechar
-    if col == "score_scout" and "score_ajustes" in r:
-        r["score_ajustes"] = [
-            (list(a) if isinstance(a, list) else []) + ([{"regra": "votos", "valor": float(b),
-                                                          "razao": f"👍/👎 do clube ({int(n):+d} líquido × 3, teto ±9)"}]
-                                                        if b else [])
-            for a, b, n in zip(r["score_ajustes"], bonus, net)]
-    return r.sort_values(col, ascending=False, na_position="last")
+    return r.sort_values(col, ascending=False, na_position="last", kind="stable")
 
 
 def record_rejection(db, club: str, player: str, role: str, reason: str, score: Optional[float] = None) -> None:

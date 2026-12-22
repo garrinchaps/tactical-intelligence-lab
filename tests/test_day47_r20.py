@@ -126,12 +126,13 @@ def test_overall_unknown_stays_unknown(tmp_path, monkeypatch):
     assert pd.isna(out.loc[0, "qualidade"])                             # sem dado = sem nota (nunca zero)
 
 
-def test_votes_reorder_without_removing():
+def test_votes_do_not_reorder_nor_remove():
+    """Rodada 29: o voto virou nota humana separada — não reordena (antes 👍 líquido = +3 no índice)."""
     from src.scout import engine as E
 
     r = pd.DataFrame({"nome": ["A", "B"], "_core": ["a", "b"], "score_scout": [70.0, 68.0]})
     out = E.apply_votes(r, {"b": (2, 0), "a": (0, 1)})
-    assert out["nome"].tolist() == ["B", "A"] and len(out) == 2
+    assert out["nome"].tolist() == ["A", "B"] and len(out) == 2
 
 
 def test_canonical_clubs_one_name():
