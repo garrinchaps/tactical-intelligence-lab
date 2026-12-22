@@ -23,6 +23,8 @@ import numpy as np
 import pandas as pd
 
 MAX_GOALS = 7
+MODEL_VERSION = "Poisson + Dixon-Coles · r28u"
+PENALTY_PREMISE = .5    # disputa de pênaltis 50% × 50%: PREMISSA (sem dado de cobradores e goleiros), não medida
 RHO = -0.08          # correção de Dixon-Coles (valor típico da literatura)
 HOME_ADV = 1.10
 CROSS_LEVEL_KEEP = .5   # r28t: sem competição em comum, metade do desvio de cada força
@@ -44,6 +46,14 @@ def score_matrix(lh: float, la: float, rho: float = RHO, n: int = MAX_GOALS) -> 
     for (i, j), t in tau.items():
         m[i, j] *= max(t, 0.0)
     return m / m.sum()
+
+
+def omitted_mass(lh: float, la: float, n: int = MAX_GOALS) -> float:
+    """Rodada 28u (TIL-FUT-047): probabilidade dos placares com MAIS de `n` gols de um lado — a matriz 0..n é
+    normalizada, então essa massa é redistribuída; a tela avisa quando ela não é desprezível."""
+    ph = sum(_pois(lh, i) for i in range(n + 1))
+    pa = sum(_pois(la, j) for j in range(n + 1))
+    return float(max(0.0, 1.0 - ph * pa))
 
 
 def outcome(m: np.ndarray) -> Dict[str, float]:
@@ -106,22 +116,26 @@ def first_leg(db, home_names: Sequence[str], away_names: Sequence[str], competit
     """Jogo de ida: mesmo confronto (mando invertido), mesma competição, até `days` dias antes."""
     if not competition or not kickoff:
         return None
+    from src.data_hub.comp_names import comp_key
+
     since = (pd.to_datetime(kickoff[:10]) - pd.Timedelta(days=days)).date().isoformat()
     ph, pa = ",".join("?" * len(home_names)), ",".join("?" * len(away_names))
     try:
-        with db.connect() as conn:
+        with db.connect() as conn:          # r28u: competição pela chave canônica ("UEFA Champions League" = "Champions League")
             r = pd.read_sql_query(
-                f"SELECT match_date, home_team_name, away_team_name, home_score, away_score FROM matches "
-                f"WHERE home_team_name IN ({pa}) AND away_team_name IN ({ph}) AND competition_name = ? "
-                f"AND match_date >= ? AND match_date < ? AND home_score IS NOT NULL ORDER BY match_date DESC LIMIT 1",
-                conn, params=[*away_names, *home_names, competition, since, kickoff[:10]])
+                f"SELECT match_date, home_team_name, away_team_name, home_score, away_score, competition_name FROM matches "
+                f"WHERE home_team_name IN ({pa}) AND away_team_name IN ({ph}) "
+                f"AND match_date >= ? AND match_date < ? AND home_score IS NOT NULL ORDER BY match_date DESC LIMIT 20",
+                conn, params=[*away_names, *home_names, since, kickoff[:10]])
     except Exception:
         return None
+    k = comp_key(competition)
+    r = r[r["competition_name"].map(comp_key) == k] if not r.empty else r
     if r.empty:
         return None
     x = r.iloc[0]
     # placar da ida do ponto de vista do mandante de HOJE (que foi visitante na ida)
-    return {"data": str(x["match_date"])[:10], "gols_mandante_hoje": int(x["away_score"]),
+    return {"data": str(x["match_date"])[:10], "competicao": str(x["competition_name"]), "gols_mandante_hoje": int(x["away_score"]),
             "gols_visitante_hoje": int(x["home_score"])}
 
 
@@ -139,8 +153,8 @@ def advance(m: np.ndarray, lh: float, la: float, agg_home: int = 0) -> Dict[str,
             else:
                 p_tie += m[i, j]
     et = outcome(score_matrix(lh / 3, la / 3, rho=0.0, n=5))
-    p_home += p_tie * (et["mandante"] + .5 * et["empate"])
-    p_away += p_tie * (et["visitante"] + .5 * et["empate"])
+    p_home += p_tie * (et["mandante"] + PENALTY_PREMISE * et["empate"])
+    p_away += p_tie * (et["visitante"] + (1 - PENALTY_PREMISE) * et["empate"])
     return {"mandante": p_home, "visitante": p_away, "prorrogacao_ou_penaltis": p_tie}
 
 
@@ -166,7 +180,8 @@ def predict(db, home: str, away: str, home_names: Sequence[str], away_names: Seq
     out = {"ok": True, "gols_esperados": xg, "resultado": res, "placares": top, "matriz": m.tolist(), "tipo": kind,
            "mais_provavel": top[0]["placar"], "over_2_5": float(sum(m[i, j] for i in range(m.shape[0])
                                                                     for j in range(m.shape[1]) if i + j >= 3)),
-           "ambos_marcam": float(m[1:, 1:].sum()), "base": {home: hs, away: as_}}
+           "ambos_marcam": float(m[1:, 1:].sum()), "base": {home: hs, away: as_}, "neutro": bool(neutral),
+           "massa_fora": omitted_mass(xg["mandante"], xg["visitante"]), "modelo": MODEL_VERSION}
     if kind in ("unico", "volta", "final"):
         leg = first_leg(db, home_names, away_names, competition, kickoff) if kind == "volta" else None
         agg = (leg["gols_mandante_hoje"] - leg["gols_visitante_hoje"]) if leg else 0
