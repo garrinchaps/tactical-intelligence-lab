@@ -93,6 +93,11 @@ def test_api_lab_ask_uses_the_app_brain(tmp_path, monkeypatch):
 
     monkeypatch.setattr(brain, "respond", fake)
     monkeypatch.setenv("TIL_API_FONTES", "todas")      # partida FotMob: só no modo privado do dono (GUARD-LICENSE-007)
+    # rodada 28v (TIL-SEC-089): modo "todas" exige autenticação configurada e login de dono/analista
+    import apps.api.main as api_main
+
+    monkeypatch.setenv("SUPABASE_URL", "https://exemplo.invalid")
+    monkeypatch.setattr(api_main, "current_user", lambda cred: {"id": "dono", "email": None, "role": "admin"})
     r = TestClient(create_app(db)).post("/api/v1/ai/lab/ask", json={"match_id": 1, "question": "quem venceu?"})
     assert r.status_code == 200 and seen["q"] == "quem venceu?"
     assert r.json()["engine"] == "lab_brain:resultado" and r.json()["markdown"].startswith("A venceu")
@@ -376,9 +381,12 @@ def test_g005_api_headers_only_from_trusted_peer():
     assert client_key(req("127.0.0.1", **{"cf-connecting-ip": "1.1.1.1"}), "desconhecido", loop) == "127.0.0.1"
 
 
-def _g005_app(tmp_path, calls):
+def _g005_app(tmp_path, calls, monkeypatch):
+    from apps.api import policy
     from apps.api.main import create_app
 
+    # rodada 28v (TIL-SEC-089): rota sem decisão é recusada — a rota de eco do teste ganha uma decisão só aqui
+    monkeypatch.setitem(policy.ROUTE_POLICY, ("POST", "/__eco"), "PUBLICA_CALCULO")
     app = create_app(tmp_path / "missing.db")
 
     @app.post("/__eco")
@@ -390,13 +398,13 @@ def _g005_app(tmp_path, calls):
     return app
 
 
-def test_g005_chunked_body_is_limited_and_handler_never_runs(tmp_path):
+def test_g005_chunked_body_is_limited_and_handler_never_runs(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from apps.api.main import MAX_BODY_BYTES
 
     calls: list = []
-    c = TestClient(_g005_app(tmp_path, calls))
+    c = TestClient(_g005_app(tmp_path, calls, monkeypatch))
 
     def chunks(total, size=4096):
         data = b"x" * total
@@ -432,9 +440,9 @@ def _g005_asgi(app, headers, messages):
     return sent
 
 
-def test_g005_invalid_or_excessive_content_length_and_disconnect(tmp_path):
+def test_g005_invalid_or_excessive_content_length_and_disconnect(tmp_path, monkeypatch):
     calls: list = []
-    app = _g005_app(tmp_path, calls)
+    app = _g005_app(tmp_path, calls, monkeypatch)
     for cl in (b"abc", b"-5", b"999999999"):
         sent = _g005_asgi(app, [(b"content-length", cl)], [{"type": "http.request", "body": b"{}", "more_body": False}])
         assert sent[0]["status"] == 413

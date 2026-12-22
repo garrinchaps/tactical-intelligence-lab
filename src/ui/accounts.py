@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
@@ -76,25 +77,65 @@ def _invite_ok(code: str) -> bool:
                                hashlib.sha256(exp.strip().encode()).digest())
 
 
-def create_account(nome: str, email: str, senha: str, convite: str = "", path: Optional[Path] = None) -> str:
-    """'' se criou; senão a mensagem do problema (em português, sem revelar nada sensível)."""
+SIGNUP_GENERIC = "Não foi possível criar a conta com esses dados. Se você já tem conta, use Entrar."
+LOG = logging.getLogger("til.contas")
+
+
+def _create(nome: str, email: str, senha: str, convite: str = "", path: Optional[Path] = None) -> tuple:
+    """(código do motivo, mensagem). '' na mensagem = criada. O código vai para o registro; a mensagem para a tela."""
     email = str(email or "").strip().lower()
     nome = str(nome or "").strip()
     if not nome or len(nome) < 2:
-        return "Escreva o seu nome."
+        return "nome", "Escreva o seu nome."
     if not EMAIL_RX.match(email):
-        return "E-mail inválido."
+        return "email_invalido", "E-mail inválido."
     if len(senha or "") < 8:
-        return "A senha precisa de pelo menos 8 caracteres."
+        return "senha_curta", "A senha precisa de pelo menos 8 caracteres."
     if not _invite_ok(convite):
-        return "Código de convite incorreto — peça ao dono do laboratório."
-    with _conn(path) as c:
-        if c.execute("SELECT 1 FROM contas WHERE email = ?", (email,)).fetchone():
-            return "Já existe conta com esse e-mail — use Entrar."
-        salt = secrets.token_bytes(16)
-        c.execute("INSERT INTO contas (email, nome, metodo, salt, senha_hash, criado_em, ultimo_acesso, acessos, situacao) "
-                  "VALUES (?,?,?,?,?,?,?,?,?)", (email, nome[:80], "senha", salt, _hash(senha, salt), _now(), _now(), 1, "ativa"))
-    return ""
+        return "convite_invalido", "Código de convite incorreto — peça ao dono do laboratório."
+    salt = secrets.token_bytes(16)
+    digest = _hash(senha, salt)
+    try:
+        with _conn(path) as c:
+            # rodada 28v (TIL-SEC-090): sem "SELECT e depois INSERT" — a chave primária decide na corrida (duas abas
+            # criando o mesmo e-mail: antes uma delas estourava IntegrityError na tela)
+            c.execute("INSERT INTO contas (email, nome, metodo, salt, senha_hash, criado_em, ultimo_acesso, acessos, "
+                      "situacao) VALUES (?,?,?,?,?,?,?,?,?)",
+                      (email, nome[:80], "senha", salt, digest, _now(), _now(), 1, "ativa"))
+    except sqlite3.IntegrityError:
+        # rodada 28v: a mensagem não confirma que o e-mail existe (antes: "Já existe conta com esse e-mail")
+        return "ja_existe", SIGNUP_GENERIC
+    return "criada", ""
+
+
+def create_account(nome: str, email: str, senha: str, convite: str = "", path: Optional[Path] = None) -> str:
+    """'' se criou; senão a mensagem do problema (em português, sem revelar nada sensível)."""
+    return _create(nome, email, senha, convite, path)[1]
+
+
+SIGNUP_FREE = 5                                            # = THROTTLE_FREE: a 6ª tentativa na janela espera
+
+
+def signup(nome: str, email: str, senha: str, convite: str = "", key: str = "cadastro|sem-origem",
+           path: Optional[Path] = None) -> str:
+    """Cadastro com o MESMO freio do login (rodada 28v, TIL-SEC-090). `key` = "cadastro|<origem>" (gate._tkey).
+    TODA tentativa conta — criada, convite errado, e-mail repetido —, então ninguém cria contas em massa nem testa
+    convites/e-mails sem parar: 5 por janela de 15 min por origem, depois 1 min dobrando até 15 min.
+    O registro leva só o código do motivo (nunca nome, e-mail, senha, convite ou origem)."""
+    try:
+        wait = max(throttle_wait(key, path), mem_wait(key))
+    except Exception:                                      # banco de tentativas indisponível: memória (nunca sem limite)
+        wait = mem_wait(key)
+    if wait:
+        LOG.info("cadastro motivo=limite")
+        return f"Muitas tentativas. Tente de novo em {wait} s."
+    code, msg = _create(nome, email, senha, convite, path)
+    try:
+        throttle_fail(key, path)
+    except Exception:
+        mem_fail(key)
+    LOG.info("cadastro motivo=%s", code)
+    return msg
 
 
 def verify(email: str, senha: str, path: Optional[Path] = None) -> str:
@@ -152,14 +193,32 @@ def list_accounts(path: Optional[Path] = None) -> List[Dict[str, Any]]:
     return [dict(zip(("nome", "email", "metodo", "criado_em", "ultimo_acesso", "acessos", "situacao"), r)) for r in rows]
 
 
-def set_status(email: str, situacao: str, path: Optional[Path] = None) -> None:
-    with _conn(path) as c:
-        c.execute("UPDATE contas SET situacao = ? WHERE email = ?", (situacao, str(email or "").lower()))
+OWNER_PROTECTED = "A conta do dono do laboratório não pode ser bloqueada nem apagada por aqui."
 
 
-def delete(email: str, path: Optional[Path] = None) -> None:
+def _is_owner_email(email: str) -> bool:
+    return bool(owner_email()) and str(email or "").strip().lower() == owner_email()
+
+
+def set_status(email: str, situacao: str, path: Optional[Path] = None) -> str:
+    """'' se mudou; senão o motivo. Rodada 28v: a conta do dono (TIL_DONO_EMAIL) não é bloqueada nem fica pendente —
+    trocar o dono é trocar TIL_DONO_EMAIL no PC (transferência explícita)."""
+    if _is_owner_email(email) and situacao != "ativa":
+        LOG.info("conta motivo=dono_protegido")
+        return OWNER_PROTECTED
     with _conn(path) as c:
-        c.execute("DELETE FROM contas WHERE email = ?", (str(email or "").lower(),))
+        c.execute("UPDATE contas SET situacao = ? WHERE email = ?", (situacao, str(email or "").strip().lower()))
+    return ""
+
+
+def delete(email: str, path: Optional[Path] = None) -> str:
+    """'' se apagou; senão o motivo (a conta do dono não é apagada)."""
+    if _is_owner_email(email):
+        LOG.info("conta motivo=dono_protegido")
+        return OWNER_PROTECTED
+    with _conn(path) as c:
+        c.execute("DELETE FROM contas WHERE email = ?", (str(email or "").strip().lower(),))
+    return ""
 
 
 # ------------------------------------------------------------------ tentativas erradas (lado do servidor)
