@@ -288,7 +288,7 @@ def api_db(tmp_path):
     c = sqlite3.connect(db)
     c.execute("CREATE TABLE matches (match_id INTEGER, home_team_name TEXT, away_team_name TEXT, data_level TEXT, "
               "data_source TEXT, competition_name TEXT, match_date TEXT)")
-    c.execute("INSERT INTO matches VALUES (1, 'A', 'B', 'BOXSCORE', 'fotmob', 'Liga', '2026-11-21')")
+    c.execute("INSERT INTO matches VALUES (1, 'A', 'B', 'BOXSCORE', 'openfootball', 'Liga', '2026-11-21')")
     c.execute("CREATE TABLE match_team_stats (match_id INTEGER, team_name TEXT, stats_json TEXT)")
     c.execute("CREATE TABLE match_player_stats (match_id INTEGER, team_name TEXT, player_name TEXT, stats_json TEXT)")
     c.commit()
@@ -304,7 +304,8 @@ def test_api_brain_answer_says_facts_not_instrumented(api_db, monkeypatch):
 
     monkeypatch.setattr(brain, "respond", lambda *a, **k: {"markdown": "**Resposta direta:** A venceu.",
                                                            "intent": "resultado", "confianca": 1.0})
-    monkeypatch.setenv("TIL_API_FONTES", "todas")
+    # fonte pública (ALLOW): com "todas" a API exige login desde o TIL-SEC-089
+    monkeypatch.delenv("TIL_API_FONTES", raising=False)
     body = TestClient(create_app(api_db)).post("/api/v1/ai/lab/ask",
                                                json={"match_id": 1, "question": "quem venceu?"}).json()
     assert body["n_facts"] is None and body["facts"] is None and body["facts_status"] == "nao_instrumentado"
@@ -320,7 +321,8 @@ def test_api_applies_the_same_fail_closed_policy(api_db, monkeypatch):
     monkeypatch.setattr(brain, "respond", lambda *a, **k: {"markdown": "A venceu com 27 finalizações.",
                                                            "intent": "resultado"})
     monkeypatch.setattr(G, "classify_numbers", classmethod(lambda cls, *a, **k: _boom()))
-    monkeypatch.setenv("TIL_API_FONTES", "todas")
+    # fonte pública (ALLOW): com "todas" a API exige login desde o TIL-SEC-089
+    monkeypatch.delenv("TIL_API_FONTES", raising=False)
     body = TestClient(create_app(api_db)).post("/api/v1/ai/lab/ask",
                                                json={"match_id": 1, "question": "quem venceu?"}).json()
     assert body["guard_status"] == "falhou" and "27" not in body["markdown"]
@@ -329,7 +331,8 @@ def test_api_applies_the_same_fail_closed_policy(api_db, monkeypatch):
 def test_web_type_accepts_null_fact_count():
     ts = open("apps/web/src/api.ts", encoding="utf-8").read()
     assert "n_facts: number | null" in ts
-    assert "não instrumentada" in open("apps/web/src/LabPanels.tsx", encoding="utf-8").read()
+    # a tela mostra "fatos lidos: não informado" (factsLabel), nunca "0 fatos"
+    assert "não informado" in ts and "factsLabel(answer.n_facts)" in open("apps/web/src/LabPanels.tsx", encoding="utf-8").read()
 
 
 def test_other_reading_answer_is_also_checked():
