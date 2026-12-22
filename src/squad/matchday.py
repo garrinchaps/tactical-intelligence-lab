@@ -341,8 +341,9 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
         # (outra fonte, temporada passada), quem não está no elenco ATUAL não volta a ser escalado
         ros_day = pd.to_datetime(ros.get("fetched_at"), errors="coerce").max() if "fetched_at" in ros else None
         ros_day = ros_day.tz_localize(None) if ros_day is not None and pd.notna(ros_day) and ros_day.tzinfo else ros_day
-        ref_day = max([x for x in (newest, ros_day) if x is not None and pd.notna(x)], default=None)
-        recent_cut = (ref_day - pd.Timedelta(days=60)) if ref_day is not None else None
+        # r28v (TIL-FUT-066): nome próprio — antes reaproveitava `ref_day` e a CARGA saía calculada na data do elenco
+        ros_ref = max([x for x in (newest, ros_day) if x is not None and pd.notna(x)], default=None)
+        recent_cut = (ros_ref - pd.Timedelta(days=60)) if ros_ref is not None else None
         keep = []
         for r in df.itertuples():
             if r.no_elenco_atual is not False:
@@ -401,14 +402,25 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
     df["qualidade"], df["fase"], df["nota_base"] = q, f, base
     df["nota"] = (df["qualidade"] * 10).round()                  # compatibilidade com as telas antigas (0–100)
     # rodada 28t — carga e recuperação: camada SEPARADA (não muda qualidade, fase nem chance de começar)
+    # r28v (TIL-FUT-066): referência = dia do kickoff (Brasília) quando a tela passa o jogo; sem jogo = "até hoje"
+    from src.squad.load import coverage_text, reference_day, reference_label
+
+    load_ref = reference_day(ref_day) if ref_day else None
+    load_from_kickoff = load_ref is not None
+    if load_ref is None:
+        load_ref = pd.Timestamp(date.today())
     try:
         from src.squad.load import team_loads
 
-        loads = team_loads(db, team_names, ref_day or date.today().isoformat(), dict(zip(df["nome"], df["papel"])), canon)
+        loads = team_loads(db, team_names, ref_day if load_from_kickoff else load_ref.strftime("%Y-%m-%d"),
+                           dict(zip(df["nome"], df["papel"])), canon)
     except Exception:
         loads = {}
     df["carga"] = [(loads.get(n) or {}).get("nivel", "sem dado") for n in df["nome"]]
     df["carga_porque"] = [(loads.get(n) or {}).get("porque", "sem jogos recentes na base") for n in df["nome"]]
+    df["carga_cobertura"] = [coverage_text(loads.get(n) or {}) for n in df["nome"]]
+    carga_ref = {"dia": load_ref.strftime("%Y-%m-%d"), "do_jogo": load_from_kickoff,
+                 "texto": reference_label(load_ref, load_from_kickoff)}
     forms = Counter(lu.drop_duplicates("match_id").head(3)["formation"].dropna()) if not lu.empty else Counter()
     newest = pd.to_datetime(lu["data"], errors="coerce").max() if not lu.empty else None
     stale = None if newest is None or pd.isna(newest) else int((pd.Timestamp(date.today()) - newest).days)
@@ -416,7 +428,7 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
             "jogos": games, "formacao": forms.most_common(1)[0][0] if forms else None, "escalacoes": lu,
             "fonte_elenco": (f"{ros['fonte'].iloc[0]} (elenco atual)" if "fonte" in ros else "ESPN (elenco atual)")
             if not ros.empty else "escalações recentes", "destaques": dest,
-            "dias_desde_ultima_escalacao": stale}
+            "dias_desde_ultima_escalacao": stale, "carga_referencia": carga_ref}
 
 
 # regra de suspensão por acúmulo de amarelos (estimativa pela regra da competição; zera em fases que o regulamento manda)
@@ -700,7 +712,10 @@ def drop_played(db, fx: pd.DataFrame) -> pd.DataFrame:
 
     from src.data_lake.ids import team_core
 
-    k = pd.to_datetime(fx["kickoff"].astype(str), errors="coerce", utc=True)
+    from src.squad.load import utc_times
+
+    # r28v: formatos mistos entre fontes ("…T20:00Z" × "…T20:00:00Z") viravam NaT e o jogo passado ficava na lista
+    k = utc_times(fx["kickoff"])
     now = pd.Timestamp(datetime.now(timezone.utc))
     fx = fx[k.isna() | (k >= now - pd.Timedelta(hours=3))]
     if fx.empty:
@@ -744,10 +759,16 @@ def next_fixtures(db, team_names: Sequence[str], limit: int = 5) -> pd.DataFrame
     fx = drop_played(db, fx)
     if fx.empty:
         return fx
-    # o mesmo jogo pode vir da ESPN e da FotMob: fica um por dia (prefere a ESPN, que tem a escalação oficial)
-    fx = fx.assign(_d=fx["kickoff"].astype(str).str[:10], _espn=~fx["league"].astype(str).str.startswith("fotmob:"))
-    fx = fx.sort_values(["_d", "_espn"], ascending=[True, False]).drop_duplicates("_d")
-    return fx.drop(columns=["_d", "_espn"]).head(int(limit)).reset_index(drop=True)
+    # o mesmo jogo pode vir da ESPN e da FotMob: fica UMA cópia por PARTIDA CANÔNICA (mesmo mandante e visitante,
+    # mesma categoria, kickoff a até 36 h — fusos diferentes), preferindo a ESPN, que tem a escalação oficial.
+    # r28v (TIL-FIX-101): antes ficava "um jogo por dia" — dois jogos legítimos no mesmo dia viravam um.
+    from src.squad.load import fixture_clusters, utc_times
+
+    fx = fx.reset_index(drop=True)
+    fx = fx.assign(_fx=fixture_clusters(fx, team_names, when="kickoff").values, _t=utc_times(fx["kickoff"]),
+                   _espn=~fx["league"].astype(str).str.startswith("fotmob:"))
+    fx = fx.sort_values(["_fx", "_espn"], ascending=[True, False]).drop_duplicates("_fx").sort_values("_t")
+    return fx.drop(columns=["_fx", "_t", "_espn"]).head(int(limit)).reset_index(drop=True)
 
 
 def xi_for(info: Dict[str, Any], formation: Optional[str], mode: str = "provavel") -> Tuple[List[Dict[str, Any]], str]:

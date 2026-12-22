@@ -500,7 +500,10 @@ def _traits_table(items: List[Dict[str, Any]], better_word: str) -> pd.DataFrame
 # ------------------------------------------------------------------------------------------------ próximo jogo
 @_perf_timed("squad._matchday")
 @st.cache_data(show_spinner=False, max_entries=48, persist="disk")  # rodada 14: sobrevive ao fechar o app
-def _matchday(team: str, version: str, n: int, target_competition: Optional[str] = None) -> Dict[str, Any]:
+def _matchday(team: str, version: str, n: int, target_competition: Optional[str] = None,
+              ref_day: Optional[str] = None) -> Dict[str, Any]:
+    """`ref_day` = kickoff do jogo analisado (r28v, TIL-FUT-066): a carga é a da véspera do jogo, não a de hoje. Faz
+    parte da chave do cache — trocar de jogo recalcula a carga."""
     from src.squad import matchday as M
     from src.ui.context import get_service
     from src.ui.pages.clubs import same_team_names
@@ -524,7 +527,7 @@ def _matchday(team: str, version: str, n: int, target_competition: Optional[str]
             bg_fetch.schedule("teams:" + "|".join(sorted(names)), lambda: svc_.fotmob.ensure_teams(list(names), n=12))
     except Exception:
         pass
-    info = M.player_table(db, names, n=n, tm_values=tm, target_competition=target_competition)
+    info = M.player_table(db, names, n=n, tm_values=tm, target_competition=target_competition, ref_day=ref_day)
     return {"info": info, "names": names}
 
 
@@ -634,12 +637,14 @@ def _xi_names(xi) -> list:
         return []
 
 
-def _load_panel(mine, theirs, team, rival, xm, xr) -> None:
-    """Rodada 28u (TIL-FUT-049): carga e recuperação de quem deve começar, lado a lado — camada à parte."""
+def _load_panel(mine, theirs, team, rival, xm, xr, ref: Optional[Dict[str, Any]] = None) -> None:
+    """Rodada 28u (TIL-FUT-049): carga e recuperação de quem deve começar, lado a lado — camada à parte.
+    r28v (TIL-FUT-066/067/068): data de referência (véspera do kickoff × até hoje), cobertura e escopo declarados."""
     from src.squad import load as L
 
     with st.expander("🔋 Carga e recuperação (minutos e descanso)", expanded=False):
-        st.caption(L.LIMITS)
+        st.markdown("**Referência:** " + ((ref or {}).get("texto") or "carga até hoje — sem data de jogo"))
+        st.caption(L.LIMITS + " ❔ inconclusivo = há jogo na janela sem minutos na fonte: o número mostrado é o PISO.")
         c1, c2 = st.columns(2)
         for col, df, name, xi in ((c1, mine, team, xm), (c2, theirs, rival, xr)):
             with col:
@@ -808,9 +813,11 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
     rv = _matchday(rival, version, n)
     # Recalcula a disponibilidade com o torneio do próximo jogo; amarelos/vermelhos de outra competição não contaminam o XI.
     target_comp = str(f["competition"]) if f is not None and f.get("competition") else None
-    if target_comp:
-        me = _matchday(team, version, n, target_comp)
-        rv = _matchday(rival, version, n, target_comp)
+    # r28v (TIL-FUT-066): a carga é medida até a VÉSPERA do kickoff; jogo hipotético (sem data) = carga até hoje
+    kick_ref = str(f["kickoff"]) if f is not None and f.get("kickoff") and str(f.get("kickoff")) not in ("nan", "None") else None
+    if target_comp or kick_ref:
+        me = _matchday(team, version, n, target_comp, ref_day=kick_ref)
+        rv = _matchday(rival, version, n, target_comp, ref_day=kick_ref)
     a, b = me["info"], rv["info"]
     if (a["jogadores"] is None or a["jogadores"].empty) or (b["jogadores"] is None or b["jogadores"].empty):
         note("Faltam escalações recentes", "Baixe os resumos dos jogos (estatísticas + escalações): "
@@ -971,7 +978,7 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
                     st.markdown(f"**Dúvidas ({len(dv)}):** " + _grouped(dv.itertuples(), "duvida"))
                 st.markdown("**Por que cada jogador do rival deve começar**")
                 _xi_cards(xr, "#EF4444", rival)
-            _load_panel(a["jogadores"], b["jogadores"], team, rival, xm, xr)
+            _load_panel(a["jogadores"], b["jogadores"], team, rival, xm, xr, ref=a.get("carga_referencia"))
     with tabs[2]:
         if tabs[2].open is not False:          # rodada 27e: só a aba aberta é montada
             k1, k2 = st.columns(2)
