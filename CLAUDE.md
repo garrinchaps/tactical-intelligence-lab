@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.103 testes verdes na rodada 28t).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.121 testes verdes na rodada 28u, com os PRs #45–#48 juntos).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1747,6 +1747,20 @@ Rodada 28t (18/12/2026, 1.103 testes verdes, prova fixa 232/232) — auditoria T
 - ✅ Carga recente (`src/squad/load.py`): minutos nos últimos 7 dias + descanso, no porquê da Escalação (estimativa).
 - Aberto: TIL-003/004/005 (campinho, layout do plano, abas — decisão de produto), TIL-015/016/021 parciais.
 - A Mesa (Google Doc) não pôde ser editada desta sessão (`canEdit: false`): conteúdo em docs/MESA_RODADA_28T.md.
+
+Rodada 28u (21/12/2026, 1.121 testes verdes com os 4 PRs juntos, prova fixa 232/232) — seção 18 da Mesa (respostas às
+18 perguntas em docs/MESA_RODADA_28U.md). PRs em RASCUNHO, sem merge (a Mesa exige aprovação humana):
+- #45 TIL-DATA-037: cada cartão de Dados & Fontes com a SUA proveniência (`catalog.overview_kpis`; antes os 5 repetiam
+  a do total); boxscore e placar em cartões separados. Prints antes/depois em docs/evidencias/r28u.
+- #46 TIL-SEC-044: commit do PR #44 (senha antes do `prefetch`) + testes (ordem no código, visitante não baixa, uma
+  preparação por servidor). Efeito: o robô que mantém o site acordado não baixa mais a base antes do login.
+- #47 TIL-FUT-047/049/050: campo neutro na previsão (padrão na final), ida pela competição canônica, massa fora do
+  0–7 avisada, pênaltis 50/50 como premissa, "Previsão-base"; painel 🔋 Carga e recuperação no pré-jogo (camada à
+  parte, jogos sem minutos ditos); próximos jogos do clube em Brasília (o "CET-1" saiu).
+- #48 TIL-SCOUT-058: `engine.SCOUT_WEIGHTS/score_parts` — pedaços da nota da indicação com peso e "sem dado — valor
+  neutro" (qualidade 48, urgência 50), dossiê "🧮 Como a nota da indicação foi feita", `weight_sensitivity`. Ordem igual.
+- Pendente: confiabilidade por liga (047b), nota 40 no melhor XI (060), cenários what-if (046/048), isolamento de
+  cache (064), matriz de rotas (065).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
