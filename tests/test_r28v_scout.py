@@ -128,7 +128,9 @@ def test_reconciliacao_inclui_votos():
     core = r.iloc[0]["_core"]
     v = E.apply_votes(r, {core: (3, 0)})
     row = v[v["_core"] == core].iloc[0].to_dict()
-    assert any(a["regra"] == "votos" and a["valor"] == 9 for a in row["score_ajustes"])
+    # rodada 29: voto é nota humana separada — não entra nos ajustes nem muda a nota
+    assert not any(a["regra"] == "votos" for a in row["score_ajustes"])
+    assert row["score_scout"] == r[r["_core"] == core].iloc[0]["score_scout"]
     _check_reconcilia(row)
     # a lista de ajustes da linha original não foi alterada (cópia)
     assert not any(a["regra"] == "votos" for a in r.iloc[0]["score_ajustes"])
@@ -346,5 +348,5 @@ def test_revisao_voto_nao_inventa_nota_para_quem_nao_tem():
     r = pd.DataFrame({"nome": ["Sem Nota", "Com Nota"], "_core": ["sem nota", "com nota"],
                       "score_scout": [float("nan"), 60.0]})
     out = apply_votes(r, {"sem nota": (2, 0), "com nota": (1, 0)}).set_index("nome")
-    assert math.isnan(out.loc["Sem Nota", "score_scout"]) and out.loc["Com Nota", "score_scout"] == 63.0
+    assert math.isnan(out.loc["Sem Nota", "score_scout"]) and out.loc["Com Nota", "score_scout"] == 60.0  # r29: voto fora da nota
     assert list(apply_votes(r, {"sem nota": (2, 0)})["nome"]) == ["Com Nota", "Sem Nota"]

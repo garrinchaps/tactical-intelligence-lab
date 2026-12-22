@@ -216,8 +216,15 @@ def delete(email: str, path: Optional[Path] = None) -> str:
     if _is_owner_email(email):
         LOG.info("conta motivo=dono_protegido")
         return OWNER_PROTECTED
+    em = str(email or "").strip().lower()
     with _conn(path) as c:
-        c.execute("DELETE FROM contas WHERE email = ?", (str(email or "").strip().lower(),))
+        c.execute("DELETE FROM contas WHERE email = ?", (em,))
+        # rodada 29 (LGPD): apagar a conta apaga também as tentativas de login guardadas com o e-mail na chave
+        # ("email:<e-mail>|<origem>"). instr() em vez de LIKE: o e-mail pode ter '_' ou '%'.
+        _tconn(c)
+        c.execute("DELETE FROM tentativas WHERE instr(chave, ?) = 1", (f"email:{em}|",))
+    for k in [k for k in _MEM if k.startswith(f"email:{em}|")]:
+        _MEM.pop(k, None)
     return ""
 
 

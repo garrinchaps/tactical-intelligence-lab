@@ -1,0 +1,1021 @@
+{
+ "versao": 1,
+ "gerado_em": "2026-12-22",
+ "origem": "base do laboratório (contagem automática)",
+ "ficticio": false,
+ "cobertura": {
+  "total_registros": 456541,
+  "com_lances": 34189,
+  "com_estatisticas": 88877,
+  "so_placar": 333475,
+  "por_fonte": [
+   {
+    "fonte": "fdcouk",
+    "registros": 126959,
+    "ultima": "2026-12-04"
+   },
+   {
+    "fonte": "fotmob",
+    "registros": 119061,
+    "ultima": "2026-11-30"
+   },
+   {
+    "fonte": "openfootball",
+    "registros": 89781,
+    "ultima": "2026-09-20"
+   },
+   {
+    "fonte": "intl",
+    "registros": 50137,
+    "ultima": "2026-11-17"
+   },
+   {
+    "fonte": "openplay",
+    "registros": 26547,
+    "ultima": "2026-08-12"
+   },
+   {
+    "fonte": "espn",
+    "registros": 25639,
+    "ultima": "2026-12-21"
+   },
+   {
+    "fonte": "brasileirao",
+    "registros": 8785,
+    "ultima": "2024-12-08"
+   },
+   {
+    "fonte": "statsbomb",
+    "registros": 3961,
+    "ultima": "2025-07-27"
+   },
+   {
+    "fonte": "open_matchday",
+    "registros": 3614,
+    "ultima": "2026-12-04"
+   },
+   {
+    "fonte": "wyscout",
+    "registros": 1941,
+    "ultima": "2018-07-15"
+   },
+   {
+    "fonte": "api_football",
+    "registros": 116,
+    "ultima": "2024-06-29"
+   }
+  ],
+  "por_competicao": [
+   {
+    "competicao": "Friendly",
+    "registros": 18278,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "intl"
+    ],
+    "ultima": "2026-11-17"
+   },
+   {
+    "competicao": "Campeonato Brasileiro Série A",
+    "registros": 14860,
+    "com_lances": 0,
+    "com_estatisticas": 1,
+    "fontes": [
+     "brasileirao",
+     "fdcouk",
+     "open_matchday"
+    ],
+    "ultima": "2026-12-03"
+   },
+   {
+    "competicao": "La Liga",
+    "registros": 12673,
+    "com_lances": 5934,
+    "com_estatisticas": 3023,
+    "fontes": [
+     "espn",
+     "fdcouk",
+     "fotmob",
+     "open_matchday",
+     "openplay",
+     "statsbomb",
+     "wyscout"
+    ],
+    "ultima": "2026-12-20"
+   },
+   {
+    "competicao": "Premier League",
+    "registros": 12542,
+    "com_lances": 5480,
+    "com_estatisticas": 2968,
+    "fontes": [
+     "espn",
+     "fdcouk",
+     "fotmob",
+     "open_matchday",
+     "openfootball",
+     "openplay",
+     "statsbomb",
+     "wyscout"
+    ],
+    "ultima": "2026-12-20"
+   },
+   {
+    "competicao": "Serie A",
+    "registros": 12258,
+    "com_lances": 5436,
+    "com_estatisticas": 3120,
+    "fontes": [
+     "api_football",
+     "espn",
+     "fdcouk",
+     "fotmob",
+     "open_matchday",
+     "openplay",
+     "statsbomb",
+     "wyscout"
+    ],
+    "ultima": "2026-12-20"
+   },
+   {
+    "competicao": "Ligue 1",
+    "registros": 11282,
+    "com_lances": 5137,
+    "com_estatisticas": 2417,
+    "fontes": [
+     "espn",
+     "fdcouk",
+     "fotmob",
+     "open_matchday",
+     "openfootball",
+     "openplay",
+     "statsbomb",
+     "wyscout"
+    ],
+    "ultima": "2026-12-13"
+   },
+   {
+    "competicao": "Championship",
+    "registros": 10042,
+    "com_lances": 78,
+    "com_estatisticas": 4531,
+    "fontes": [
+     "espn",
+     "fdcouk",
+     "fotmob",
+     "open_matchday"
+    ],
+    "ultima": "2026-12-19"
+   },
+   {
+    "competicao": "Bundesliga",
+    "registros": 9658,
+    "com_lances": 3770,
+    "com_estatisticas": 2401,
+    "fontes": [
+     "espn",
+     "fdcouk",
+     "fotmob",
+     "open_matchday",
+     "openfootball",
+     "openplay"
+    ],
+    "ultima": "2026-12-20"
+   },
+   {
+    "competicao": "FIFA World Cup qualification",
+    "registros": 8768,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "intl"
+    ],
+    "ultima": "2026-03-31"
+   },
+   {
+    "competicao": "La Liga 2",
+    "registros": 8392,
+    "com_lances": 0,
+    "com_estatisticas": 3654,
+    "fontes": [
+     "espn",
+     "fdcouk",
+     "fotmob",
+     "open_matchday"
+    ],
+    "ultima": "2026-12-20"
+   },
+   {
+    "competicao": "English Championship",
+    "registros": 7843,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2026-09-20"
+   },
+   {
+    "competicao": "Liga MX",
+    "registros": 7777,
+    "com_lances": 26,
+    "com_estatisticas": 1644,
+    "fontes": [
+     "espn",
+     "fdcouk",
+     "fotmob",
+     "openfootball"
+    ],
+    "ultima": "2026-12-14"
+   },
+   {
+    "competicao": "Major League Soccer",
+    "registros": 6515,
+    "com_lances": 6,
+    "com_estatisticas": 1,
+    "fontes": [
+     "fdcouk",
+     "openfootball",
+     "statsbomb"
+    ],
+    "ultima": "2026-12-03"
+   },
+   {
+    "competicao": "Serie B",
+    "registros": 6305,
+    "com_lances": 0,
+    "com_estatisticas": 2300,
+    "fontes": [
+     "fdcouk",
+     "fotmob",
+     "open_matchday"
+    ],
+    "ultima": "2026-12-04"
+   },
+   {
+    "competicao": "Ligue 2",
+    "registros": 6256,
+    "com_lances": 0,
+    "com_estatisticas": 1901,
+    "fontes": [
+     "espn",
+     "fdcouk",
+     "fotmob",
+     "open_matchday"
+    ],
+    "ultima": "2026-12-14"
+   },
+   {
+    "competicao": "English Premier League",
+    "registros": 5747,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2026-09-20"
+   },
+   {
+    "competicao": "English League One",
+    "registros": 5720,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2025-12-29"
+   },
+   {
+    "competicao": "English League Two",
+    "registros": 5677,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2025-12-29"
+   },
+   {
+    "competicao": "2. Bundesliga",
+    "registros": 5540,
+    "com_lances": 0,
+    "com_estatisticas": 2242,
+    "fontes": [
+     "espn",
+     "fdcouk",
+     "fotmob",
+     "open_matchday"
+    ],
+    "ultima": "2026-12-20"
+   },
+   {
+    "competicao": "Eredivisie",
+    "registros": 5530,
+    "com_lances": 43,
+    "com_estatisticas": 2544,
+    "fontes": [
+     "espn",
+     "fdcouk",
+     "fotmob",
+     "open_matchday"
+    ],
+    "ultima": "2026-12-20"
+   },
+   {
+    "competicao": "Primeira Liga",
+    "registros": 5508,
+    "com_lances": 32,
+    "com_estatisticas": 2507,
+    "fontes": [
+     "espn",
+     "fdcouk",
+     "fotmob",
+     "open_matchday"
+    ],
+    "ultima": "2026-12-21"
+   },
+   {
+    "competicao": "Süper Lig",
+    "registros": 5492,
+    "com_lances": 0,
+    "com_estatisticas": 2124,
+    "fontes": [
+     "fdcouk",
+     "fotmob",
+     "open_matchday"
+    ],
+    "ultima": "2026-12-04"
+   },
+   {
+    "competicao": "Italian Serie A",
+    "registros": 4978,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2026-09-20"
+   },
+   {
+    "competicao": "Deutsche Bundesliga",
+    "registros": 4622,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2026-09-20"
+   },
+   {
+    "competicao": "Primera División de España",
+    "registros": 4557,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2024-05-26"
+   },
+   {
+    "competicao": "Superliga (Romania)",
+    "registros": 4317,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "fdcouk"
+    ],
+    "ultima": "2026-11-30"
+   },
+   {
+    "competicao": "French Ligue 1",
+    "registros": 4279,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2026-09-20"
+   },
+   {
+    "competicao": "UEFA Champions League",
+    "registros": 4239,
+    "com_lances": 1712,
+    "com_estatisticas": 801,
+    "fontes": [
+     "espn",
+     "fotmob",
+     "open_matchday",
+     "openfootball",
+     "openplay"
+    ],
+    "ultima": "2026-12-09"
+   },
+   {
+    "competicao": "Ekstraklasa (Poland)",
+    "registros": 4223,
+    "com_lances": 0,
+    "com_estatisticas": 2,
+    "fontes": [
+     "fdcouk"
+    ],
+    "ultima": "2026-11-30"
+   },
+   {
+    "competicao": "Italian Serie B",
+    "registros": 4182,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2026-03-17"
+   },
+   {
+    "competicao": "Segunda División de España",
+    "registros": 4156,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2021-05-30"
+   },
+   {
+    "competicao": "MLS",
+    "registros": 4152,
+    "com_lances": 28,
+    "com_estatisticas": 2643,
+    "fontes": [
+     "espn",
+     "fotmob"
+    ],
+    "ultima": "2026-12-19"
+   },
+   {
+    "competicao": "Deutsche 2. Bundesliga",
+    "registros": 4076,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2025-11-02"
+   },
+   {
+    "competicao": "Argentina — Primera Nacional",
+    "registros": 3982,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "fotmob"
+    ],
+    "ultima": "2026-11-28"
+   },
+   {
+    "competicao": "Allsvenskan (Sweden)",
+    "registros": 3617,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "fdcouk"
+    ],
+    "ultima": "2026-11-29"
+   },
+   {
+    "competicao": "Eliteserien (Norway)",
+    "registros": 3605,
+    "com_lances": 0,
+    "com_estatisticas": 1,
+    "fontes": [
+     "fdcouk"
+    ],
+    "ultima": "2026-11-30"
+   },
+   {
+    "competicao": "UEFA Europa League",
+    "registros": 3495,
+    "com_lances": 2336,
+    "com_estatisticas": 799,
+    "fontes": [
+     "espn",
+     "fotmob",
+     "openplay",
+     "statsbomb"
+    ],
+    "ultima": "2026-12-10"
+   },
+   {
+    "competicao": "Liga Profesional",
+    "registros": 3454,
+    "com_lances": 2,
+    "com_estatisticas": 1,
+    "fontes": [
+     "fdcouk",
+     "statsbomb"
+    ],
+    "ultima": "2026-11-29"
+   },
+   {
+    "competicao": "Premier League (Russia)",
+    "registros": 3416,
+    "com_lances": 0,
+    "com_estatisticas": 1,
+    "fontes": [
+     "fdcouk"
+    ],
+    "ultima": "2026-08-02"
+   },
+   {
+    "competicao": "Scottish Premiership",
+    "registros": 3282,
+    "com_lances": 0,
+    "com_estatisticas": 782,
+    "fontes": [
+     "fdcouk",
+     "open_matchday",
+     "openfootball"
+    ],
+    "ultima": "2026-12-02"
+   },
+   {
+    "competicao": "Brasileirão Série B",
+    "registros": 3048,
+    "com_lances": 269,
+    "com_estatisticas": 1637,
+    "fontes": [
+     "espn",
+     "fotmob"
+    ],
+    "ultima": "2026-11-28"
+   },
+   {
+    "competicao": "Super League (China)",
+    "registros": 3047,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "fdcouk"
+    ],
+    "ultima": "2026-11-08"
+   },
+   {
+    "competicao": "Jupiler Pro League",
+    "registros": 3031,
+    "com_lances": 0,
+    "com_estatisticas": 1036,
+    "fontes": [
+     "fdcouk",
+     "open_matchday"
+    ],
+    "ultima": "2026-11-29"
+   },
+   {
+    "competicao": "Brasileirão Série A",
+    "registros": 3030,
+    "com_lances": 204,
+    "com_estatisticas": 1695,
+    "fontes": [
+     "espn",
+     "fotmob"
+    ],
+    "ultima": "2026-12-03"
+   },
+   {
+    "competicao": "French Ligue 2",
+    "registros": 2981,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2025-11-03"
+   },
+   {
+    "competicao": "UEFA Euro qualification",
+    "registros": 2824,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "intl"
+    ],
+    "ultima": "2024-03-26"
+   },
+   {
+    "competicao": "Österr. Bundesliga",
+    "registros": 2801,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2025-05-29"
+   },
+   {
+    "competicao": "Super League (Switzerland)",
+    "registros": 2763,
+    "com_lances": 0,
+    "com_estatisticas": 1,
+    "fontes": [
+     "fdcouk"
+    ],
+    "ultima": "2026-11-29"
+   },
+   {
+    "competicao": "Bundesliga (Austria)",
+    "registros": 2721,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "fdcouk"
+    ],
+    "ultima": "2026-11-29"
+   },
+   {
+    "competicao": "Veikkausliiga (Finland)",
+    "registros": 2717,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "fdcouk"
+    ],
+    "ultima": "2026-11-08"
+   },
+   {
+    "competicao": "Deutsche 3. Liga",
+    "registros": 2658,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2021-05-22"
+   },
+   {
+    "competicao": "Super League Greece",
+    "registros": 2552,
+    "com_lances": 0,
+    "com_estatisticas": 783,
+    "fontes": [
+     "fdcouk",
+     "open_matchday"
+    ],
+    "ultima": "2026-11-29"
+   },
+   {
+    "competicao": "Portuguese Primeira Liga",
+    "registros": 2510,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2026-09-20"
+   },
+   {
+    "competicao": "African Cup of Nations qualification",
+    "registros": 2436,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "intl"
+    ],
+    "ultima": "2026-11-17"
+   },
+   {
+    "competicao": "Netherlands Eredivisie",
+    "registros": 2436,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "openfootball"
+    ],
+    "ultima": "2026-09-20"
+   },
+   {
+    "competicao": "J1 League (Japan)",
+    "registros": 2357,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "fdcouk"
+    ],
+    "ultima": "2019-08-18"
+   },
+   {
+    "competicao": "J1 League (Japan)",
+    "registros": 2331,
+    "com_lances": 0,
+    "com_estatisticas": 1,
+    "fontes": [
+     "fdcouk"
+    ],
+    "ultima": "2026-11-29"
+   },
+   {
+    "competicao": "Liga Profesional  (Argentina)",
+    "registros": 2113,
+    "com_lances": 0,
+    "com_estatisticas": 0,
+    "fontes": [
+     "fdcouk"
+    ],
+    "ultima": "2017-06-28"
+   },
+   {
+    "competicao": "Eerste Divisie",
+    "registros": 2064,
+    "com_lances": 0,
+    "com_estatisticas": 1134,
+    "fontes": [
+     "fotmob"
+    ],
+    "ultima": "2026-11-29"
+   },
+   {
+    "competicao": "Coupe de France",
+    "registros": 2057,
+    "com_lances": 0,
+    "com_estatisticas": 189,
+    "fontes": [
+     "fotmob"
+    ],
+    "ultima": "2026-11-29"
+   }
+  ]
+ },
+ "demonstracao": {
+  "resultados": [
+   {
+    "data": "2026-11-17",
+    "competicao": "African Cup of Nations qualification",
+    "mandante": "Guinea-Bissau",
+    "visitante": "Madagascar",
+    "gols_mandante": 2,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "African Cup of Nations qualification",
+    "mandante": "Lesotho",
+    "visitante": "Gabon",
+    "gols_mandante": 2,
+    "gols_visitante": 1,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "Friendly",
+    "mandante": "China",
+    "visitante": "Bahrain",
+    "gols_mandante": 2,
+    "gols_visitante": 2,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "CONCACAF Nations League",
+    "mandante": "Saint Lucia",
+    "visitante": "Barbados",
+    "gols_mandante": 2,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "Friendly",
+    "mandante": "Kuwait",
+    "visitante": "Honduras",
+    "gols_mandante": 0,
+    "gols_visitante": 2,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "Friendly",
+    "mandante": "Russia",
+    "visitante": "Venezuela",
+    "gols_mandante": 2,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "Basra International Tournament",
+    "mandante": "Iraq",
+    "visitante": "Iran",
+    "gols_mandante": 1,
+    "gols_visitante": 1,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "African Cup of Nations qualification",
+    "mandante": "Liberia",
+    "visitante": "Cape Verde",
+    "gols_mandante": 2,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "UEFA Nations League",
+    "mandante": "Israel",
+    "visitante": "Austria",
+    "gols_mandante": 1,
+    "gols_visitante": 1,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "King's Cup",
+    "mandante": "Thailand",
+    "visitante": "Tajikistan",
+    "gols_mandante": 3,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "Friendly",
+    "mandante": "Jordan",
+    "visitante": "Australia",
+    "gols_mandante": 2,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "Friendly",
+    "mandante": "Uruguay",
+    "visitante": "Dominican Republic",
+    "gols_mandante": 5,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "African Cup of Nations qualification",
+    "mandante": "Rwanda",
+    "visitante": "Mali",
+    "gols_mandante": 0,
+    "gols_visitante": 2,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "CONCACAF Nations League",
+    "mandante": "Saint Kitts and Nevis",
+    "visitante": "Bonaire",
+    "gols_mandante": 3,
+    "gols_visitante": 2,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "Friendly",
+    "mandante": "Argentina",
+    "visitante": "Costa Rica",
+    "gols_mandante": 7,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "African Cup of Nations qualification",
+    "mandante": "Kenya",
+    "visitante": "South Africa",
+    "gols_mandante": 1,
+    "gols_visitante": 2,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "African Cup of Nations qualification",
+    "mandante": "Malawi",
+    "visitante": "Egypt",
+    "gols_mandante": 0,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "VFF Cup",
+    "mandante": "Vietnam",
+    "visitante": "Kyrgyzstan",
+    "gols_mandante": 1,
+    "gols_visitante": 2,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "Friendly",
+    "mandante": "Saudi Arabia",
+    "visitante": "Uzbekistan",
+    "gols_mandante": 1,
+    "gols_visitante": 2,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "African Cup of Nations qualification",
+    "mandante": "Libya",
+    "visitante": "Tunisia",
+    "gols_mandante": 1,
+    "gols_visitante": 1,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "African Cup of Nations qualification",
+    "mandante": "Gambia",
+    "visitante": "Ivory Coast",
+    "gols_mandante": 2,
+    "gols_visitante": 2,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "UEFA Nations League",
+    "mandante": "Wales",
+    "visitante": "Portugal",
+    "gols_mandante": 2,
+    "gols_visitante": 3,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "UEFA Nations League",
+    "mandante": "Bosnia and Herzegovina",
+    "visitante": "Romania",
+    "gols_mandante": 2,
+    "gols_visitante": 1,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "CONCACAF Nations League",
+    "mandante": "Belize",
+    "visitante": "Sint Maarten",
+    "gols_mandante": 1,
+    "gols_visitante": 2,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "The Kallang Football Series",
+    "mandante": "Singapore",
+    "visitante": "Brazil",
+    "gols_mandante": 0,
+    "gols_visitante": 7,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "African Cup of Nations qualification",
+    "mandante": "Togo",
+    "visitante": "Algeria",
+    "gols_mandante": 3,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "UEFA Nations League",
+    "mandante": "Denmark",
+    "visitante": "Norway",
+    "gols_mandante": 2,
+    "gols_visitante": 3,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "CONCACAF Nations League",
+    "mandante": "United States",
+    "visitante": "Haiti",
+    "gols_mandante": 2,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "UEFA Nations League",
+    "mandante": "Ukraine",
+    "visitante": "Georgia",
+    "gols_mandante": 1,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   },
+   {
+    "data": "2026-11-17",
+    "competicao": "Basra International Tournament",
+    "mandante": "Lebanon",
+    "visitante": "Palestine",
+    "gols_mandante": 0,
+    "gols_visitante": 0,
+    "fonte": "intl"
+   }
+  ]
+ }
+}

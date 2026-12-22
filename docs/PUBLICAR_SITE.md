@@ -99,6 +99,42 @@ Faça um **segundo** app no Streamlit com `TIL_SITE_PERFIL = "A"` nos Secrets e 
 Um site configurado como A recusa instalar a base privada. O site público não tem atualização automática: para
 atualizá-lo, republique do PC.
 
+## Site público com vitrine (rodada 29), opcional
+Um app só, duas partes: a **vitrine** abre sem login para qualquer pessoa; o resto continua atrás da senha/contas.
+
+| Parte | Quem vê | O que mostra |
+|---|---|---|
+| Vitrine (Início, Academia, Cobertura, Demonstração) | qualquer pessoa, sem login | textos, metodologia, glossário, CONTAGENS da base por fonte/competição e resultados só de fontes abertas (openfootball, seleções, Wyscout com crédito) |
+| Área autenticada (Assistente, Busca, Scout, Escalação, Comparar, jogos, Dados & Fontes, Bastidores) | só quem tem a senha ou conta | tudo, como hoje |
+
+Quem abre sem login **nunca** baixa a base privada: a vitrine lê só `public/vitrine_publica.json`.
+
+Passos (no PC, app fechado):
+1. Gerar o arquivo público (só contagens e fontes abertas; nenhuma partida da ESPN/FotMob/Transfermarkt entra):
+   ```powershell
+   python -m src.tools.vitrine_publica
+   ```
+2. Conferir o arquivo (abra `public\vitrine_publica.json` e veja que só há números, nomes de competição e partidas de
+   openfootball/intl/wyscout) e fazer o commit dele na `main`:
+   ```powershell
+   git add public/vitrine_publica.json
+   git commit -m "Vitrine: contagens públicas"
+   git push
+   ```
+3. Atualizar o branch `site`: GitHub → Actions → `site-branch.yml` → **Run workflow** (campo vazio).
+4. No Streamlit (share.streamlit.io) → o app → **Settings → Secrets**, acrescentar uma linha e manter a trava:
+   ```toml
+   TIL_VITRINE = "1"
+   TIL_SENHA = "<a sua senha>"          # ou TIL_CONTAS = "1" + TIL_CONVITE (contas individuais)
+   # TIL_VITRINE_CONTATO = "texto de contato mostrado em 'Como pedir acesso'"  (opcional; não ponha e-mail pessoal sem querer)
+   ```
+5. **Settings → Sharing → "This app is public"** (só o dono pode mudar isso). Sem esse passo o Streamlit continua
+   pedindo login da conta Streamlit antes de chegar à vitrine.
+6. Conferir num navegador anônimo/celular: abre o Início da vitrine; `?v=scout` ou "Entrar" pedem a senha.
+
+Desligar: apague `TIL_VITRINE` (ou ponha `0`) — tudo volta para trás da senha. Valor errado (ex.: `talvez`) também
+deixa a vitrine DESLIGADA (falha fechada). Para atualizar as contagens, repita os passos 1–3.
+
 ## Limites honestos
 - **Não é 24 h garantido.** O Streamlit hiberna o app depois de ~12 h sem visita. Quem abrir o link acorda o app (até
   alguns minutos na primeira vez). Não usamos "pings" para driblar isso.

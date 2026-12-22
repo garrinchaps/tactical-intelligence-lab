@@ -135,6 +135,80 @@ def _unique_cached(version: str, n_rows: int) -> int:
     return unique_fixtures(cached_catalog(include_score_only=True))
 
 
+@st.cache_data(show_spinner=False, max_entries=4, ttl=6 * 3600)
+def _matrix_cached(version: str) -> dict:
+    """Rodada 29: matriz de cobertura (agregados SQL) — refeita só quando o catálogo muda (versão estável)."""
+    from src.data_hub import coverage_matrix as cm
+
+    svc = get_service()
+    with svc.db.connect() as conn:
+        df = cm.compute(conn)
+    return {"df": df, "market": cm.market_matrix()}
+
+
+def _coverage_matrix() -> None:
+    """Rodada 29: Fonte × País × Competição × Temporada × Tipo de dado, do banco (nunca 'completo' só com placar)."""
+    from src.data_hub import coverage_matrix as cm
+
+    st.markdown("#### 🗺️ Matriz de cobertura real")
+    st.caption("Calculada do banco, jogo a jogo, em SQL: cada tipo só conta quando a linha existe na tabela própria "
+               "(escalação em match_lineups, estatística em match_team_stats/match_player_stats, tracking em "
+               "match_tracking…). Jogo só com placar conta apenas em Resultados.")
+    st.caption(" · ".join(cm.LEGEND.values()))
+    svc = get_service()
+    data = _matrix_cached(svc.db.stable_version())
+    df = data["df"]
+    if df.empty:
+        empty_state("Sem partidas reais na base", "Sincronize uma fonte em 📦 Base & sincronização.", "🗺️")
+        return
+    with st.form("cov_matrix_filtros"):
+        a, b, c = st.columns(3)
+        paises = sorted(df["pais"].astype(str).unique())
+        p_sel = a.multiselect("País", paises, key="cov_pais")
+        pool = df[df["pais"].isin(p_sel)] if p_sel else df
+        c_sel = b.multiselect("Competição", sorted(pool["competicao"].astype(str).unique()), key="cov_comp")
+        f_sel = c.multiselect("Fonte", sorted(df["fonte"].astype(str).unique()), key="cov_fonte")
+        only_gaps = st.checkbox("Só recortes com algum tipo parcial ou ausente (exceto tracking/físico)", key="cov_gaps")
+        st.form_submit_button("Aplicar filtros")
+    view = df
+    if p_sel:
+        view = view[view["pais"].isin(p_sel)]
+    if c_sel:
+        view = view[view["competicao"].isin(c_sel)]
+    if f_sel:
+        view = view[view["fonte"].isin(f_sel)]
+    if only_gaps:
+        core = [k for k, _ in cm.MATCH_TYPES if k not in ("tracking", "fisico")]
+        view = view[(view[core] != "completo").any(axis=1)]
+    s = cm.summary(view)
+    cols = st.columns(4)
+    so = int(view.loc[view["so_placar"], "partidas"].sum())
+    cols[0].metric("Recortes (fonte × competição × temporada)", f"{len(view):,}".replace(",", "."))
+    cols[1].metric("Jogos no recorte", _fmt(view["partidas"].sum()))
+    cols[2].metric("Jogos em recortes só com placar", _fmt(so))
+    cols[3].metric("Jogos com tracking", _fmt(view["n_tracking"].sum()))
+    st.markdown("##### Por fonte")
+    sv = s.rename(columns={"fonte": "Fonte", "partidas": "Jogos"})
+    for k, lab in cm.MATCH_TYPES:
+        sv[lab] = [cm.cell_text(n, t) for n, t in zip(s[f"n_{k}"], s["partidas"])]
+    comparison_table(sv[["Fonte", "Jogos"] + [lab for _, lab in cm.MATCH_TYPES]],
+                     "Eventos = lances em disco OU nível EVENTS declarado pelo conector (StatsBomb/Wyscout/OpenPlay "
+                     "leem os lances do arquivo da fonte ao abrir).")
+    st.markdown("##### Por competição e temporada")
+    comparison_table(cm.display(view.head(3000)),
+                     "Mostra até 3.000 recortes; use os filtros para chegar ao que interessa.")
+    m = data["market"]
+    st.markdown("##### Mercado e contratos (Transfermarkt, por liga do clube)")
+    if m is None or m.empty:
+        st.caption("⬜ ausente — o cadastro do Transfermarkt não está no lake (data/lake/tm_jogadores). "
+                   "Rode `python -m src.data_hub.sync --only transfermarkt`.")
+    else:
+        mv = m[m["pais"].isin(p_sel)] if p_sel else m
+        comparison_table(cm.market_display(mv).head(2000),
+                         "Denominador = jogadores do cadastro com o clube naquela liga; mercado = com valor de mercado; "
+                         "contratos = com data de fim de contrato.")
+
+
 def _overview(reg: ProvenanceRegistry) -> None:
     svc = get_service()
     from src.ui.context import cached_catalog
@@ -455,8 +529,15 @@ def render(_ctx=None) -> None:
               on_change=lambda: st.session_state.__setitem__("_show_score_only", st.session_state["w_show_score_only"]),
               help="Desligado (padrão): o app só mostra jogos com eventos ou estatísticas — os únicos que dão análise.")
     reg = ProvenanceRegistry()
-    t0, t1, t5, t2, t3, t4 = st.tabs(["🩺 Painel de fontes", "📦 Base & sincronização", "🧩 Base unificada",
-                                      "📚 Catálogo YAML", "🧬 Schema canônico", "📁 Arquivos de scout"])
+    t0, t6, t1, t5, t2, t3, t4 = st.tabs(["🩺 Painel de fontes", "🗺️ Matriz de cobertura", "📦 Base & sincronização",
+                                          "🧩 Base unificada", "📚 Catálogo YAML", "🧬 Schema canônico",
+                                          "📁 Arquivos de scout"], key="cat_tabs", on_change="rerun")
+    with t6:
+        try:
+            if getattr(t6, "open", None) is not False:       # só monta (e consulta o banco) com a aba aberta
+                _coverage_matrix()
+        except Exception as exc:
+            error_state("Matriz de cobertura indisponível", exc)
     with t0:
         try:
             _health_panel()

@@ -30,10 +30,16 @@ POLICY: Dict[str, str] = {
     "understat": EXCLUDE,
     "fdcouk": EXCLUDE,
     "open_matchday": EXCLUDE,
+    # rodada 29: MIT (Copyright (c) 2020 SkillCorner) — redistribuir exige manter o aviso; o README pede crédito
+    "skillcorner": ATTRIB,
+    # rodada 29: Metrica Sports sample-data NÃO tem licença declarada (GitHub: license = null; README só pede uso
+    # "responsável" e reconhecimento da fonte) — sem licença explícita = HOLD (não integrada)
+    "metrica": HOLD,
 }
 
 ATTRIBUTION: Dict[str, str] = {
     "wyscout": "Wyscout Public Dataset — Pappalardo et al., Scientific Data 6:236 (2019), CC BY 4.0.",
+    "skillcorner": "Tracking: SkillCorner Open Data (github.com/SkillCorner/opendata), MIT — Copyright (c) 2020 SkillCorner.",
 }
 
 PUBLIC = (ALLOW, ATTRIB)
@@ -120,6 +126,12 @@ REGISTRY: List[Dict[str, str]] = [
      "url": "https://www.football-data.co.uk", "uso": "resultados e odds históricas"},
     {"fonte": "open_matchday", "nome": "open-matchday", "licenca": "não declarada", "url": "",
      "uso": "resultados"},
+    {"fonte": "skillcorner", "nome": "SkillCorner Open Data", "licenca": "MIT (manter o aviso; crédito pedido)",
+     "url": "https://github.com/SkillCorner/opendata", "uso": "tracking de 10 jogos da A-League 2024/25"},
+    {"fonte": "metrica", "nome": "Metrica Sports sample-data", "licenca": "não declarada (pede reconhecimento)",
+     "url": "https://github.com/metrica-sports/sample-data", "uso": "3 jogos anônimos com tracking e eventos (não integrada)"},
+    {"fonte": "openligadb", "nome": "OpenLigaDB", "licenca": "ODbL 1.0 (atribuição + compartilhar igual)",
+     "url": "https://www.openligadb.de", "uso": "resultados da Alemanha (não integrada)"},
 ]
 
 

@@ -38,7 +38,8 @@ ALL_SOURCES = ["statsbomb", "wyscout", "fdcouk", "openfootball", "brasileirao", 
                "open_sources", "lake"]
 # cargas pesadas, só quando pedidas com --only (não entram na sincronização padrão nem na automática)
 HEAVY_SOURCES = ["espn_historico", "openplay", "cbf", "estatisticas_brasil", "espn_temporada", "espn_resumos",
-                 "espn_elencos", "espn_narracao", "espn_detalhes", "fotmob_temporada", "fotmob_jogos", "fotmob_recentes", "fotmob_tudo", "fotmob_elencos"]
+                 "espn_elencos", "espn_narracao", "espn_detalhes", "fotmob_temporada", "fotmob_jogos", "fotmob_recentes", "fotmob_tudo", "fotmob_elencos",
+                 "skillcorner"]
 # --tudo: a base completa, em ordem (catálogos → estatísticas → eventos → histórico ESPN → APIs com chave →
 # bases do lake → ligação entre fontes). Fontes sem chave/flag no .env são puladas e avisadas.
 EVERYTHING = ["statsbomb", "wyscout", "fdcouk", "openfootball", "open_sources", "brasileirao", "open_matchday",
@@ -156,6 +157,8 @@ def run_sync(
         "open_matchday": lambda: _community("open_matchday", svc, say),
         "cbf": lambda: _community("cbf", svc, say),
         "openplay": lambda: _community("openplay", svc, say),
+        # rodada 29: tracking aberto da SkillCorner (MIT, 10 jogos, ~90 MB cada; o arquivo é apagado depois)
+        "skillcorner": lambda: _skillcorner(svc, say, summaries_limit),
         "fdcouk": lambda: svc.fdcouk.sync(seasons_back=seasons_back, progress=say),
         "transfermarkt": lambda: _lake_job("transfermarkt", svc, say, seasons_back),
         "understat": lambda: _lake_job("understat", svc, say, seasons_back),
@@ -186,6 +189,16 @@ def run_sync(
             results[src] = {"status": "DESATIVADA"}
             say(f"• {src}: desativada (sem chave/flag no .env) [{DESATIVADO}] — nada foi coletado")
             continue
+        try:                                             # rodada 29: disjuntor/quarentena (src/ops/actuators.py)
+            from src.ops import actuators as _OPS
+
+            _blocked = _OPS.blocked_reason(src)
+        except Exception:                                # noqa: BLE001 — o atuador nunca impede a sincronização
+            _OPS, _blocked = None, None
+        if _blocked:
+            results[src] = {"status": "BLOQUEADA", "motivo": _blocked}
+            say(f"• {src}: pausada — {_blocked} [{BLOQUEADO}] (desfazer: python -m src.ops.actuators --fechar {src})")
+            continue
         started = utc_now()
         say(f"• {src}: sincronizando...")
         try:
@@ -210,6 +223,11 @@ def run_sync(
             db.log_sync(src, started, "ERRO", 0, 0, redact(f"{exc}\n{traceback.format_exc()[-800:]}"))
             results[src] = {"status": "ERRO", "message": redact(exc)}
             say(f"  ✖ {src}: {redact(exc)} [{FALHOU}]")
+        if _OPS is not None and results[src].get("status") in ("OK", "ERRO"):
+            try:
+                _OPS.record_result(src, results[src]["status"] == "OK", str(results[src].get("message") or ""), db=db)
+            except Exception:                            # noqa: BLE001
+                pass
         net_log(src, f"{results[src].get('status')}: {redact(results[src])[:300]}")
 
     if prefetch_events > 0:
@@ -244,6 +262,12 @@ def run_sync(
     except Exception as exc:  # pragma: no cover - relatório nunca derruba a sincronização
         say(f"  ✖ cobertura: {exc}")
     return results
+
+
+def _skillcorner(svc: MatchDataService, say: Callable[[str], None], limit: int) -> Dict[str, int]:
+    from src.data_hub.sources.skillcorner import SkillCornerProvider
+
+    return SkillCornerProvider(svc.db).sync(limit=min(int(limit or 10), 10), progress=say)
 
 
 def _community(name: str, svc: MatchDataService, say: Callable[[str], None]) -> Dict[str, int]:

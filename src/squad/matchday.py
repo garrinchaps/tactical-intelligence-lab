@@ -515,6 +515,15 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
     df["carga"] = [(loads.get(n) or {}).get("nivel", "sem dado") for n in df["nome"]]
     df["carga_porque"] = [(loads.get(n) or {}).get("porque", "sem jogos recentes na base") for n in df["nome"]]
     df["carga_cobertura"] = [coverage_text(loads.get(n) or {}) for n in df["nome"]]
+    # rodada 29: as 5 camadas (exposição, fadiga potencial por setor, recuperação estimada, disponibilidade, incerteza)
+    from src.squad.load import readiness
+
+    _av = df["indisponivel"] if "indisponivel" in df else pd.Series([None] * len(df), index=df.index)
+    _dv = df["duvida"] if "duvida" in df else pd.Series([None] * len(df), index=df.index)
+    df["prontidao"] = [readiness(loads.get(n) or {}, papel, av if av else (f"dúvida: {dv}" if dv else None))
+                       for n, papel, av, dv in zip(df["nome"], df["papel"], _av, _dv)]
+    df["carga_alerta"] = [r.get("alerta") or "" for r in df["prontidao"]]
+    df["carga_fadiga"] = [r["fadiga"]["nivel"] for r in df["prontidao"]]
     carga_ref = {"dia": load_ref.strftime("%Y-%m-%d"), "do_jogo": load_from_kickoff,
                  "texto": reference_label(load_ref, load_from_kickoff)}
     forms = Counter(lu.drop_duplicates("match_id").head(3)["formation"].dropna()) if not lu.empty else Counter()
@@ -739,7 +748,12 @@ def reasons(row: Dict[str, Any], slot_role: str, bench: pd.DataFrame, n_games: i
             out.append(f"{_rpt(slot_role)} em {share}% das vezes que começou jogando")
     elif row.get("papel") and row["papel"] != slot_role:
         out.append(f"adaptado: costuma jogar de {_rpt(row['papel'])}")
-    if row.get("carga") in ("alta", "média"):
+    if row.get("carga_alerta"):                     # rodada 29: alerta pela regra do setor (prontidão, nunca lesão)
+        out.append(f"🔋 {row['carga_alerta']} — {row.get('carga_porque', '')} (regra por setor; não mede lesão)")
+    elif row.get("carga") in ("alta", "média") and row.get("carga_fadiga") == "sem sinal":
+        out.append(f"🔋 carga {row['carga']} pela régua geral ({row.get('carga_porque', '')}), mas a regra do setor dele "
+                   "não acusa fadiga potencial (não mede lesão)")
+    elif row.get("carga") in ("alta", "média"):
         out.append(f"🔋 carga {row['carga']}: {row.get('carga_porque', '')} — prontidão para o próximo jogo pede atenção "
                    "(estimativa por minutos e descanso; não mede lesão)")
     g_, a_ = _known_int(row, "gols"), _known_int(row, "assistencias")      # 28v: NaN/None = sem registro, não 0
