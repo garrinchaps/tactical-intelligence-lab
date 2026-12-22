@@ -6,7 +6,7 @@ from src.scout import engine as E
 
 def _old(q, r, t, c, u, rf):
     sporting = q if q is not None else 48
-    need = float(u or 50)
+    need = 50.0 if u is None else float(u)        # r28v (TIL-SCOUT-076): `u or 50` reproduzia o bug do zero
     return .27 * sporting + .32 * r + .15 * t + .11 * c + .10 * need + .05 * (rf * 100)
 
 
@@ -14,7 +14,7 @@ def test_nota_igual_a_formula_antiga():
     rng = np.random.default_rng(3)
     for _ in range(200):
         q = None if rng.random() < .2 else float(rng.uniform(40, 90))
-        u = None if rng.random() < .2 else float(rng.uniform(0, 100))
+        u = None if rng.random() < .2 else (0.0 if rng.random() < .1 else float(rng.uniform(0, 100)))
         r, t, c = (float(x) for x in rng.uniform(0, 100, 3))
         rf = float(rng.uniform(0, 1))
         parts, _ = E.score_parts(q, r, t, c, u, rf)
