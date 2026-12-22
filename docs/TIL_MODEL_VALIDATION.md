@@ -102,6 +102,46 @@ Na base real (GitHub Actions): Actions → **Site - diagnóstico de memória (ma
 
 ## 6. Resultados
 
-**Aguardando execução na base real.** Até agora só a base sintética dos testes foi usada. Nela, a habilidade é
-persistente e o modelo dá "antecipa", o que confirma que o mecanismo funciona. Isso não diz nada sobre os jogadores
-reais.
+### 6.1 Primeira execução na base REAL (22/12/2026, GitHub Actions run 51034223310)
+
+- **Base:** a base cheia do robô diário (`trabalho.db`, 4,9 GB aberta, jogos de 07/12/2023 a 21/12/2026). A
+  primeira tentativa, com a base reduzida do site, deu "inconclusivo" por falta de histórico (run 51033532045).
+- **Desenho:** um corte em 01/07/2025, 365 dias antes e 365 depois, bootstrap 300× reamostrando JOGADORES
+  (semente 29). Ao todo 10.619 jogadores; 1.316.902 atuações lidas.
+
+**Alvo 1: nota média FotMob/ESPN no ano seguinte** (jogos ≥ 20 min)
+
+| previsor | ρ de Spearman [IC 95%] | n |
+|---|---|---|
+| nota do laboratório (só jogos antes do corte) | **0,288 [0,261; 0,312]** | 4.632 |
+| só minutos antes | 0,175 [0,154; 0,196] | 7.094 |
+| só a nota FotMob/ESPN do ano anterior | **0,447 [0,427; 0,468]** | 7.073 |
+| só valor de mercado | indisponível (o pacote não leva `tm_valores`) | 0 |
+
+**Alvo 2: produção por 90 na função no ano seguinte**
+
+| previsor | ρ [IC 95%] | n |
+|---|---|---|
+| nota do laboratório | **0,332 [0,307; 0,360]** | 4.260 |
+| só minutos antes | 0,067 [0,036; 0,094] | 5.036 |
+| só a nota do ano anterior | 0,282 [0,254; 0,309] | 4.933 |
+
+**Contratações** (mudança de clube detectada pelas escalações; o Transfermarkt não estava no pacote):
+- 17.410 candidatas e 5.254 medidas. As exclusões estão contadas: 10.706 censuradas (janela além do fim da base),
+  1.015 homônimos, 362 sem cobertura, 45 sem estado antes e 28 com identidade não confirmada.
+- 57,8% viraram jogador no clube novo (900+ min); a mediana foi de 1.121 min.
+- Erro de colocação da previsão: 28,7 pontos percentuais. O acaso daria 33,3.
+
+**Leitura honesta:**
+1. A nota do laboratório **antecipa** o futuro, com o IC 95% acima de zero nos dois alvos e em quase todas as
+   ligas. Ela também é **melhor que só minutos**.
+2. Para prever a **nota futura**, a própria **nota FotMob/ESPN do ano anterior é MELHOR** (diferença −0,16, com
+   IC abaixo de zero). Isso é esperado, porque o alvo é medido na mesma régua. Mesmo assim, é um resultado
+   negativo que precisa ficar registrado.
+3. Para prever a **produção na função**, a nota do laboratório ganha por pouco (+0,04, IC [0,007; 0,069]).
+4. Algumas ligas ficam com IC que inclui zero na nota: Bélgica, Suécia, Série B, Eredivisie e Noruega.
+   Nelas a nota não está provada.
+5. **Próximo passo, já indicado:** testar uma combinação (nota do laboratório + nota externa do ano anterior),
+   validada no mesmo protocolo, antes de mexer no overall. Até lá o overall não muda.
+6. Também faltam: o baseline de valor de mercado (levar `tm_valores` ao pacote do robô), mais de um corte
+   (01/01/2025 e 01/01/2026) e o drift entre fotografias, que pede duas fotografias guardadas.
