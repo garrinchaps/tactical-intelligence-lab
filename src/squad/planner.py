@@ -250,20 +250,62 @@ def season_usage(appearances: Optional[pd.DataFrame], player_ids: Iterable[Any],
                          "assistencias": g["assistencias"].sum()}).reset_index()
 
 
+# rodada 28v (TIL-SQUAD-099): UMA fonte de verdade para os pesos da nota do laboratório. A docstring de `lab_rating`
+# é gerada a partir daqui (antes dizia 0,55/0,20/0,35/0,10 — soma 1,20 — enquanto o código usava 0,35/0,20/0,35/0,10).
+LAB_RATING_WEIGHTS: Dict[str, float] = {"valor": 0.35, "uso": 0.20, "desempenho": 0.35, "externa": 0.10}
+_LAB_RATING_DOC = """
+    Nota do laboratório (0–100) — uma estimativa declarada, não a nota de um olheiro. Pesos (LAB_RATING_WEIGHTS,
+    somam {total}):
+      valor   — percentil do valor de mercado (escala log) entre atletas da MESMA função na referência (peso {valor});
+      uso     — percentil dos minutos na temporada no próprio elenco + participação em gols por 90 para meias e
+                atacantes (peso {uso});
+      desempenho — qualidade da janela de escalações/nota 2.0 por posição (`player_performance`, peso {desempenho});
+      externa — nota de fonte externa (ex.: Simonetti) já em 0–100, quando o nome bate SEM ambiguidade (peso {externa});
+      manual  — nota digitada por você ao adicionar o atleta substitui tudo.
+    Só entram os componentes presentes para o atleta; os pesos deles são renormalizados para somar 1 (coluna
+    `pesos_aplicados`, ex.: só valor e uso → 0,64/0,36). Nenhum componente → nota vazia e `nota_base` "sem base".
+    Ligação por nome (TIL-ID-100): nome exato primeiro; pelo núcleo do nome só quando ele é ÚNICO dos dois lados
+    (dois "Vitor Hugo" com notas diferentes na fonte externa não emprestam nota a ninguém).
+"""
+
+
+def _fmt_w(x: float) -> str:
+    return f"{x:.2f}".replace(".", ",")
+
+
+def applied_weights(components: Iterable[str]) -> Dict[str, float]:
+    """Pesos renormalizados dos componentes presentes (somam 1); vazio sem componente."""
+    comp = [k for k in components if k in LAB_RATING_WEIGHTS]
+    tot = sum(LAB_RATING_WEIGHTS[k] for k in comp)
+    return {k: LAB_RATING_WEIGHTS[k] / tot for k in comp} if tot else {}
+
+
+def applied_weights_text(components: Iterable[str]) -> str:
+    w = applied_weights(components)
+    return " · ".join(f"{k} {_fmt_w(v)}" for k, v in w.items()) if w else "sem base"
+
+
+def _unique_name_map(names: pd.Series, values: pd.Series, target: pd.Series) -> pd.Series:
+    """Liga `target` (nomes do elenco) a `values` por nome: exato primeiro; pelo núcleo do nome (player_core) só quando
+    o núcleo é único na fonte (ou todas as linhas dele têm o MESMO valor) e único no elenco. Núcleo com valores
+    diferentes na fonte (homônimos) não liga nem pelo nome exato — o nome sozinho não prova a pessoa. Ambíguo → NaN."""
+    from src.data_lake.ids import player_core
+
+    src = pd.DataFrame({"n": names.astype(str), "v": pd.to_numeric(values, errors="coerce")}).dropna(subset=["v"])
+    exact_vals = src.groupby("n")["v"].agg(lambda s: s.iloc[0] if s.nunique() == 1 else np.nan)
+    src["c"] = src["n"].map(player_core)
+    core_vals = src.groupby("c")["v"].agg(lambda s: s.iloc[0] if s.nunique() == 1 else np.nan)
+    tcore = target.map(player_core)
+    dup_core = tcore.map(tcore.value_counts()) > 1
+    conflict = tcore.map(core_vals).isna() & tcore.isin(set(core_vals.index))   # núcleo com valores diferentes
+    out = target.astype(str).map(exact_vals).where(~conflict)
+    by_core = tcore.map(core_vals).where(~dup_core)
+    return out.where(out.notna(), by_core).astype(float)
+
+
 def lab_rating(squad: pd.DataFrame, reference: Optional[pd.DataFrame] = None,
                usage: Optional[pd.DataFrame] = None, external: Optional[pd.DataFrame] = None,
                player_performance: Optional[pd.DataFrame] = None) -> pd.DataFrame:
-    """
-    Nota do laboratório (0–100) — uma estimativa declarada, não a nota de um olheiro:
-      valor   — percentil do valor de mercado (escala log) entre atletas da MESMA função na referência (peso 0,55);
-      uso     — percentil dos minutos na temporada no próprio elenco + participação em gols por 90 para meias e
-                atacantes (peso 0,20);
-      estatística — nota de desempenho 2.0 por posição, quando há amostra confiável (peso 0,35);
-      externa — nota de fonte externa (ex.: Simonetti) já em 0–100, quando o nome bate (peso 0,10, ou mais
-                quando é a única base);
-      manual  — nota digitada por você ao adicionar o atleta substitui tudo. Sem estatística individual suficiente,
-                os pesos disponíveis são renormalizados e o cálculo anterior continua funcionando.
-    """
     df = squad.copy()
     ref = reference if reference is not None and not reference.empty else df
     ref = ref.assign(papel=[natural_role(f, p) for f, p in zip(ref.get("funcao", pd.Series(index=ref.index)),
@@ -291,22 +333,18 @@ def lab_rating(squad: pd.DataFrame, reference: Optional[pd.DataFrame] = None,
         df["minutos_temporada"] = mins
         df["gols_temporada"] = u.map(lambda d: d.get("gols"))
         df["assist_temporada"] = u.map(lambda d: d.get("assistencias"))
-    from src.data_lake.ids import player_core
-
+    # rodada 28v (TIL-ID-100): antes `drop_duplicates` pelo núcleo do nome — o primeiro homônimo da fonte emprestava a
+    # nota a todo atleta com o mesmo nome. Agora: nome exato, núcleo só sem ambiguidade (`_unique_name_map`).
     if external is not None and not external.empty:
-        ext = external.assign(_c=external["nome"].map(player_core)).drop_duplicates("_c").set_index("_c")["nota"]
-        comps["externa"] = df["nome"].map(player_core).map(ext).astype(float)
+        comps["externa"] = _unique_name_map(external["nome"], external["nota"], df["nome"])
     if player_performance is not None and not player_performance.empty:
         name_col = "nome" if "nome" in player_performance else "jogador" if "jogador" in player_performance else None
         score_col = "qualidade" if "qualidade" in player_performance else "desempenho" if "desempenho" in player_performance else None
         if name_col and score_col:
-            perf = player_performance[[name_col, score_col]].copy()
-            perf["_core"] = perf[name_col].map(player_core)
-            perf[score_col] = pd.to_numeric(perf[score_col], errors="coerce")
-            perf = perf.dropna(subset=["_core", score_col]).drop_duplicates("_core", keep="last")
-            score_map = (perf.set_index("_core")[score_col] * 10).to_dict()
-            comps["desempenho"] = df["nome"].map(player_core).map(score_map).astype(float)
-    weights = {"valor": 0.35, "uso": 0.20, "externa": 0.10, "desempenho": 0.35}
+            perf = player_performance[[name_col, score_col]].dropna(subset=[name_col])
+            comps["desempenho"] = _unique_name_map(perf[name_col], pd.to_numeric(perf[score_col], errors="coerce") * 10,
+                                                   df["nome"])
+    weights = LAB_RATING_WEIGHTS
     num = pd.Series(0.0, index=df.index)
     den = pd.Series(0.0, index=df.index)
     used: List[List[str]] = [[] for _ in range(len(df))]
@@ -317,19 +355,35 @@ def lab_rating(squad: pd.DataFrame, reference: Optional[pd.DataFrame] = None,
         for i in np.flatnonzero(ok.to_numpy()):
             used[i].append(k)
     nota = (num / den.replace(0, np.nan)).round(0)
-    manual = pd.to_numeric(df.get("nota_manual"), errors="coerce")
+    manual = (pd.to_numeric(df["nota_manual"], errors="coerce") if "nota_manual" in df
+              else pd.Series(np.nan, index=df.index))
     nota = nota.where(manual.isna(), manual)
     df["nota"] = nota
     df["nota_base"] = ["manual" if pd.notna(m) else (" + ".join(u) if u else "sem base") for m, u in zip(manual, used)]
+    # pesos efetivamente usados por atleta, em texto (somam 1 quando há ao menos um componente) — texto e não dict
+    # para a coluna continuar comparável/ordenável nas tabelas e no cache
+    df["pesos_aplicados"] = ["manual 1,00" if pd.notna(m) else applied_weights_text(u) for m, u in zip(manual, used)]
     return df
 
 
+lab_rating.__doc__ = _LAB_RATING_DOC.format(total=_fmt_w(sum(LAB_RATING_WEIGHTS.values())),
+                                            **{k: _fmt_w(v) for k, v in LAB_RATING_WEIGHTS.items()})
+
+
 # ------------------------------------------------------------------------------------------------ escalações
+UNRATED_SELECTION = 0.0      # nota usada NA ESCOLHA para quem não tem nota (neutra, declarada; nunca exibida como nota)
+UNRATED_TIEBREAK = 0.01      # desempate entre atletas sem nota: o que encaixa melhor na vaga
 def best_xi(squad: pd.DataFrame, formation: str = "4-3-3", bonus: Optional[Dict[str, float]] = None,
             locked: Optional[Dict[int, str]] = None) -> List[Dict[str, Any]]:
     """
-    Melhor XI para a formação: maximiza Σ nota × encaixe (algoritmo húngaro). `bonus` soma pontos por atleta
-    (ajuste para o adversário); `locked` fixa atletas em vagas (índice da vaga → nome).
+    Melhor XI para a formação: maximiza Σ (nota + bônus) × encaixe (algoritmo húngaro). `bonus` soma pontos por atleta
+    (ajuste para o adversário, titularidade recente); `locked` fixa atletas em vagas (índice da vaga → nome).
+
+    Rodada 28v (TIL-SQUAD-098) — nota AUSENTE é estado próprio, não "nota 40": na escolha ela vale
+    `UNRATED_SELECTION` (0, peso neutro declarado) mais um desempate mínimo pelo encaixe (`UNRATED_TIEBREAK`). Assim
+    quem não tem nota só entra quando não há alternativa com nota para a vaga — ou quando outra evidência (o `bonus`,
+    ex.: titularidade recente) o coloca lá. Cada vaga devolve `nota` (observada, None se não há), `nota_escolha` (o
+    número usado no algoritmo), `sem_nota` e, quando é o caso, `motivo_sem_nota` para o porquê.
     """
     from scipy.optimize import linear_sum_assignment
 
@@ -337,12 +391,15 @@ def best_xi(squad: pd.DataFrame, formation: str = "4-3-3", bonus: Optional[Dict[
     sq = squad.reset_index(drop=True)
     if sq.empty:
         return [{"vaga": i, "papel": r, "x": x, "y": y, "jogador": None} for i, (r, x, y) in enumerate(slots)]
-    nota = pd.to_numeric(sq.get("nota"), errors="coerce").fillna(40).to_numpy(float)
+    observed = pd.to_numeric(sq.get("nota"), errors="coerce") if "nota" in sq else pd.Series(np.nan, index=sq.index)
+    unrated = observed.isna().to_numpy()
+    nota = observed.fillna(UNRATED_SELECTION).to_numpy(float)
     b = np.array([float((bonus or {}).get(n, 0.0)) for n in sq["nome"]])
     score = np.zeros((len(slots), len(sq)))
     for i, (role, _, _) in enumerate(slots):
         for j, prole in enumerate(sq["papel"]):
-            score[i, j] = (nota[j] + b[j]) * fit(role, prole)
+            f_ = fit(role, prole)
+            score[i, j] = (nota[j] + b[j]) * f_ + (UNRATED_TIEBREAK * f_ if unrated[j] else 0.0)
     for i, name in (locked or {}).items():
         if name in set(sq["nome"]):
             j = int(np.flatnonzero(sq["nome"].to_numpy() == name)[0])
@@ -352,12 +409,25 @@ def best_xi(squad: pd.DataFrame, formation: str = "4-3-3", bonus: Optional[Dict[
     r, c = linear_sum_assignment(-score)
     out = []
     pick = dict(zip(r, c))
+    chosen = set(pick.values())
     for i, (role, x, y) in enumerate(slots):
         j = pick.get(i)
         row = sq.iloc[j] if j is not None else None
+        no_rating = bool(row is not None and unrated[j])
+        why = None
+        if no_rating:
+            if b[j] > 0:
+                why = "sem nota no laboratório: entrou por outra evidência (titularidade recente/ajuste ao rival), não por nota"
+            else:
+                free = [jj for jj in range(len(sq)) if not unrated[jj] and jj not in chosen and fit(role, sq["papel"].iloc[jj]) > 0]
+                why = ("sem nota no laboratório: entrou por falta de alternativa com nota para a vaga"
+                       if not free else "sem nota no laboratório: entrou pelo encaixe na posição (há atletas com nota "
+                                        "que encaixam pior no desenho)")
         out.append({"vaga": i, "papel": role, "papel_pt": ROLE_PT[role], "x": x, "y": y,
                     "jogador": None if row is None else row["nome"],
-                    "nota": None if row is None or pd.isna(row.get("nota")) else float(row["nota"]),
+                    "nota": None if row is None or pd.isna(observed.iloc[j]) else float(observed.iloc[j]),
+                    "nota_escolha": None if row is None else float(nota[j] + b[j]),
+                    "sem_nota": no_rating, "motivo_sem_nota": why, **({"porque": [why]} if why else {}),
                     "encaixe": None if row is None else round(fit(role, row["papel"]), 2),
                     "papel_natural": None if row is None else ROLE_PT.get(row["papel"], "—")})
     return out

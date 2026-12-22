@@ -138,3 +138,105 @@ def test_threats_nao_mostra_nan():
     t = threats({"jogadores": pl})
     assert t[0] == {"nome": "A", "gols": 3, "assistencias": None, "papel": "ST", "lado": ""}
     assert t[1]["gols"] is None and t[1]["assistencias"] == 2
+
+
+# ------------------------------------------------------------------ TIL-SQUAD-098
+def _sq(rows):
+    return pd.DataFrame(rows, columns=["nome", "papel", "nota"])
+
+
+def test_best_xi_sem_nota_so_entra_sem_alternativa():
+    from src.squad.planner import best_xi
+
+    # dois centroavantes: um com nota 30 (baixa) e um sem nota — antes o "40" artificial passava o medido
+    sq = _sq([("Medido", "ST", 30.0), ("SemNota", "ST", np.nan)] + [(f"J{i}", r, 70.0) for i, r in enumerate(
+        ["GK", "LB", "CB", "CB", "RB", "CM", "CM", "CM", "LW", "RW"])])
+    xi = best_xi(sq, "4-3-3")
+    st_ = next(p for p in xi if p["papel"] == "ST")
+    assert st_["jogador"] == "Medido" and st_["nota"] == 30 and not st_["sem_nota"]
+
+
+def test_best_xi_todos_sem_nota_escolhe_pelo_encaixe_e_marca():
+    from src.squad.planner import UNRATED_SELECTION, best_xi
+
+    roles = ["GK", "LB", "CB", "CB", "RB", "CM", "DM", "CM", "LW", "RW", "ST"]
+    sq = _sq([(f"J{i}", r, np.nan) for i, r in enumerate(roles)])
+    xi = best_xi(sq, "4-3-3")
+    assert all(p["sem_nota"] and p["nota"] is None for p in xi)
+    assert all(p["nota_escolha"] == UNRATED_SELECTION for p in xi)
+    assert all(p["encaixe"] == 1.0 for p in xi)                       # cada um na posição de origem
+    assert all("falta de alternativa com nota" in p["motivo_sem_nota"] for p in xi)
+    assert all(p["porque"] == [p["motivo_sem_nota"]] for p in xi)
+
+
+def test_best_xi_mistura_e_vaga_sem_jogador():
+    from src.squad.planner import best_xi
+
+    sq = _sq([("Goleiro", "GK", 60.0), ("Zagueiro", "CB", np.nan), ("Atacante", "ST", 75.0)])
+    xi = best_xi(sq, "4-3-3")
+    got = {p["jogador"]: p for p in xi if p["jogador"]}
+    assert set(got) == {"Goleiro", "Zagueiro", "Atacante"}
+    assert got["Zagueiro"]["sem_nota"] and got["Zagueiro"]["nota"] is None
+    assert not got["Goleiro"]["sem_nota"] and got["Goleiro"]["nota_escolha"] == 60
+    assert sum(1 for p in xi if p["jogador"] is None) == 8              # vagas sem jogador continuam vazias
+
+
+def test_best_xi_sem_nota_com_titularidade_explica_a_outra_evidencia():
+    from src.squad.planner import best_xi
+
+    sq = _sq([("Medido", "ST", 50.0), ("Titular", "ST", np.nan)])
+    xi = best_xi(sq, "4-3-3", bonus={"Titular": 150.0})
+    st_ = next(p for p in xi if p["papel"] == "ST")
+    assert st_["jogador"] == "Titular" and st_["sem_nota"] and "outra evidência" in st_["motivo_sem_nota"]
+
+
+# ------------------------------------------------------------------ TIL-SQUAD-099
+def test_pesos_da_nota_uma_fonte_e_docstring_alinhada():
+    import re
+
+    from src.squad.planner import LAB_RATING_WEIGHTS, applied_weights, lab_rating
+
+    assert abs(sum(LAB_RATING_WEIGHTS.values()) - 1.0) < 1e-9
+    doc = lab_rating.__doc__
+    for k, w in LAB_RATING_WEIGHTS.items():
+        assert re.search(rf"peso {f'{w:.2f}'.replace('.', ',')}", doc), k
+    assert "0,55" not in doc
+    for comps in (["valor"], ["valor", "uso"], ["uso", "externa", "desempenho"], list(LAB_RATING_WEIGHTS)):
+        assert abs(sum(applied_weights(comps).values()) - 1.0) < 1e-9
+    assert applied_weights([]) == {}
+
+
+def test_lab_rating_renormaliza_sem_base_e_manual():
+    from src.squad.planner import lab_rating
+
+    sq = pd.DataFrame({"nome": ["Com Externa", "Sem Nada", "Manual"], "papel": ["ST", "ST", "CB"],
+                       "valor_mercado_eur": [np.nan, np.nan, np.nan], "nota_manual": [np.nan, np.nan, 77]})
+    ext = pd.DataFrame({"nome": ["Com Externa"], "nota": [64.0]})
+    r = lab_rating(sq, external=ext).set_index("nome")
+    assert r.loc["Com Externa", "nota"] == 64 and r.loc["Com Externa", "pesos_aplicados"] == "externa 1,00"
+    assert pd.isna(r.loc["Sem Nada", "nota"]) and r.loc["Sem Nada", "nota_base"] == "sem base"
+    assert r.loc["Sem Nada", "pesos_aplicados"] == "sem base"
+    assert r.loc["Manual", "nota"] == 77 and r.loc["Manual", "pesos_aplicados"] == "manual 1,00"
+
+
+# ------------------------------------------------------------------ TIL-ID-100
+def test_lab_rating_homonimo_na_fonte_externa_nao_empresta_nota():
+    from src.squad.planner import lab_rating
+
+    sq = pd.DataFrame({"nome": ["Vitor Hugo", "Kaio Jorge"], "papel": ["CB", "ST"], "valor_mercado_eur": [np.nan, np.nan]})
+    ext = pd.DataFrame({"nome": ["Vitor Hugo", "Vítor Hugo", "Kaio Jorge"], "nota": [81.0, 55.0, 79.0]})
+    r = lab_rating(sq, external=ext).set_index("nome")
+    assert pd.isna(r.loc["Vitor Hugo", "nota"])                        # dois Vitor Hugo diferentes: ambíguo
+    assert r.loc["Kaio Jorge", "nota"] == 79
+
+
+def test_lab_rating_dois_homonimos_no_elenco_nao_recebem_a_mesma_nota_pelo_nucleo():
+    from src.squad.planner import lab_rating
+
+    sq = pd.DataFrame({"nome": ["Gabriel", "Gabriél"], "papel": ["CB", "ST"], "valor_mercado_eur": [np.nan, np.nan]})
+    perf = pd.DataFrame({"nome": ["Gabriel"], "qualidade": [7.0]})
+    r = lab_rating(sq, player_performance=perf).set_index("nome")
+    assert r.loc["Gabriel", "nota"] == 70                              # nome exato liga
+    assert pd.isna(r.loc["Gabriél", "nota"])                           # núcleo igual, mas há dois no elenco
+
+

@@ -1240,6 +1240,8 @@ def render(_ctx=None) -> None:
                         if pick != p["jogador"]:
                             row = pool[pool["nome"] == pick]
                             p.update(jogador=None if pick == "—" else pick,
+                                     sem_nota=bool(not row.empty and pd.isna(row.iloc[0]["nota"])),
+                                     motivo_sem_nota=None,                 # 28v: escolha manual, não do algoritmo
                                      nota=None if row.empty or pd.isna(row.iloc[0]["nota"]) else float(row.iloc[0]["nota"]),
                                      encaixe=None if row.empty else round(fit(p["papel"], row.iloc[0]["papel"]), 2),
                                      papel_natural=None if row.empty else ROLE_PT.get(row.iloc[0]["papel"], "—"))
