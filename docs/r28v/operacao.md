@@ -3,6 +3,9 @@
 Área: operação (SRE). Tickets da seção 20 ampliada da Mesa: TIL-OPS-088, TIL-OPS-110, TIL-PERF-111, TIL-POSTHOG-112,
 TIL-POSTHOG-113, TIL-OPS-114, TIL-OPS-119. Ramo base: `claude/r28v-integracao` (9e6e200; o worktree começou na `main`
 b022336 e foi avançado por fast-forward). Testes novos: `tests/test_r28v_operacao.py` (42 testes, sem rede externa).
+Suíte inteira (`python -m pytest -q -p no:cacheprovider -x -W error::pandas.errors.Pandas4Warning`, uma vez, sobre
+29811ae): **1.163 passed, 0 failed**, 30 avisos (InconsistentVersionWarning do sklearn), 49 min 19 s. O Assistente não
+foi tocado, então a prova fixa (232/232) não foi refeita.
 
 ---
 
