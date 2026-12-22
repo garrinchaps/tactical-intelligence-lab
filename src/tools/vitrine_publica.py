@@ -61,6 +61,9 @@ def _date(v) -> Optional[str]:
     return s if _DATE.match(s) else None
 
 
+NOT_REAL = {"simulated", "upload"}           # auditoria r29: nunca contam como base real na vitrine
+
+
 def _src(v) -> str:
     return re.sub(r"[^a-z0-9_]", "", str(v or "").strip().lower())[:40]
 
@@ -79,7 +82,8 @@ def sanitize(payload: Any) -> Optional[Dict[str, Any]]:
                                                              "so_placar")}
     fontes = []
     for r in (cov_in.get("por_fonte") or [])[:40]:
-        if isinstance(r, dict) and _src(r.get("fonte")) and _int(r.get("registros")) is not None:
+        if isinstance(r, dict) and _src(r.get("fonte")) and _src(r.get("fonte")) not in NOT_REAL \
+                and _int(r.get("registros")) is not None:
             fontes.append({"fonte": _src(r.get("fonte")), "registros": _int(r.get("registros")),
                            "ultima": _date(r.get("ultima"))})
     comps = []
@@ -89,7 +93,7 @@ def sanitize(payload: Any) -> Optional[Dict[str, Any]]:
         comps.append({"competicao": _txt(r.get("competicao")), "registros": _int(r.get("registros")),
                       "com_lances": _int(r.get("com_lances")) or 0,
                       "com_estatisticas": _int(r.get("com_estatisticas")) or 0,
-                      "fontes": sorted({_src(x) for x in (r.get("fontes") or []) if _src(x)})[:12],
+                      "fontes": sorted({_src(x) for x in (r.get("fontes") or []) if _src(x) and _src(x) not in NOT_REAL})[:12],
                       "ultima": _date(r.get("ultima"))})
     cov["por_fonte"], cov["por_competicao"] = fontes, comps
     demo = []
@@ -131,7 +135,9 @@ def build(db: Path, demo: int = 30, origem: str = "base do laboratório (contage
         cols = {r[1] for r in c.execute("PRAGMA table_info(matches)")}
         src = "LOWER(COALESCE(data_source,''))" if "data_source" in cols else "''"
         lvl = "COALESCE(data_level,'')" if "data_level" in cols else "''"
-        where = "home_score IS NOT NULL"
+        # auditoria r29: exemplos internos (simulated) e arquivos enviados à mão (upload) não são a base real —
+        # antes entravam no total público de "registros de partida"
+        where = f"home_score IS NOT NULL AND {src} NOT IN ('simulated', 'upload')"
         tot = c.execute(f"SELECT COUNT(*), SUM({lvl}='EVENTS'), SUM({lvl}='BOXSCORE'), SUM({lvl}='RESULT') "
                         f"FROM matches WHERE {where}").fetchone()
         cov = out["cobertura"]

@@ -115,3 +115,34 @@ def test_backtest_contratacoes_pelos_jogos_declaram_vies_de_sobrevivencia():
     res = B.transfers_backtest(g, m, B.config(), transfers=pd.DataFrame(), n_boot=10,
                                span={"inicio": "2020-01-01", "fim": "2030-01-01"})
     assert "SOBREVIVÊNCIA" in res["regra"] and "inclui quem jogou pouco ou nada" not in res["regra"]
+
+
+# ───────────────────────────── vitrine ─────────────────────────────
+def test_vitrine_nao_conta_exemplos_simulados_como_base_real(tmp_path):
+    """Antes: o arquivo público somava 7 partidas 'simulated' (exemplos internos) no total de registros."""
+    import json
+    import sqlite3
+
+    from src.tools import vitrine_publica as VP
+
+    p = tmp_path / "b.db"
+    with sqlite3.connect(p) as c:
+        c.execute("create table matches (match_id integer primary key, competition_name text, season_name text, "
+                  "match_date text, home_team_name text, away_team_name text, home_score integer, away_score integer, "
+                  "data_level text, data_source text)")
+        c.executemany("insert into matches values (?,?,?,?,?,?,?,?,?,?)", [
+            (1, "Copa Aberta", "2026", "2026-11-28", "A", "B", 3, 1, "RESULT", "openfootball"),
+            (2, "Copa Aberta", "2026", "2026-11-27", "Sim A", "Sim B", 2, 2, "SIMULATED", "simulated"),
+            (3, "Copa Aberta", "2026", "2026-11-26", "Up A", "Up B", 1, 1, "UPLOAD", "upload")])
+    data = VP.build(p, today="2026-12-22")
+    cov = data["cobertura"]
+    assert cov["total_registros"] == 1
+    assert {r["fonte"] for r in cov["por_fonte"]} == {"openfootball"}
+    assert all("simulated" not in r["fontes"] for r in cov["por_competicao"])
+    # 2ª barreira na leitura (arquivo antigo/editado à mão)
+    raw = {**data, "cobertura": {**cov, "por_fonte": cov["por_fonte"] + [{"fonte": "simulated", "registros": 7}]}}
+    assert {r["fonte"] for r in VP.sanitize(raw)["cobertura"]["por_fonte"]} == {"openfootball"}
+    pub = json.loads(open("public/vitrine_publica.json", encoding="utf-8").read())
+    assert all(r["fonte"] not in ("simulated", "upload") for r in pub["cobertura"]["por_fonte"])
+    assert pub["cobertura"]["total_registros"] == sum(pub["cobertura"][k] for k in ("com_lances", "com_estatisticas",
+                                                                                   "so_placar"))
