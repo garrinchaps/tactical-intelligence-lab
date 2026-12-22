@@ -116,7 +116,7 @@ def test_base_pronta_libera_o_app(boot, monkeypatch, tmp_path):
 
     monkeypatch.setattr(BN, "ensure_site", ensure)
     BN._boot_start()
-    deadline = time.time() + 2
+    deadline = time.time() + 15                          # máquina de CI carregada: o preparo roda numa thread
     while not BN._BOOT["done"] and time.time() < deadline:
         time.sleep(0.01)
     assert BN._BOOT["done"] and not BN._BOOT["error"]

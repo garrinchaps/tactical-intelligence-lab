@@ -346,3 +346,22 @@ def test_drop_played_com_formatos_de_horario_misturados(tmp_path):
     fx = pd.DataFrame({"kickoff": ["2099-01-01T20:00Z", "2020-01-01T20:00:00Z"], "home": ["A", "C"], "away": ["B", "D"]})
     out = drop_played(_DB(db_file), fx)
     assert list(out["kickoff"]) == ["2099-01-01T20:00Z"]
+
+
+def test_revisao_rival_com_outra_grafia_vira_um_jogo(tmp_path):
+    # revisão 28v: "FC Cologne" (ESPN) × "1. FC Köln" (FotMob) é o mesmo rival pelos apelidos aprendidos
+    from src.data_hub import team_alias
+    from src.squad.matchday import next_fixtures
+
+    db = _fixtures_db(tmp_path, [
+        {"match_id": 500_000_011, "league": "ger.1", "competition": "Bundesliga", "kickoff": "2099-11-19T19:30Z",
+         "home": "FC Cologne", "away": "Bayern Munich"},
+        {"match_id": 12_000_000_011, "league": "fotmob:54", "competition": "Bundesliga", "kickoff": "2099-11-19T19:30:00Z",
+         "home": "1. FC Köln", "away": "Bayern Munich"}])
+    with db.connect() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS team_aliases (name TEXT, other TEXT)")
+        conn.execute("INSERT INTO team_aliases VALUES ('FC Cologne', '1. FC Köln')")
+        conn.commit()
+    team_alias._GROUPS.pop(str(db.db_path), None)
+    fx = next_fixtures(db, ["Bayern Munich"])
+    assert list(fx["match_id"]) == [500_000_011]

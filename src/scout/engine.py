@@ -3164,7 +3164,8 @@ def apply_votes(ranked: pd.DataFrame, votes: Dict[str, Tuple[int, int]], col: st
 
     net = pd.Series([up - down for up, down in pairs], index=r.index, dtype=float)
     bonus = (3 * net).clip(-9, 9)
-    r[col] = pd.to_numeric(r[col], errors="coerce").fillna(0) + bonus
+    # revisão 28v: sem nota continua sem nota (NaN + voto = NaN) — antes virava 0 + voto e ganhava nota inventada
+    r[col] = pd.to_numeric(r[col], errors="coerce") + bonus
     # rodada 28v (TIL-SCOUT-078): o voto também é um ajuste da nota — fica registrado para a conta fechar
     if col == "score_scout" and "score_ajustes" in r:
         r["score_ajustes"] = [
@@ -3172,7 +3173,7 @@ def apply_votes(ranked: pd.DataFrame, votes: Dict[str, Tuple[int, int]], col: st
                                                           "razao": f"👍/👎 do clube ({int(n):+d} líquido × 3, teto ±9)"}]
                                                         if b else [])
             for a, b, n in zip(r["score_ajustes"], bonus, net)]
-    return r.sort_values(col, ascending=False)
+    return r.sort_values(col, ascending=False, na_position="last")
 
 
 def record_rejection(db, club: str, player: str, role: str, reason: str, score: Optional[float] = None) -> None:

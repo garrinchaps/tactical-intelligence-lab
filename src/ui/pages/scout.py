@@ -919,14 +919,25 @@ def _urg(v, default: float) -> float:
     return float(default) if x is None else x
 
 
+def _round_or_dash(x, nd: int = 0):
+    """Número arredondado; vazio/inválido aparece como '—' (nunca 0 inventado)."""
+    try:
+        f = float(x)
+    except (TypeError, ValueError):
+        return "—"
+    if f != f:
+        return "—"
+    return round(f, nd) if nd else round(f)
+
+
 def _score_breakdown(player) -> None:
     """Rodada 28u (TIL-SCOUT-058): de onde vem a nota da indicação, pedaço por pedaço."""
     parts = player.get("score_partes")
     if not isinstance(parts, dict) or not parts:
         return
     with st.expander(f"🧮 Como a nota da indicação ({player.get('score_scout', '—')}) foi feita", expanded=False):
-        rows = [{"Parte": E.SCOUT_LABELS.get(k, k), "Valor (0–100)": round(v.get("valor", 0)),
-                 "Peso": f"{100 * v.get('peso', 0):.0f}%", "Pontos": round(v.get("contribuicao", 0), 2),
+        rows = [{"Parte": E.SCOUT_LABELS.get(k, k), "Valor (0–100)": _round_or_dash(v.get("valor")),
+                 "Peso": f"{100 * v.get('peso', 0):.0f}%", "Pontos": _round_or_dash(v.get("contribuicao"), 2),
                  "Dado": _STATUS_TXT.get(_status_of(v), _status_of(v)),
                  "Por quê": str(v.get("motivo") or "")} for k, v in parts.items()]
         comparison_table(pd.DataFrame(rows))

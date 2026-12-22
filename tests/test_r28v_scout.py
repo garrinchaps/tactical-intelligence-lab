@@ -334,3 +334,17 @@ def test_script_refaz_desempenho_de_fotografia_antiga():
     ok = d["qualidade_desempenho"].notna()
     assert (refeita[ok] - d.loc[ok, "qualidade_desempenho"]).abs().max() <= 0.2   # _perf_raw/_conf são arredondados
     assert refeita[~ok].isna().all()
+
+
+def test_revisao_voto_nao_inventa_nota_para_quem_nao_tem():
+    import math
+
+    import pandas as pd
+
+    from src.scout.engine import apply_votes
+
+    r = pd.DataFrame({"nome": ["Sem Nota", "Com Nota"], "_core": ["sem nota", "com nota"],
+                      "score_scout": [float("nan"), 60.0]})
+    out = apply_votes(r, {"sem nota": (2, 0), "com nota": (1, 0)}).set_index("nome")
+    assert math.isnan(out.loc["Sem Nota", "score_scout"]) and out.loc["Com Nota", "score_scout"] == 63.0
+    assert list(apply_votes(r, {"sem nota": (2, 0)})["nome"]) == ["Com Nota", "Sem Nota"]

@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.121 testes verdes na rodada 28u, com os PRs #45–#48 juntos).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.358 testes verdes na rodada 28v, ramo `claude/r28v-integracao`; React: `npm test` em apps/web, 42 testes).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1376,7 +1376,8 @@ Rodada 27x (05/12/2026, 721 testes verdes) — auditoria conjunta multi-IA (Clau
   5. API-LICENSE-007 (`claude/api-license-007`): `src/data_hub/license_policy.py` (ALLOW openfootball/intl, ATTRIB wyscout,
      HOLD statsbomb/api_football/football_data/cbf e qualquer fonte desconhecida, EXCLUDE fotmob/espn/transfermarkt/
      understat/fdcouk/open_matchday) no WHERE de /matches e /sources (antes de ordenar/paginar) e 404 nas rotas de IA;
-     `TIL_API_FONTES=todas` = API privada do dono. O app no PC continua lendo tudo.
+     `TIL_API_FONTES=todas` = API privada do dono — desde a 28v EXIGE login (Supabase) em toda rota de dado e a API não
+     sobe sem autenticação configurada. O app no PC continua lendo tudo.
   Fora desta fila (precisam de especificação): ideias da §24, dividir o TIL em vários apps (decisão: um núcleo de dados e
   IA com telas modulares), SCOUT-CAL-006, UX-PERF-004a, SITE-PUBLISH-002. `main` continua na v35 (decisão do dono).
 
@@ -1758,9 +1759,42 @@ Rodada 28u (21/12/2026, 1.121 testes verdes com os 4 PRs juntos, prova fixa 232/
   0–7 avisada, pênaltis 50/50 como premissa, "Previsão-base"; painel 🔋 Carga e recuperação no pré-jogo (camada à
   parte, jogos sem minutos ditos); próximos jogos do clube em Brasília (o "CET-1" saiu).
 - #48 TIL-SCOUT-058: `engine.SCOUT_WEIGHTS/score_parts` — pedaços da nota da indicação com peso e "sem dado — valor
-  neutro" (qualidade 48, urgência 50), dossiê "🧮 Como a nota da indicação foi feita", `weight_sensitivity`. Ordem igual.
-- Pendente: confiabilidade por liga (047b), nota 40 no melhor XI (060), cenários what-if (046/048), isolamento de
+  neutro" (qualidade 48, urgência 50), dossiê "🧮 Como a nota da indicação foi feita", `weight_sensitivity` (28v: só no código, `final_weight_sensitivity`; não aparece na tela). Ordem igual.
+- Pendente: confiabilidade por liga (047b), nota 40 no melhor XI (060 — resolvido na 28v), cenários what-if (046/048), isolamento de
   cache (064), matriz de rotas (065).
+
+Rodada 28v (22/12/2026, 1.358 testes verdes, prova fixa 232/232, React 42/42) — seções 19 e 20 da Mesa e Issue #33,
+com 8 especialistas em paralelo + revisor crítico; tudo no ramo `claude/r28v-integracao` (PR #50, rascunho, SEM merge):
+- Integração: main + PRs #43–#49 num SHA só (TIL-CI-083). Relatórios por área em `docs/r28v/*.md`; resumo e matriz em
+  `docs/MESA_RODADA_28V.md`.
+- Pré-jogo: carga até a véspera do jogo, minutos ausentes = "inconclusivo", escopo declarado, partida canônica (mesmo jogo
+  de 2 fontes conta 1; 2 jogos no mesmo dia ficam 2; apelidos do rival pela `team_alias`); fase/rodada com método e
+  confiança (Champions fase de liga não vira mata-mata), ida não presumida 0 x 0 (ida informada à mão rotulada), mapa
+  0–7 + chance de 8+, mando em 3 estados, data de corte e N por time.
+- Scout: urgência 0 = 0, status de cada parte da nota (medido/estimado/neutro/indisponível), conta fecha com os ajustes
+  (`score_ajustes`), `qualidade_desempenho` sem mercado (nota oficial intacta), SCOUT.md descreve a nota híbrida, seleção de
+  base = contagem (não percentil), voto não dá nota a quem não tem; `scripts/scout_performance_only.py` (rodar no PC).
+- Assistente: o verificador confere o TEXTO FINAL exibido (depois de cérebro/juiz/voz/limpeza); estados nao_aplicavel/
+  sem_evidencia/conferido/parcial/degradado/falhou; falha = números saem do texto; famílias novas (%, xG/xT/xA/xGOT, nota ×
+  probabilidade, por 90); API `/ai/lab/ask` devolve `n_facts: null` ("não instrumentado") em vez de 0.
+- Segurança/API: `TIL_API_FONTES=todas` exige login (fail-closed; sobe recusando sem autenticação), cadastro com freio por
+  origem e mensagem genérica, teste do gate REAL pelo app.py; `/matches` com cursor/`next_cursor`/`has_more`, busca `q`/
+  `team`/`competition`, envelope de erro com `request_id`, `/readyz` com estados.
+- Dados: ausente ≠ zero na Escalação (cartões da FotMob lidos), melhor XI sem nota 40 inventada, pesos do `lab_rating` numa
+  constante, divergência que sumiu = "resolvida" (histórico mantido), Dados & Fontes com registros × partidas únicas.
+- Tático (caso Barcelona × Espanyol): "medido em X de Y jogos", régua da competição, agrupamento por id/clube, mediana
+  rotulada, duelo no chão só com o dado, sem "linha alta"/"volante não encurta" sem prova, composição de gols = indício,
+  prioridade do sinal (não gravidade), uma ficha por jogador, campo compacto + cartões em grade (prints em
+  docs/evidencias/r28v, com dados fictícios).
+- React: "carregar mais" (cursor/offset), selo base pronta × servidor vivo, demonstrações só por clique, erros tipados,
+  validação do JSON, atribuição e ficha completa dos modelos, Vitest no CI.
+- Operação: monitor do site por rota/estado/SHA; estado dos trabalhos em JSON (reinício = "interrompido");
+  `block_transition` 145× mais rápido com resultado idêntico; telemetria PostHog desligada por padrão (catálogo fechado,
+  sem texto/e-mail); `docs/RUNBOOK_DEPLOY.md`, `docs/TELEMETRIA.md`.
+- Site: o código publicado abre todas as telas com a base real (diagnóstico 22/12: 1,6 s por tela, pico 1,75 GB); o
+  endereço responde 303 para o login do Streamlit = app PRIVADO na conta do Streamlit (decisão do dono, não defeito).
+- Não atacados nesta rodada: ACCESS-087, ARCH-118, QA-120/121/122, UX-084/115/116/117; parciais: GUARD-093 (de quem é o
+  número), AI-094 (fatos do cérebro), OPS-110 (checkpoint), ID-100 (núcleo de nome no Scout), 047b.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

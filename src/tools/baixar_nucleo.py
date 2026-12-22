@@ -171,9 +171,13 @@ def _boot_download() -> None:
         # rodada 28v (TIL-OPS-088): o visitante vê só o tipo do erro e um CÓDIGO de incidente; a mensagem completa
         # (que pode ter caminho local ou endereço) vai só para o registro do servidor, com o mesmo código.
         inc = __import__("uuid").uuid4().hex[:8]
-        boot_log(f"falha no preparo da base [incidente {inc}]: {type(exc).__name__}: {exc}")
         _BOOT["error"] = f"falha ao preparar ({type(exc).__name__})"
         _BOOT["incident"] = inc
+        _BOOT["done"] = True                       # a tela já pode mostrar o erro; o registro vem depois
+        try:
+            boot_log(f"falha no preparo da base [incidente {inc}]: {type(exc).__name__}: {exc}")
+        except Exception:                          # noqa: BLE001 — registro nunca derruba o preparo
+            pass
     finally:
         _BOOT["done"] = True
 

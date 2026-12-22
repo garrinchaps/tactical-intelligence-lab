@@ -846,6 +846,26 @@ def drop_played(db, fx: pd.DataFrame) -> pd.DataFrame:
     return fx[keep]
 
 
+def _alias_canon(db, names, ours: Sequence[str] = ()) -> Dict[str, str]:
+    """Nome -> representante do grupo de apelidos aprendidos (team_alias). Nomes do próprio clube ficam como estão."""
+    out: Dict[str, str] = {}
+    try:
+        from src.data_hub.team_alias import aliases_of
+    except Exception:
+        return out
+    own = {str(n) for n in ours}
+    for n in names:
+        if n in own:
+            continue
+        try:
+            group = aliases_of(db, n)
+        except Exception:
+            continue
+        if len(group) > 1:
+            out[n] = sorted(group)[0]
+    return out
+
+
 def next_fixtures(db, team_names: Sequence[str], limit: int = 5) -> pd.DataFrame:
     ph, ps = _names_sql(team_names)
     try:
@@ -867,7 +887,12 @@ def next_fixtures(db, team_names: Sequence[str], limit: int = 5) -> pd.DataFrame
     from src.squad.load import fixture_clusters, utc_times
 
     fx = fx.reset_index(drop=True)
-    fx = fx.assign(_fx=fixture_clusters(fx, team_names, when="kickoff").values, _t=utc_times(fx["kickoff"]),
+    # r28v (revisão): o rival escrito de dois jeitos entre fontes ("FC Cologne" × "1. FC Köln") é o mesmo clube pelos
+    # apelidos aprendidos (team_alias); sem isso o mesmo jogo aparecia duas vezes.
+    ali = _alias_canon(db, pd.concat([fx["home"], fx["away"]]).astype(str).unique(), team_names)
+    keyed = fx.assign(home=fx["home"].astype(str).map(lambda n: ali.get(n, n)),
+                      away=fx["away"].astype(str).map(lambda n: ali.get(n, n)))
+    fx = fx.assign(_fx=fixture_clusters(keyed, team_names, when="kickoff").values, _t=utc_times(fx["kickoff"]),
                    _espn=~fx["league"].astype(str).str.startswith("fotmob:"))
     fx = fx.sort_values(["_fx", "_espn"], ascending=[True, False]).drop_duplicates("_fx").sort_values("_t")
     return fx.drop(columns=["_fx", "_t", "_espn"]).head(int(limit)).reset_index(drop=True)

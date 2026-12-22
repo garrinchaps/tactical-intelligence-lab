@@ -34,7 +34,7 @@ LATENCY_BANDS = ((1.0, "<1s"), (3.0, "1-3s"), (8.0, "3-8s"), (15.0, "8-15s"))
 COUNT_BANDS = ((0, "0"), (1, "1"), (10, "2-10"), (50, "11-50"))
 LENGTH_BANDS = ((0, "vazia"), (15, "curta"), (60, "media"))
 
-GUARD_STATUS = {"conferido", "motor", "falhou", "sem_evidencia", "nao_aplicavel", "desconhecido"}
+GUARD_STATUS = {"conferido", "parcial", "degradado", "motor", "falhou", "sem_evidencia", "nao_aplicavel", "desconhecido"}
 ENTITY_TYPES = {"jogo", "time", "jogador", "competicao", "misto", "desconhecido"}
 DATA_LEVELS = {"EVENTS", "BOXSCORE", "RESULT", "SIMULATED", "UPLOAD", "desconhecido"}
 RESULTS = {"ok", "vazio", "erro", "cancelado"}

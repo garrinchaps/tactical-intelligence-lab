@@ -64,7 +64,8 @@ export function LabAssistant({ matches }: { matches: Match[] }) {
     }
   }, [analyzable, matchId]);
 
-  const current = matchId;
+  // enquanto o efeito acima não preencheu matchId, vale a 1ª partida analisável (clique cedo não se perde)
+  const current = matchId ?? reconcileMatch(null, analyzable).id;
 
   async function call<T>(fn: (signal: AbortSignal) => Promise<T>, done: (v: T) => void, what: string) {
     if (busy || current === null) return;           // sem POST duplicado enquanto um está em andamento
