@@ -1385,6 +1385,11 @@ def add_quality_scores(players: pd.DataFrame, min_minutes: int = 450) -> pd.Data
     d["qualidade"] = np.nan
     d["confianca_pct"] = 0.0
     d["_perf_raw"], d["_conf"], d["_lvl"] = np.nan, np.nan, np.nan
+    # rodada 28v (TIL-SCOUT-096): DESEMPENHO ESPORTIVO PURO, coluna separada (não é a nota oficial). Só os números
+    # por 90/percentis da função, puxados para 50 pelos minutos e pela cobertura — sem valor de mercado, pico de
+    # valor, reputação nem nível do clube/liga (o único nível que temos é medido pelo valor dos elencos, ou seja,
+    # mercado). Lacuna quando não há minutos no último ano ou há menos de 90 min.
+    d["qualidade_desempenho"] = np.nan
     d["nota_media_temporada"] = pd.to_numeric(d["rating_12m"].combine_first(d["rating_media"]), errors="coerce")
     # nível do clube (0–1): percentil do valor do elenco entre os clubes; reputação: percentil do valor na função
     level: Dict[int, float] = {}
@@ -1436,6 +1441,8 @@ def add_quality_scores(players: pd.DataFrame, min_minutes: int = 450) -> pd.Data
             exposure = mins / (mins + 900.0)
             confidence = exposure * (.6 + .4 * coverage)
             perf = 50 + (raw - 50) * confidence
+            if mins >= 90 and not (m12 is not None and m12 <= 0):
+                d.at[row_idx, "qualidade_desempenho"] = round(perf, 1)
             # nível da competição: os mesmos números contra adversários fracos valem menos (proxy = valor do elenco do
             # clube no Transfermarkt, em percentil entre os clubes)
             lvl = level.get(row_idx)
@@ -2485,6 +2492,11 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
     if star_cap is not None:
         score = min(score, star_cap)
     score = int(round(float(np.clip(score, 0, 100))))
+    # rodada 28v (TIL-SCOUT-077): fatores que entraram com o valor neutro por falta de dado (não é "medido")
+    neutral = ([] if (proxy and fee is not None) else ["financeiro"]) + ([] if minutes_known else ["utilização"]) + \
+              ([] if months_left is not None else ["contrato"]) + \
+              ([] if (seller_value and buyer_value and buyer_value > 0) else ["porte"]) + \
+              (["adaptação"] if str(affinity_note).startswith("nacionalidade/idioma sem dados") else [])
     label = ("Fora da realidade do clube" if star_cap is not None and star_cap <= 22 else
              "Viável" if score >= 76 else "Oportunidade de empréstimo" if loan_opportunity and score >= 50 else "Alvo difícil / sonho")
     reasons = [
@@ -2506,7 +2518,7 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
             "financeiro": round(finance), "porte": round(tier), "contrato": round(contract_score),
             "afinidade": affinity, "carreira": career, "penalidade_estrangeiros": foreign_penalty, "regra_estrangeiros": rule,
             "teto_patamar": star_cap, "patamar": star_note, "friccao_rivalidade": fric,
-            "motivos": reasons}
+            "fatores_neutros": neutral, "motivos": reasons}
 
 
 _SECOND_DIV = ("serie b", "série b", "championship", "segunda division", "segunda división", "laliga2", "laliga 2",
@@ -2528,6 +2540,7 @@ def tactical_compatibility(candidate: Dict[str, Any], style: Dict[str, Any]) -> 
         selected += [("sprints_p90", .8, 25.0), ("xg_p90", 1.0, .8), ("goals_p90", .8, .8)]
     if "amplitude e cruzamentos" in traits:
         selected += [("chances_created_p90", .9, 5.0), ("assists_p90", .8, .5), ("sprints_p90", .6, 25.0)]
+    generic = not selected
     if not selected:
         selected = [("rating_media", 1.0, 10.0), ("def_actions_p90", .6, 12.0),
                     ("chances_created_p90", .6, 5.0)]
@@ -2542,14 +2555,22 @@ def tactical_compatibility(candidate: Dict[str, Any], style: Dict[str, Any]) -> 
         evidence.append({"metrica": key, "valor": value, "peso": weight})
     if not vals:
         return {"score": 50, "label": "dados táticos insuficientes", "evidencias": [],
-                "confianca": "baixa", "metodo": "sem métricas observadas para os traços do clube"}
+                "confianca": "baixa", "metodo": "sem métricas observadas para os traços do clube",
+                "status_evidencia": "NEUTRO POR AUSÊNCIA",
+                "motivo_status": "nenhum número do jogador para os traços do clube: entrou o neutro 50"}
     raw = float(np.average([v for v, _ in vals], weights=[w for _, w in vals]))
     quality = _num(candidate.get("qualidade"))
     # A técnica individual é uma parte; o encaixe de indicadores com a identidade pesa mais.
     score = int(round(np.clip(.35 * (quality if quality is not None else 50) + .65 * raw, 0, 100)))
+    # rodada 28v (TIL-SCOUT-077): só é "MEDIDO" com 2+ números, overall conhecido e estilo do clube identificado
+    gaps = ([] if len(vals) >= 2 else ["só 1 número do jogador"]) + \
+           ([] if quality is not None else ["overall ausente (entrou 50)"]) + \
+           (["estilo do clube sem traços identificados (régua genérica)"] if generic else [])
     return {"score": score, "label": "alto" if score >= 75 else "moderado" if score >= 58 else "baixo",
             "evidencias": evidence, "confianca": "média" if len(vals) >= 2 else "baixa",
-            "metodo": "índice de capacidades observadas compatíveis com o estilo; não mede movimentos sem bola"}
+            "metodo": "índice de capacidades observadas compatíveis com o estilo; não mede movimentos sem bola",
+            "status_evidencia": "ESTIMADO" if gaps else "MEDIDO",
+            "motivo_status": "; ".join(gaps) if gaps else f"{len(vals)} números do jogador ligados ao estilo do clube"}
 
 
 def chemistry(candidate: Dict[str, Any], roster: pd.DataFrame) -> Dict[str, Any]:
@@ -2764,20 +2785,42 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
             chemistry_score = chemistry(c, roster)
             quality = _num(c.get("qualidade"))
             sample_conf = _num(c.get("confianca_pct")) or 0
-            sporting = quality if quality is not None else 48
-            need_score = float(need.get("urgencia") or 50)
-            score = (.27 * sporting + .32 * realism["score"] + .15 * tactical["score"] +
-                     .11 * chemistry_score["score"] + .10 * need_score + .05 * (role_fit * 100))
-            score += _feedback_adjust(feedback_reason, realism, c)
+            status = component_status(c, realism, tactical, chemistry_score, need, role_fit)
+            parts, imputed = score_parts(quality, realism["score"], tactical["score"], chemistry_score["score"],
+                                         need.get("urgencia"), role_fit, status=status)
+            need_score = parts["urgencia"]["valor"]
+            # rodada 28v (TIL-SCOUT-078): mesma conta de antes, mas cada ajuste depois dos pesos fica registrado
+            subtotal = sum(v["contribuicao"] for v in parts.values())
+            score = subtotal
+            adjustments: List[Dict[str, Any]] = []
+            fb = _feedback_adjust(feedback_reason, realism, c)
+            score += fb
+            if fb:
+                adjustments.append({"regra": "feedback", "valor": float(fb),
+                                    "razao": f"motivo de recusa informado pelo clube: “{_safe_str(feedback_reason)}”"})
             if quality is None:
                 score -= 8
+                adjustments.append({"regra": "sem_qualidade", "valor": -8.0,
+                                    "razao": "sem overall: além do valor neutro 48, perde 8 pontos"})
             if realism.get("teto_patamar") is not None and realism["teto_patamar"] <= 20:
                 score -= 20                                # estrela fora do patamar: no máximo como "sonho" no fim da lista
+                adjustments.append({"regra": "teto_patamar", "valor": -20.0,
+                                    "razao": "fora do patamar do clube (teto da viabilidade ≤ 20)"})
+            final = round(float(np.clip(score, 0, 100)), 1)
+            clipped = float(np.clip(score, 0, 100))
+            if clipped != score:
+                adjustments.append({"regra": "limite_0_100", "valor": clipped - math.fsum([subtotal] + [a["valor"] for a in adjustments]),
+                                    "razao": "a nota fica entre 0 e 100"})
+            rest = final - math.fsum([subtotal] + [a["valor"] for a in adjustments])
+            if rest != 0:
+                adjustments.append({"regra": "arredondamento", "valor": rest, "razao": "arredondado a 1 casa"})
             rows.append({
                 **c, "papel_alvo": role, "papel_alvo_label": ROLE_LABELS.get(role, role),
                 "urgencia": need_score, "encaixe_posicao": round(role_fit * 100),
                 "realismo": realism, "compatibilidade": tactical, "sinergia": chemistry_score,
-                "score_scout": round(float(np.clip(score, 0, 100)), 1),
+                "score_scout": final,
+                "score_partes": parts, "score_imputados": imputed,
+                "score_subtotal": subtotal, "score_ajustes": adjustments,
                 "qualidade_dados_pct": round(sample_conf),
                 "potencial_revenda": _num(c.get("potencial_revenda")),
                 "projecao_valorizacao_24m_pct": _num(c.get("projecao_valorizacao_24m_pct")),
@@ -2791,6 +2834,178 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
     out["_realismo_score"] = [float((r or {}).get("score") or 0) if isinstance(r, dict) else 0.0 for r in out["realismo"]]
     out = out.sort_values(["score_scout", "_realismo_score"], ascending=False).drop(columns=["_realismo_score"])
     return out.drop_duplicates("_core", keep="first").reset_index(drop=True)
+
+
+# Rodada 28u (TIL-SCOUT-058): pesos da nota da INDICAÇÃO (não é o overall do jogador). Regra de negócio calibrada à
+# mão nas rodadas do Scout — NÃO foi validada fora da amostra. Qualidade ausente entra como 48 e urgência ausente
+# como 50 (valores neutros) e isso fica marcado; a qualidade ausente ainda perde 8 pontos depois.
+SCOUT_WEIGHTS = {"qualidade": .27, "viabilidade": .32, "compatibilidade": .15, "sinergia": .11, "urgencia": .10,
+                 "encaixe_posicao": .05}
+SCOUT_NEUTRAL = {"qualidade": 48.0, "urgencia": 50.0}
+SCOUT_LABELS = {"qualidade": "Qualidade esportiva (overall)", "viabilidade": "Viabilidade da transferência",
+                "compatibilidade": "Compatibilidade tática", "sinergia": "Encaixe com o elenco",
+                "urgencia": "Urgência da posição", "encaixe_posicao": "Encaixe na posição"}
+
+
+# Rodada 28v (TIL-SCOUT-077): de onde vem cada pedaço da nota. "MEDIDO" = calculado com as entradas observadas;
+# "ESTIMADO" = parte das entradas faltou (valor neutro dentro do cálculo) ou é aproximação por regra sem observação
+# direta; "NEUTRO POR AUSÊNCIA" = nada observado, entrou o valor neutro; "INDISPONÍVEL" = não calculado (0 ponto);
+# "SIMULADO" = reservado (nenhum pedaço da nota da indicação é simulado hoje).
+EVIDENCE_STATUS = ("MEDIDO", "ESTIMADO", "NEUTRO POR AUSÊNCIA", "INDISPONÍVEL", "SIMULADO")
+
+
+def score_parts(quality, realism, tactical, chemistry_score, urgency, role_fit, status=None):
+    """Cada pedaço da nota da indicação: valor 0–100, peso, contribuição e status da evidência; devolve também o que
+    foi imputado. Rodada 28v (TIL-SCOUT-076): urgência 0 é 0 — só ausente (None, NaN, pd.NA) vira o neutro 50.
+    `status` (opcional): {parte: {"status", "motivo", "fonte", "confianca", "amostra"}} vindo de `component_status`."""
+    rf = _num(role_fit)
+    raw = {"qualidade": _num(quality), "viabilidade": _num(realism), "compatibilidade": _num(tactical),
+           "sinergia": _num(chemistry_score), "urgencia": _num(urgency),
+           "encaixe_posicao": None if rf is None else 100 * rf}
+    status = status or {}
+    parts, imputed = {}, []
+    for k, w in SCOUT_WEIGHTS.items():
+        v = raw[k]
+        info = dict(status.get(k) or {})
+        if v is None:
+            v = SCOUT_NEUTRAL.get(k, 0.0)
+            imputed.append(k)
+            info = {**info, "status": "NEUTRO POR AUSÊNCIA" if k in SCOUT_NEUTRAL else "INDISPONÍVEL",
+                    "motivo": "sem dado: entrou o valor neutro" if k in SCOUT_NEUTRAL else "não calculado: 0 ponto"}
+        elif info.get("status") == "NEUTRO POR AUSÊNCIA":
+            imputed.append(k)                 # o subsistema devolveu o neutro por falta de dado
+        elif not info.get("status"):
+            info = {**info, "status": "ESTIMADO", "motivo": "origem do número não informada"}
+        parts[k] = {"valor": float(v), "peso": w, "contribuicao": w * float(v), "imputado": k in imputed,
+                    "status": info.get("status"), "motivo": info.get("motivo", ""), "fonte": info.get("fonte", ""),
+                    "confianca": info.get("confianca"), "amostra": info.get("amostra")}
+    return parts, imputed
+
+
+def component_status(candidate: Dict[str, Any], realism: Dict[str, Any], tactical: Dict[str, Any],
+                     chem: Dict[str, Any], need: Optional[Dict[str, Any]], role_fit) -> Dict[str, Dict[str, Any]]:
+    """Rodada 28v (TIL-SCOUT-077): status de evidência de cada pedaço da nota da indicação. Não muda nenhum número."""
+    c = candidate or {}
+    realism, tactical, chem, need = (x if isinstance(x, dict) else {} for x in (realism, tactical, chem, need))
+    out: Dict[str, Dict[str, Any]] = {}
+    q = _num(c.get("qualidade"))
+    conf = _num(c.get("confianca_pct"))
+    mins = _num(c.get("minutos_12m"))
+    est_q = bool(c.get("qualidade_estimada_base") is True) or "ESTIMADA" in _safe_str(c.get("fonte_qualidade"))
+    if q is not None:
+        out["qualidade"] = {"status": "ESTIMADO" if est_q else "MEDIDO",
+                            "motivo": ("overall estimado (ex.: pela seleção de base)" if est_q else
+                                       "overall do Scout (nota híbrida: desempenho + nível + reputação de mercado)"),
+                            "fonte": "overall do Scout", "confianca": conf, "amostra": mins}
+    neutral = list(realism.get("fatores_neutros") or [])
+    if realism:
+        out["viabilidade"] = {"status": "ESTIMADO" if neutral else "MEDIDO",
+                              "motivo": ("índice por regra; sem dado, valor neutro em: " + ", ".join(neutral)) if neutral
+                              else "índice por regra com todas as entradas observadas",
+                              "fonte": "regra do laboratório (mercado, verba, minutos, contrato, porte, adaptação)"}
+    tst = tactical.get("status_evidencia")
+    if not tst:
+        tst = "NEUTRO POR AUSÊNCIA" if not tactical.get("evidencias") else "ESTIMADO"
+    out["compatibilidade"] = {"status": tst, "motivo": tactical.get("motivo_status") or tactical.get("metodo", ""),
+                              "fonte": "números por 90 × traços do estilo do clube",
+                              "confianca": tactical.get("confianca"), "amostra": len(tactical.get("evidencias") or [])}
+    mates = chem.get("companheiros") or []
+    out["sinergia"] = ({"status": "ESTIMADO", "motivo": "regra por posição com companheiros do elenco (não é medição)",
+                        "fonte": "elenco atual", "amostra": len(mates)} if mates else
+                       {"status": "NEUTRO POR AUSÊNCIA", "motivo": chem.get("limite") or "nenhum companheiro complementar",
+                        "fonte": "elenco atual", "amostra": 0})
+    if _num(need.get("urgencia")) is not None:
+        measured = bool(need.get("evidencias") is not None or need.get("profundidade") is not None)
+        out["urgencia"] = {"status": "MEDIDO" if measured else "ESTIMADO",
+                           "motivo": ("diagnóstico do elenco/números do clube" if measured
+                                      else "prioridade padrão da tela (posição escolhida ou reforço), não medida"),
+                           "fonte": "diagnóstico do clube" if measured else "tela"}
+    if _num(role_fit) is not None:
+        out["encaixe_posicao"] = {"status": "MEDIDO", "motivo": "posição do jogador × tabela de posições vizinhas",
+                                  "fonte": "posição nas escalações/cadastro"}
+    return out
+
+
+def weight_sensitivity(parts_list, delta: float = .05, top: int = 5):
+    """Rodada 28u: tira `delta` de um peso e põe nos outros (proporcional); quantos dos `top` primeiros continuam.
+    `parts_list`: lista de `score_parts(...)[0]`. Devolve {parte: fração mantida no top}.
+    ATENÇÃO (r28v, TIL-SCOUT-079): olha só o SUBTOTAL ponderado — ignora feedback, −8, −20, limite e votos. Para a
+    nota final real use `final_weight_sensitivity`. Nenhuma das duas aparece na tela."""
+    def order(weights):
+        sc = [sum(weights[k] * p[k]["valor"] for k in weights) for p in parts_list]
+        return set(np.argsort(sc)[::-1][:top].tolist())
+    base = order(SCOUT_WEIGHTS)
+    out = {}
+    for k in SCOUT_WEIGHTS:
+        w = dict(SCOUT_WEIGHTS)
+        cut = min(delta, w[k])
+        w[k] -= cut
+        rest = sum(v for kk, v in w.items() if kk != k)
+        for kk in w:
+            if kk != k:
+                w[kk] += cut * w[kk] / rest
+        out[k] = len(base & order(w)) / max(1, min(top, len(parts_list)))
+    return out
+
+
+_POST_CLIP_RULES = {"votos"}                     # ajustes somados DEPOIS do limite/arredondamento (apply_votes)
+_CLIP_RULES = {"limite_0_100", "arredondamento"}
+
+
+def _shift_weights(k: str, delta: float) -> Dict[str, float]:
+    w = dict(SCOUT_WEIGHTS)
+    cut = min(delta, w[k])
+    w[k] -= cut
+    rest = sum(v for kk, v in w.items() if kk != k)
+    for kk in w:
+        if kk != k:
+            w[kk] += cut * w[kk] / rest
+    return w
+
+
+def final_scores(ranked: pd.DataFrame, weights: Dict[str, float]) -> pd.Series:
+    """Rodada 28v (TIL-SCOUT-079): a nota FINAL da indicação refeita com outros pesos — mesmos valores de cada parte,
+    mesmos ajustes (feedback, −8, −20), limite 0–100 e arredondamento e, por fim, os votos. Com os pesos oficiais
+    devolve exatamente `score_scout`."""
+    out = {}
+    for i, row in ranked.iterrows():
+        parts = row.get("score_partes")
+        adj = row.get("score_ajustes")
+        if not isinstance(parts, dict) or not isinstance(adj, list):
+            out[i] = np.nan
+            continue
+        pre = sum(weights[k] * parts[k]["valor"] for k in SCOUT_WEIGHTS)   # mesma ordem de soma do recommend
+        for a in adj:
+            if a.get("regra") not in _CLIP_RULES | _POST_CLIP_RULES:
+                pre += a["valor"]
+        val = round(float(np.clip(pre, 0, 100)), 1)
+        out[i] = val + sum(a["valor"] for a in adj if a.get("regra") in _POST_CLIP_RULES)
+    return pd.Series(out, dtype=float)
+
+
+def final_weight_sensitivity(ranked: pd.DataFrame, delta: float = .05, top: int = 5) -> Dict[str, Any]:
+    """Rodada 28v (TIL-SCOUT-079): para cada peso, tira `delta` dele (redistribui proporcionalmente) e refaz a nota
+    FINAL (`final_scores`); mede quantos do Top `top` de cada posição continuam. Usa o MESMO universo de candidatos
+    que o `recommend` devolveu (a posição escolhida para cada atleta no desempate entre posições fica fixa).
+    É sensibilidade da REGRA, não validação estatística. Não está ligada à tela."""
+    if ranked is None or ranked.empty or "papel_alvo" not in ranked:
+        return {"por_parte": {}, "por_posicao": {}, "aviso": "sem candidatos"}
+    base = final_scores(ranked, SCOUT_WEIGHTS)
+    roles = ranked["papel_alvo"].astype(str)
+
+    def tops(sc: pd.Series) -> Dict[str, set]:
+        return {r: set(sc[roles == r].sort_values(ascending=False, kind="mergesort").index[:top]) for r in roles.unique()}
+
+    b = tops(base)
+    per_part: Dict[str, float] = {}
+    per_role: Dict[str, Dict[str, float]] = {}
+    for k in SCOUT_WEIGHTS:
+        alt = tops(final_scores(ranked, _shift_weights(k, delta)))
+        fr = {r: len(b[r] & alt[r]) / max(1, len(b[r])) for r in b}
+        per_role[k] = fr
+        per_part[k] = float(np.mean(list(fr.values()))) if fr else 1.0
+    return {"por_parte": per_part, "por_posicao": per_role, "delta": delta, "top": top,
+            "aviso": "sensibilidade da regra (pesos ±), não validação estatística; posição de cada atleta fixa"}
 
 
 def shortlist_by_position(ranked: pd.DataFrame, role: str, limit: int = 3) -> pd.DataFrame:
@@ -2948,8 +3163,17 @@ def apply_votes(ranked: pd.DataFrame, votes: Dict[str, Tuple[int, int]], col: st
         return r
 
     net = pd.Series([up - down for up, down in pairs], index=r.index, dtype=float)
-    r[col] = pd.to_numeric(r[col], errors="coerce").fillna(0) + (3 * net).clip(-9, 9)
-    return r.sort_values(col, ascending=False)
+    bonus = (3 * net).clip(-9, 9)
+    # revisão 28v: sem nota continua sem nota (NaN + voto = NaN) — antes virava 0 + voto e ganhava nota inventada
+    r[col] = pd.to_numeric(r[col], errors="coerce") + bonus
+    # rodada 28v (TIL-SCOUT-078): o voto também é um ajuste da nota — fica registrado para a conta fechar
+    if col == "score_scout" and "score_ajustes" in r:
+        r["score_ajustes"] = [
+            (list(a) if isinstance(a, list) else []) + ([{"regra": "votos", "valor": float(b),
+                                                          "razao": f"👍/👎 do clube ({int(n):+d} líquido × 3, teto ±9)"}]
+                                                        if b else [])
+            for a, b, n in zip(r["score_ajustes"], bonus, net)]
+    return r.sort_values(col, ascending=False, na_position="last")
 
 
 def record_rejection(db, club: str, player: str, role: str, reason: str, score: Optional[float] = None) -> None:

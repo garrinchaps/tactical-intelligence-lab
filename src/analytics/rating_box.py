@@ -117,15 +117,65 @@ def build_reference(db, limit: int = 400, path: Path = REF_PATH) -> int:
         ph = ",".join("?" * len(ids))
         rows = pd.read_sql_query(f"SELECT match_id, team_name, player_name, position, minutes, stats_json FROM "
                                  f"match_player_stats WHERE match_id IN ({ph})", conn, params=ids)
+        info = pd.read_sql_query(f"SELECT match_id, match_date, competition_name FROM matches WHERE match_id IN ({ph})",
+                                 conn, params=ids)
     pos = _positions(db, ids)
-    parts = [indicators(g, pos.get(int(mid), {})) for mid, g in rows.groupby("match_id")]
+    # rodada 28v (TIL-VULN-092): cada atuação guarda o jogo de origem — dá para dizer DE ONDE vem a régua
+    parts = [indicators(g, pos.get(int(mid), {})).assign(match_id=int(mid)) for mid, g in rows.groupby("match_id")]
     ref = pd.concat([p for p in parts if not p.empty], ignore_index=True) if parts else pd.DataFrame()
     if ref.empty:
         return 0
-    ref = ref[ref["minutos"] >= 30]
+    ref = ref[ref["minutos"] >= MIN_MINUTES]
     path.parent.mkdir(parents=True, exist_ok=True)
     ref.to_parquet(path, index=False)
+    try:
+        meta_path(path).write_text(json.dumps(describe_reference(ref, info), ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:                                           # noqa: BLE001 — a régua vale mesmo sem a ficha
+        pass
     return len(ref)
+
+
+MIN_MINUTES = 30
+
+
+def meta_path(path: Path = REF_PATH) -> Path:
+    return path.with_name(path.stem + ".meta.json")
+
+
+def describe_reference(ref: pd.DataFrame, info: Optional[pd.DataFrame] = None) -> Dict[str, Any]:
+    """Rodada 28v (TIL-VULN-092) — a FICHA da régua: fonte, datas, competições, quantas atuações e jogadores por
+    função e o mínimo de minutos. Cada linha da régua é UMA ATUAÇÃO (um jogo de ≥ 30 min), não a temporada do jogador."""
+    out: Dict[str, Any] = {"fonte": "FotMob (números por jogador)", "unidade": "atuação (um jogo de um jogador)",
+                           "minutos_minimos": MIN_MINUTES, "atuacoes": int(len(ref)),
+                           "jogadores": int(ref[["jogador", "equipe"]].drop_duplicates().shape[0])
+                           if {"jogador", "equipe"} <= set(ref.columns) else None,
+                           "por_funcao": {str(k): int(v) for k, v in ref["funcao"].value_counts().items()}
+                           if "funcao" in ref else {},
+                           "data_inicio": None, "data_fim": None, "competicoes": {}, "jogos": None}
+    if info is not None and not info.empty and "match_id" in ref:
+        i = info[info["match_id"].isin(set(ref["match_id"]))]
+        d = pd.to_datetime(i["match_date"], errors="coerce").dropna()
+        if len(d):
+            out["data_inicio"], out["data_fim"] = str(d.min().date()), str(d.max().date())
+        out["competicoes"] = {str(k): int(v) for k, v in i["competition_name"].fillna("?").value_counts().items()}
+        out["jogos"] = int(i["match_id"].nunique())
+    return out
+
+
+def reference_meta(path: Path = REF_PATH) -> Dict[str, Any]:
+    """Ficha da régua gravada junto com ela. Régua antiga (sem ficha) → só o que dá para contar no próprio arquivo, e
+    datas/competições ficam 'não registradas' (nunca inventadas)."""
+    try:
+        return json.loads(meta_path(path).read_text(encoding="utf-8"))
+    except Exception:                                           # noqa: BLE001
+        pass
+    ref = reference(path)
+    if ref.empty:
+        return {}
+    meta = describe_reference(ref)
+    meta["aviso"] = ("régua montada antes da rodada 28v: datas e competições não foram registradas — refazer com "
+                     "python -m src.analytics.rating_box --referencia 400")
+    return meta
 
 
 def reference(path: Path = REF_PATH) -> pd.DataFrame:

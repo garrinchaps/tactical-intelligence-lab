@@ -18,6 +18,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
 
 from apps.api.auth import current_user
+from apps.api import policy as route_policy
 from src.machine_learning.model_catalog import model_cards
 from src.intelligence.fuzzy import mamdani_player_rating, sugeno_pressure
 from pydantic import BaseModel, Field, field_validator
@@ -297,13 +298,158 @@ def _rows(conn: sqlite3.Connection, query: str, params: tuple[Any, ...] = ()) ->
     return [dict(zip(columns, row)) for row in cursor.fetchall()]
 
 
+# ------------------------------------------------------------------ rodada 28v (TIL-API-109): contrato estável
+ERROR_CODES = {400: "pedido_invalido", 401: "nao_autenticado", 403: "sem_permissao", 404: "nao_encontrado",
+               413: "corpo_grande_demais", 422: "entrada_invalida", 429: "muitas_chamadas", 503: "indisponivel"}
+
+
+class ApiError(HTTPException):
+    """HTTPException com código estável (o cliente decide pelo código, não pelo texto)."""
+
+    def __init__(self, status_code: int, code: str, message: str) -> None:
+        super().__init__(status_code=status_code, detail=message)
+        self.code = code
+
+
+def _error_body(status: int, detail: Any, code: str | None = None, request_id: str | None = None) -> dict[str, Any]:
+    message = detail if isinstance(detail, str) else ERROR_CODES.get(status, "erro")
+    err = {"status": status, "code": code or ERROR_CODES.get(status, "erro"), "message": message}
+    if request_id:
+        err["request_id"] = request_id
+    return {"detail": detail, "error": err}
+
+
+REQUEST_ID_RX = __import__("re").compile(r"^[A-Za-z0-9._:-]{1,64}$")
+API_LOG = __import__("logging").getLogger("til.api")
+
+
+class RequestIdMiddleware:
+    """Rodada 28v (combinado com o cliente React): `X-Request-ID` do cliente (só letras, números, . _ : -, até 64)
+    ou um novo; vai para o registro do servidor, para o cabeçalho da resposta e para `error.request_id`.
+    O registro leva só id, método, rota e status — nunca a consulta, o corpo ou o token."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        import uuid
+
+        raw = dict(scope.get("headers") or []).get(b"x-request-id", b"").decode("latin-1").strip()
+        rid = raw if REQUEST_ID_RX.match(raw) else uuid.uuid4().hex
+        scope.setdefault("state", {})["request_id"] = rid
+        status = {"v": None}
+
+        async def send_with_id(message):
+            if message.get("type") == "http.response.start":
+                status["v"] = message.get("status")
+                message = dict(message)
+                message["headers"] = list(message.get("headers") or []) + [(b"x-request-id", rid.encode("ascii"))]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_id)
+        finally:
+            route = scope.get("route")
+            API_LOG.info("requisicao id=%s metodo=%s rota=%s status=%s", rid, scope.get("method"),
+                         getattr(route, "path", None) or "?", status["v"])
+
+
+def _fold(value: Any) -> str:
+    """Texto sem acento e em minúsculas, para a busca ("São Paulo" = "sao paulo")."""
+    import unicodedata
+
+    if value is None:
+        return ""
+    return unicodedata.normalize("NFKD", str(value)).encode("ascii", "ignore").decode("ascii").lower()
+
+
+def _like(text: str) -> str:
+    """Padrão LIKE com os curingas do usuário escapados (\\): "%" procura o caractere, não "tudo"."""
+    t = _fold(text).strip()
+    t = t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{t}%"
+
+
+def encode_cursor(match_date: Any, match_id: Any) -> str:
+    import base64
+    import json as _json
+
+    raw = _json.dumps({"d": match_date, "i": int(match_id)}, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def decode_cursor(cursor: str) -> tuple[str | None, int]:
+    """Cursor opaco = (data, id) da última partida da página. Qualquer coisa estranha = 400 (nunca 500)."""
+    import base64
+    import json as _json
+    import re as _re
+
+    bad = ApiError(400, "cursor_invalido", "Cursor inválido — recomece a lista sem o cursor.")
+    if not isinstance(cursor, str) or len(cursor) > 200 or not _re.fullmatch(r"[A-Za-z0-9_-]+", cursor):
+        raise bad
+    try:
+        obj = _json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("utf-8"))
+    except Exception as exc:                              # noqa: BLE001
+        raise bad from exc
+    if not isinstance(obj, dict) or set(obj) != {"d", "i"}:
+        raise bad
+    d, i = obj["d"], obj["i"]
+    if (d is not None and (not isinstance(d, str) or len(d) > 40)) or not isinstance(i, int) or isinstance(i, bool):
+        raise bad
+    return d, i
+
+
 def create_app(db_path: Path | str | None = None) -> FastAPI:
     path = _db_path(db_path)
+    problem = route_policy.config_problem()               # rodada 28v (TIL-SEC-089): configuração insegura não sobe
+    if problem:
+        raise RuntimeError(problem)
+    bearer = HTTPBearer(auto_error=False)
+
+    def _guard(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        """Rodada 28v (TIL-SEC-089): a ÚNICA porta de toda rota. Rota sem decisão = 403; `TIL_API_FONTES=todas` =
+        login com papel privado em tudo que lê a base; sem autenticação configurada = 503 (falha fechada)."""
+        route = request.scope.get("route")
+        category = route_policy.ROUTE_POLICY.get((request.method.upper(), getattr(route, "path", "")))
+        if category is None:
+            raise ApiError(403, "rota_sem_politica", "Rota sem decisão de exposição.")
+        need_login, roles = route_policy.decide(category)
+        if not need_login:
+            return None
+        if category != "LOGIN" and route_policy.config_problem():
+            raise ApiError(503, "configuracao_insegura", "API em configuração insegura — dados fechados.")
+        user = current_user(credentials)
+        if roles is not None and user.get("role") not in roles:
+            raise ApiError(403, "papel_sem_acesso", "Esta conta não tem acesso a estes dados.")
+        request.state.user = user
+        return user
+
     app = FastAPI(
         title="Tactical Intelligence Lab API",
-        version="0.1.0",
+        version="0.2.0",
         description="Contratos read-only para dados compartilhados do Data Hub.",
+        dependencies=[Depends(_guard)],
     )
+
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(request: Request, exc: StarletteHTTPException):
+        rid = getattr(request.state, "request_id", None)
+        return JSONResponse(_error_body(exc.status_code, exc.detail, getattr(exc, "code", None), rid),
+                            status_code=exc.status_code, headers=getattr(exc, "headers", None))
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(request: Request, exc: RequestValidationError):
+        from fastapi.encoders import jsonable_encoder
+
+        rid = getattr(request.state, "request_id", None)
+        return JSONResponse(_error_body(422, jsonable_encoder(exc.errors()), None, rid), status_code=422)
     allowed_origins = [
         origin.strip()
         for origin in os.getenv(
@@ -319,18 +465,16 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         allow_methods=["GET", "POST"],
         allow_headers=["*"],
     )
-    bearer = HTTPBearer(auto_error=False)
     limiter = _RateLimiter()
     busy = _Concurrency()
     app.state.limiter, app.state.busy = limiter, busy
 
     app.add_middleware(BodyLimitMiddleware)   # depois do CORS = camada de fora: corta antes de qualquer rota
+    app.add_middleware(RequestIdMiddleware)   # a mais de fora: até o 413 do limite de corpo leva o X-Request-ID
 
-    def _limit(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
-        # rodada 27x (pergunta do ChatGPT no PR #25): com TIL_API_PRIVADA=1 as rotas pesadas exigem login (token do
-        # Supabase); o padrão continua aberto porque o painel React ainda não envia o token — decisão do dono.
-        if os.getenv("TIL_API_PRIVADA", "0").strip().lower() in ("1", "true", "sim"):
-            current_user(credentials)
+    def _limit(request: Request):
+        # rodada 27x: com TIL_API_PRIVADA=1 as rotas pesadas exigem login. Rodada 28v: essa decisão saiu daqui e
+        # passou para a guarda central (`_guard` + `policy.decide`), que roda ANTES; aqui ficam limite e simultaneidade.
         limiter.check(client_key(request))
         with busy:
             yield
@@ -344,28 +488,49 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     ready_cache: dict[str, Any] = {"t": 0.0, "ok": None}
     READY_TTL = float(os.getenv("TIL_API_READY_TTL", "300"))
 
-    @app.get("/readyz")
-    def readyz() -> dict[str, str]:
-        # rodada 27x (ChatGPT): quick_check lê o banco inteiro (vários GB) — roda no máximo a cada 5 min; nas outras
-        # sondagens só confere que o arquivo abre (SELECT 1)
+    def _base_state() -> tuple[str, int | None]:
+        """Estado da base SEM revelar caminho: pronta / ausente / em_preparo / corrompida (+ versão do esquema)."""
         import time as _t
 
+        if not path.is_file():
+            preparing = any(path.with_name(path.name + suf).exists() for suf in (".partial", ".gz", ".tmp"))
+            return ("em_preparo" if preparing else "ausente"), None
         try:
             conn = _connect_read_only(path)
             try:
+                # rodada 27x (ChatGPT): quick_check lê o banco inteiro (vários GB) — roda no máximo a cada 5 min;
+                # nas outras sondagens só confere que o arquivo abre e responde (versão do esquema)
                 if ready_cache["ok"] is None or _t.monotonic() - ready_cache["t"] > READY_TTL:
                     result = conn.execute("PRAGMA quick_check").fetchone()
                     ready_cache.update(t=_t.monotonic(), ok=bool(result and result[0] == "ok"))
-                else:
-                    conn.execute("SELECT 1").fetchone()
-                result = ("ok",) if ready_cache["ok"] else None
+                row = conn.execute("PRAGMA user_version").fetchone()
             finally:
                 conn.close()
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=503, detail="database_unavailable") from exc
-        if not result or result[0] != "ok":
-            raise HTTPException(status_code=503, detail="database_not_ready")
-        return {"status": "ready"}
+        except FileNotFoundError:
+            return "ausente", None
+        except sqlite3.DatabaseError:                     # rodada 28v: arquivo que não é SQLite = 503, nunca 500
+            ready_cache.update(t=_t.monotonic(), ok=False)
+            return "corrompida", None
+        if not ready_cache["ok"]:
+            return "corrompida", None
+        return "pronta", (int(row[0]) if row and row[0] is not None else None)
+
+    @app.get("/readyz")
+    def readyz(request: Request):
+        """Rodada 28v (parte servidor do TIL-REACT-104): processo × base × configuração, sem caminho nem segredo.
+        200 só com base pronta e configuração segura; o resto = 503 com o estado (o painel mostra o motivo)."""
+        from fastapi.responses import JSONResponse
+
+        base, version = _base_state()
+        config = "insegura" if route_policy.config_problem() else "ok"
+        ready = base == "pronta" and config == "ok"
+        detail = ("ready" if ready else "database_unavailable" if base in ("ausente", "em_preparo")
+                  else "database_not_ready" if base == "corrompida" else "insecure_configuration")
+        body = {"status": "ready" if ready else "not_ready", "processo": "vivo", "base": base,
+                "configuracao": config, "versao_esquema": version}
+        if not ready:
+            body.update(_error_body(503, detail, None, getattr(request.state, "request_id", None)))
+        return JSONResponse(body, status_code=200 if ready else 503)
 
     @app.get("/api/v1/matches")
     def matches(
@@ -373,7 +538,15 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         offset: int = Query(0, ge=0, le=1_000_000),
         data_level: str | None = Query(None, pattern=r"^[A-Z_]{3,20}$"),
         data_source: str | None = Query(None, min_length=1, max_length=40),
+        cursor: str | None = Query(None, max_length=400),
+        q: str | None = Query(None, min_length=1, max_length=80),
+        team: str | None = Query(None, min_length=1, max_length=80),
+        competition: str | None = Query(None, min_length=1, max_length=80),
     ) -> dict[str, Any]:
+        """Partidas das fontes que podem sair, da mais recente para a mais antiga (data, depois id; sem data no fim).
+        Rodada 28v (TIL-API-109): `cursor` (opaco, devolvido em `next_cursor`) pagina por posição — estável quando
+        entram partidas novas; `offset` continua aceito para compatibilidade. `q`/`team`/`competition` filtram por
+        texto sem acento e sem caixa. A licença entra ANTES de tudo: fonte barrada não ocupa vaga nem muda contagem."""
         from src.data_hub import license_policy as lic
 
         clauses: list[str] = []
@@ -388,23 +561,52 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         if data_source:
             clauses.append("data_source = ?")
             params.append(data_source)
+        if q:
+            clauses.append("(til_fold(home_team_name) LIKE ? ESCAPE '\\' OR til_fold(away_team_name) LIKE ? ESCAPE '\\' "
+                           "OR til_fold(competition_name) LIKE ? ESCAPE '\\')")
+            params.extend([_like(q)] * 3)
+        if team:
+            clauses.append("(til_fold(home_team_name) LIKE ? ESCAPE '\\' OR til_fold(away_team_name) LIKE ? ESCAPE '\\')")
+            params.extend([_like(team)] * 2)
+        if competition:
+            clauses.append("til_fold(competition_name) LIKE ? ESCAPE '\\'")
+            params.append(_like(competition))
+        if cursor is not None:
+            if offset:
+                raise ApiError(400, "cursor_com_offset", "Use cursor OU offset, não os dois.")
+            c_date, c_id = decode_cursor(cursor)
+            if c_date is None:                            # já estamos nas partidas sem data (ficam no fim)
+                clauses.append("(match_date IS NULL AND match_id < ?)")
+                params.append(c_id)
+            else:                                         # mesma ordem do ORDER BY (NULL fica por último no DESC)
+                clauses.append("(match_date < ? OR match_date IS NULL OR (match_date = ? AND match_id < ?))")
+                params.extend([c_date, c_date, c_id])
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-        conn = _connect_read_only(path)
         try:
+            conn = _connect_read_only(path)
+        except FileNotFoundError as exc:
+            raise ApiError(503, "base_indisponivel", "Base de dados indisponível.") from exc
+        try:
+            conn.create_function("til_fold", 1, _fold, deterministic=True)
             items = _rows(
                 conn,
                 "SELECT match_id, competition_name, season_name, match_date, "
                 "home_team_name, away_team_name, home_score, away_score, data_level, data_source "
                 f"FROM matches{where} ORDER BY match_date DESC, match_id DESC LIMIT ? OFFSET ?",
-                tuple(params + [limit, offset]),
+                tuple(params + [limit + 1, 0 if cursor is not None else offset]),
             )
         finally:
             conn.close()
+        has_more = len(items) > limit
+        items = items[:limit]
         for it in items:
             note = lic.ATTRIBUTION.get(str(it.get("data_source") or "").lower())
             if note:
                 it["attribution"] = note
-        return {"items": items, "limit": limit, "offset": offset, "license_mode": lic.mode()}
+        nxt = encode_cursor(items[-1]["match_date"], items[-1]["match_id"]) if has_more and items else None
+        # rodada 28v: os filtros de texto voltam na resposta (o cliente só dá a busca por aplicada se `q` voltar igual)
+        return {"items": items, "limit": limit, "offset": offset, "license_mode": lic.mode(),
+                "next_cursor": nxt, "has_more": has_more, "q": q, "team": team, "competition": competition}
 
     @app.get("/api/v1/sources")
     def sources() -> dict[str, list[dict[str, Any]]]:
@@ -412,7 +614,10 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
 
         lic_sql, lic_params = lic.sql_filter()          # fonte barrada não aparece nem na contagem
         where = f" WHERE {lic_sql}" if lic_sql else ""
-        conn = _connect_read_only(path)
+        try:
+            conn = _connect_read_only(path)
+        except FileNotFoundError as exc:
+            raise ApiError(503, "base_indisponivel", "Base de dados indisponível.") from exc
         try:
             items = _rows(
                 conn,
@@ -430,9 +635,9 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         return {"items": items}
 
     @app.get("/api/v1/me")
-    def me(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict[str, Any]:
-        """Retorna somente claims mínimos do usuário autenticado."""
-        return current_user(credentials)
+    def me(request: Request) -> dict[str, Any]:
+        """Retorna somente claims mínimos do usuário autenticado (a guarda central já validou o token)."""
+        return request.state.user
 
     @app.get("/api/v1/models")
     def models() -> dict[str, list[dict[str, Any]]]:
@@ -473,22 +678,38 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     def lab_ask(payload: LabAskRequest) -> dict[str, Any]:
         """IA do laboratório: responde pelo MESMO cérebro do Assistente do app (rodada 27x; antes era o motor antigo).
         Sem resposta do cérebro, cai no motor anterior. Não registra nada pela API."""
+        from src.intelligence.lab_ai import brain
         from src.intelligence.lab_ai import engine as lab
+        from src.intelligence.lab_ai.clean import clean
 
         meta, df, box, db = _match_inputs(payload.match_id)
         try:
-            from src.intelligence.lab_ai import brain
-            from src.intelligence.lab_ai.clean import clean
-
             b = brain.respond(payload.question, meta, df, box, payload.focus, db=db)
         except Exception:                                 # noqa: BLE001 — nunca derruba a rota
             b = None
+        def _checked(markdown: str) -> dict[str, Any]:
+            """TIL-AI-091/092: a API confere o texto FINAL como o Assistente (mesma política e mesmos estados)."""
+            from src.guard.final_check import finalize, game_evidence
+
+            extra = None
+            try:
+                extra = game_evidence(brain._game_memo(meta, df, box, db, lambda t: t))
+            except Exception:                             # noqa: BLE001 — sem os dados do jogo, confere só o texto
+                pass
+            r = finalize({"report_markdown": markdown}, extra, engine_text=True)
+            return {"markdown": r["report_markdown"], "guard_status": r["guard_status"],
+                    "guard_motivo": r.get("guard_motivo")}
+
         if b and b.get("markdown"):
-            return {"match": meta, "markdown": clean(b["markdown"], payload.question),
-                    "engine": "lab_brain:" + str(b.get("intent") or ""), "n_facts": 0, "facts": []}
+            # TIL-AI-094: o cérebro ainda não devolve a lista de fatos que leu — null + "nao_instrumentado", nunca
+            # um 0 que pareça "leu zero fatos"
+            return {"match": meta, **_checked(clean(b["markdown"], payload.question)),
+                    "engine": "lab_brain:" + str(b.get("intent") or ""), "n_facts": None, "facts": None,
+                    "facts_status": "nao_instrumentado", "intent": b.get("intent"), "confianca": b.get("confianca")}
         r = lab.answer(payload.question, meta, df, box, payload.focus, db=db)
-        return {"match": meta, "markdown": r["markdown"], "engine": r["engine"], "n_facts": r["n_facts"],
-                "facts": [{k: f[k] for k in ("key", "team", "player", "score")} for f in r["facts"]]}
+        facts = [{k: f[k] for k in ("key", "team", "player", "score")} for f in r["facts"]]
+        return {"match": meta, **_checked(r["markdown"]), "engine": r["engine"], "n_facts": len(facts),
+                "facts": facts, "facts_status": "instrumentado"}
 
     @app.get("/api/v1/matches/{match_id}/report", dependencies=[Depends(_limit)])
     def lab_report(match_id: int, focus: str | None = None) -> dict[str, Any]:

@@ -33,3 +33,30 @@ body { margin: 0; min-width: 320px; background: radial-gradient(circle at 80% 0%
 .status-offline i { background: #ff7777; box-shadow: 0 0 14px #ff7777; }
 .status-checking i { background: #f4c56a; box-shadow: 0 0 12px #f4c56a; }
 .empty-state { padding: 24px 0; line-height: 1.5; }
+
+/* rodada 28v — saúde composta, busca/paginação, demonstrações e fichas completas */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.status { flex-wrap: wrap; justify-content: flex-end; max-width: 420px; text-align: right; }
+.status > span { display: inline-flex; align-items: center; gap: 8px; }
+.status-partial i { background: #f4c56a; box-shadow: 0 0 12px #f4c56a; }
+.status-detail { flex-basis: 100%; color: #9caabd; font-size: .72rem; line-height: 1.4; }
+button.retry { background: #111A2E; color: #F5F7FB; border: 1px solid #1E2A44; border-radius: 10px; padding: 6px 12px; cursor: pointer; font-size: .75rem; }
+.toolbar { flex-wrap: wrap; }
+.search { display: flex; gap: 8px; flex: 1; min-width: 240px; }
+.search input { flex: 1; min-width: 0; color: #e7edf6; background: #122237; border: 1px solid #314862; border-radius: 7px; padding: 10px 14px; }
+.search button, .load-more { background: linear-gradient(90deg, #3B82F6, #22D3EE); color: #04111f; border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 700; cursor: pointer; }
+.search button.ghost { background: #111A2E; color: #F5F7FB; border: 1px solid #1E2A44; }
+.load-more { margin-top: 18px; }
+.load-more:disabled, button:disabled { opacity: .6; cursor: progress; }
+.notice { margin: 12px 0; padding: 10px 12px; border-left: 3px solid #f4c56a; background: rgba(244, 197, 106, .08); color: #e7edf6; font-size: .8rem; line-height: 1.5; border-radius: 6px; }
+.end-of-list { margin-top: 14px; }
+.match .source { display: block; margin-top: 6px; color: #71869e; font-size: .7rem; }
+.match .attribution { color: #9caabd; }
+.demo { position: relative; margin-top: 24px; border-style: dashed; }
+.demo-banner { margin: -8px 0 14px; padding: 6px 10px; border-radius: 6px; background: repeating-linear-gradient(135deg, rgba(244, 197, 106, .16) 0 10px, rgba(244, 197, 106, .06) 10px 20px); color: #f4c56a; font-size: .7rem; font-weight: 800; letter-spacing: .08em; }
+.demo > button { background: linear-gradient(90deg, #3B82F6, #22D3EE); color: #04111f; border: 0; border-radius: 12px; padding: 10px 16px; font-weight: 700; cursor: pointer; margin-top: 12px; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid #314862; color: #e7edf6; font-size: .68rem; }
+.limitations { margin-top: 10px; color: #9caabd; font-size: .72rem; }
+.limitations summary { cursor: pointer; color: #e7edf6; }
+.limitations ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.5; }
+@media (max-width: 640px) { .status { max-width: 60%; } .search { min-width: 100%; } }

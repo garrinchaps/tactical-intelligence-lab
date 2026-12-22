@@ -274,7 +274,12 @@ def _accounts_gate() -> None:
                 if p1 != p2:
                     st.error("As senhas não conferem.")
                 else:
-                    msg = A.create_account(nm, em2, p1, code)
+                    # rodada 28v (TIL-SEC-090): mesmo freio do login, por origem (recarregar não zera); mensagem que
+                    # não confirma e-mail existente; registro só com o código do motivo
+                    msg = A.signup(nm, em2, p1, code, key=_tkey("cadastro"))
+                    if msg and "Muitas tentativas" not in msg:
+                        _note_global_fail()
+                        time.sleep(_global_slowdown())
                     if not msg:
                         st.session_state["_til_user"] = {"email": em2.strip().lower(), "metodo": "senha"}
                         st.session_state["_til_set_cookie"] = A.make_token(em2)

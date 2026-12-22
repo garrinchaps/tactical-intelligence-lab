@@ -584,7 +584,8 @@ class NumericHallucinationGuard:
     @classmethod
     def classify_numbers(cls, text: str, evidence_bundle: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Cada número do texto com posição e classe (EXATO / DERIVADO / CONSTANTE / NÃO RASTREÁVEL)."""
-        from src.guard.classifier import CONSTANTE, NAO_RASTREAVEL, NumberClassifier
+        from src.guard import families as FAM
+        from src.guard.classifier import CONSTANTE, DERIVADO, EXATO, NAO_RASTREAVEL, NumberClassifier
         from src.guard.extractor import NumericExtractor
         from src.guard.ground_truth import GroundTruthSet
 
@@ -601,29 +602,61 @@ class NumericHallucinationGuard:
             before = text[max(0, m.start - 10):m.start]
             ctx = ""
             family = None
+            conflict = False
             if minute_before.search(before) or m.unit in ("'", "’", "min", "minuto", "minutos"):
                 ctx = "minuto"
             else:
-                cm = count_rx.match(after) if m.is_integer else None
+                # TIL-GUARD-093: percentual tem família própria (posse × acerto de passe × chance), não a da contagem
+                cm = count_rx.match(after) if (m.is_integer and m.unit != "%") else None
+                if m.is_integer and re.search(r"\b(?:por|a\s+cada|cada)\s*(?:\*\*)?\s*$",
+                                              text[max(0, m.start - 12):m.start], re.IGNORECASE):
+                    # "xG por 100 passes", "xG por 10% de posse": denominador de taxa, não número do jogo
+                    cm, ctx = None, "taxa"
                 if cm:
                     ctx = "contagem"
                     word = re.match(r"[\wÀ-ÿ]+", after[cm.start("noun"):])   # a palavra INTEIRA ("goleiros" ≠ "gols")
                     family = cls.metric_family(word.group(0) if word else "")
-            if family and c.label != NAO_RASTREAVEL:
-                if family not in fam_clf:
-                    keep = [cls.fact_in_family(gt.context(f), family) for f in gt.facts]
-                    fam_clf[family] = NumberClassifier(gt.subset(keep), constants=constants)
-                c2 = fam_clf[family].classify(m)
-                if c2.label in (NAO_RASTREAVEL, CONSTANTE):
-                    c = type(c)(m, NAO_RASTREAVEL, f"o número existe nos dados, mas não numa métrica de {family}")
+            fam_sem = None if (family or ctx in ("minuto", "taxa")) else FAM.detect(text or "", m.start, m.end, m.unit)   # xG/xT/xA/xGOT, %, nota, /90
+            if not (family or fam_sem) and ctx not in ("minuto", "taxa"):
+                # "- Finalizações: Atlético-MG 9 × 16 Boca Juniors": a métrica vem no RÓTULO da linha, antes do número
+                lab = FAM.line_label(text or "", m.start)
+                if lab:
+                    family = cls.metric_family(lab) if m.is_integer and m.unit != "%" else None
+                    if family:
+                        ctx = "contagem"
+                    else:
+                        fam_sem = FAM.label_family(lab, m.unit)
+            if (family or fam_sem) and c.label != NAO_RASTREAVEL:
+                key = family or "sem:" + fam_sem
+                if key not in fam_clf:
+                    match = (lambda ctx_, f_=family: cls.fact_in_family(ctx_, f_)) if family else FAM.fact_matcher(fam_sem)
+                    keep = [match(gt.context(f)) for f in gt.facts]
+                    # constante metodológica não é fato de métrica nenhuma: a família só aceita dados
+                    fam_clf[key] = NumberClassifier(gt.subset(keep), constants=set())
+                c2 = fam_clf[key].classify(m)
+                label_fam = family or FAM.LABELS.get(fam_sem, fam_sem)
+                p90 = FAM.per90_derivation(gt, m) if fam_sem == "por90" and c2.label in (NAO_RASTREAVEL, CONSTANTE) \
+                    else None
+                if p90:
+                    c = type(c)(m, DERIVADO, f"por 90: {p90}")
+                elif c2.label in (NAO_RASTREAVEL, CONSTANTE):
+                    # o valor existe nos dados, mas noutra métrica: conflito de família (bloqueio duro no texto final)
+                    conflict = c.label in (EXATO, DERIVADO)
+                    c = type(c)(m, NAO_RASTREAVEL, f"o número existe nos dados, mas não numa métrica de {label_fam}"
+                                if conflict else f"sem fato de {label_fam} que explique o número")
                 else:
                     c = c2
+            elif fam_sem == "por90" and c.label in (NAO_RASTREAVEL, CONSTANTE):
+                p90 = FAM.per90_derivation(gt, m)
+                if p90:
+                    c = type(c)(m, DERIVADO, f"por 90: {p90}")
             label = c.label
             if label == CONSTANTE:
                 if ctx == "contagem" or (ctx == "minuto" and m.value not in
                                          {float(x) for x in cls.MINUTE_CONSTANTS}):
                     label = NAO_RASTREAVEL
             out.append({"mention": m, "numero": m.raw, "classe": label, "contexto": ctx, "start": m.start, "end": m.end,
+                        "familia": family or fam_sem, "conflito_familia": conflict,
                         "explicacao": c.explanation if label == c.label else
                         "constante metodológica não vale como contagem/minuto"})
         return out
