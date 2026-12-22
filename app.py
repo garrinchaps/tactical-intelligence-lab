@@ -162,6 +162,31 @@ BACKSTAGE = [
 ]
 
 
+def _vitrine_page(kind: str) -> Callable[[], None]:
+    """Rodada 29: páginas PÚBLICAS (vitrine). Não abrem a base: só textos e o arquivo público de contagens."""
+    def page() -> None:
+        from src.ui.pages import vitrine as _vp
+
+        _vp.render(kind, PUBLIC_LINKS)
+    page.__name__ = f"page_vitrine_{kind}"
+    return page
+
+
+def _entrar() -> None:
+    """Rodada 29: /entrar — o gate já passou (senão não chegaria aqui); segue para o Assistente."""
+    nav.open_view("assistente")
+
+
+PUBLIC = {   # rodada 29: abertas sem login com TIL_VITRINE=1 (src/ui/vitrine.py); com a vitrine desligada passam pelo gate
+    "inicio": st.Page(_vitrine_page("inicio"), title="Início", icon="🏠", url_path="inicio"),
+    "academia": st.Page(_vitrine_page("academia"), title="Academia", icon="🎓", url_path="academia"),
+    "cobertura": st.Page(_vitrine_page("cobertura"), title="Cobertura", icon="📊", url_path="cobertura"),
+    "demonstracao": st.Page(_vitrine_page("demonstracao"), title="Demonstração", icon="🧪", url_path="demonstracao"),
+}
+ENTRAR = st.Page(_named(_entrar, "page_entrar"), title="Entrar", icon="🔐", url_path="entrar")
+PUBLIC_LINKS = {**PUBLIC, "entrar": ENTRAR}
+
+
 def _logo(col) -> None:
     if col.button("⚽ Tactical Intelligence Lab", key="til_logo_home", help="Voltar ao início",
                   width="stretch"):
@@ -192,12 +217,26 @@ def top_bar(focused: bool = False) -> None:
         st.markdown('<div class="til-glow"></div>', unsafe_allow_html=True)
         return
     from src.ui import ai_visibility as _aiv0            # rodada 28m: Rankings fora do menu (TIL_MOSTRAR_RANKINGS=1 volta)
+    from src.ui import products as _prod                 # rodada 29: menu agrupado em produtos (mesmas rotas)
 
-    menu = _aiv0.main_menu(MAIN)
-    cols = st.columns([2.3] + [1.15] * len(menu) + [1.35])
+    keyed = {"assistente": MAIN[0], "buscar": MAIN[1], "comparar": MAIN[2], "escalacao": MAIN[3], "scout": MAIN[4],
+             "rankings": MAIN[5], "dados": BACKSTAGE[3], **PUBLIC}
+    shown = {getattr(p, "url_path", None) for p in _aiv0.main_menu(MAIN)}
+    visible = [k for k in keyed if k != "rankings" or "rankings" in shown]
+    groups = _prod.groups(keyed, visible)
+    cols = st.columns([2.3] + [1.2] * len(groups) + [1.35])
     _logo(cols[0])
-    for col, page in zip(cols[1:], menu):
-        col.page_link(page, label=t(page.title), icon=page.icon, width="stretch")
+    for col, (prod, items) in zip(cols[1:], groups):
+        label = t(prod["nome"])
+        if len(items) == 1:
+            col.page_link(items[0], label=label, icon=prod["icone"], width="stretch",
+                          help=t(items[0].title) + (". " + t(prod["nota"]) if prod.get("nota") else ""))
+            continue
+        with col.popover(f"{prod['icone']} {label}", width="stretch"):
+            for page in items:
+                st.page_link(page, label=t(page.title), icon=page.icon)
+            if prod.get("nota"):
+                st.caption(t(prod["nota"]))
     with cols[-1].popover(t("⚙️ Bastidores"), width="stretch"):
         st.caption(t("Como tudo foi feito — separado do programa.") + "  ·  " + _app_version())
         from src.ui import ai_visibility as _aiv          # rodada 28f: telas de IA/ML escondidas (nota no fim)
@@ -320,9 +359,21 @@ def main() -> None:
         recent = [current_mid] + [int(x) for x in recent if int(x) != current_mid]
         st.session_state["recent_match_ids"] = recent[:5]
     st.session_state.setdefault("chat_history", [])
-    page = st.navigation(MAIN + list(VIEWS.values()) + BACKSTAGE, position="hidden")
+    page = st.navigation(MAIN + list(VIEWS.values()) + BACKSTAGE + list(PUBLIC.values()) + [ENTRAR], position="hidden")
     from src.ui import gate                              # rodada 18: link público pede senha; no PC entra direto
+    from src.ui import vitrine                           # rodada 29: vitrine pública (TIL_VITRINE=1; padrão desligada)
 
+    _route = vitrine.decide(page)                        # 'publica' | 'login' | 'app' — erro ou config inválida = 'app'
+    if _route == "publica":                              # anônimo na vitrine: SEM base, SEM prefetch, SEM pré-aquecimento
+        from src.ui.pages import vitrine as _vp
+
+        _vp.top_bar(PUBLIC_LINKS)
+        _vp.render(vitrine.public_kind(getattr(page, "url_path", ""), st.query_params.get("v")), PUBLIC_LINKS)
+        return
+    if _route == "login":                                # tela privada pedida sem login: aviso + formulário do gate
+        from src.ui.pages import vitrine as _vp
+
+        _vp.login_banner(PUBLIC_LINKS)
     gate.require()                                       # visitantes não autenticados não podem disparar download/preparo da base privada
     try:                                                 # rodada 28s: prepara a base somente após autenticação autorizada
         from src.tools.baixar_nucleo import prefetch

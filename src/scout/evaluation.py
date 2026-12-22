@@ -143,10 +143,15 @@ def prior_level(comp: str) -> float:
 
 
 # ------------------------------------------------------------------ 1. jogo a jogo
-def player_games(db, days: int = 400) -> pd.DataFrame:
+def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Optional[str] = None) -> pd.DataFrame:
+    """Rodada 29 (validação): `since`/`until` fixam a janela [since, until) — `until` exclusivo garante que o backtest
+    (src/validation/backtest.py) só enxergue jogos ANTES da data de corte. Sem eles, vale a janela de `days` até hoje."""
     from src.data_hub.gender import comp_sql
 
-    since = (date.today() - timedelta(days=int(days))).isoformat()
+    if since is None:
+        since = (date.today() - timedelta(days=int(days))).isoformat()
+    end_sql = " AND match_date < ?" if until else ""
+    end_m = " AND m.match_date < ?" if until else ""
     cols = ", ".join(f"json_extract(p.stats_json, '$.\"{k}\"') AS {short}" for short, (k, _, _) in METRICS.items())
     q = f"""SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, {cols},
                    m.match_date, m.competition_name AS comp, m.season_name AS season, m.home_team_name, m.away_team_name,
@@ -155,15 +160,16 @@ def player_games(db, days: int = 400) -> pd.DataFrame:
             FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
             LEFT JOIN (SELECT match_id, team_name, player_name, MAX(is_starter) AS starter, MAX(position) AS lpos
                        FROM match_lineups
-                       WHERE match_id IN (SELECT match_id FROM matches WHERE match_date >= ?)
+                       WHERE match_id IN (SELECT match_id FROM matches WHERE match_date >= ?{end_sql})
                        GROUP BY match_id, team_name, player_name) l
                    ON l.match_id = p.match_id AND l.player_name = p.player_name AND l.team_name = p.team_name
             LEFT JOIN match_team_stats s ON s.match_id = p.match_id AND s.team_name = p.team_name
                    AND s.stat_key = 'possession_pct'
-            WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}
+            WHERE m.match_date >= ?{end_m} AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}
               AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')"""
     with db.connect() as conn:
-        g = pd.read_sql_query(q, conn, params=[since, since])
+        params = [since, until, since, until] if until else [since, since]
+        g = pd.read_sql_query(q, conn, params=params)
     if g.empty:
         return g
     from src.data_lake.ids import player_core, team_core
@@ -196,11 +202,14 @@ def player_games(db, days: int = 400) -> pd.DataFrame:
     return g.reset_index(drop=True)
 
 
-def opponent_strength(db, comps: Sequence[str], days: int = 400) -> Dict[tuple, float]:
-    """Força 0–100 de cada time POR competição (PageRank dos resultados), para classificar o adversário de cada jogo."""
+def opponent_strength(db, comps: Sequence[str], days: int = 400, *, since: Optional[str] = None,
+                      until: Optional[str] = None) -> Dict[tuple, float]:
+    """Força 0–100 de cada time POR competição (PageRank dos resultados), para classificar o adversário de cada jogo.
+    `until` (exclusivo) limita aos jogos antes do corte (backtest sem vazamento de futuro)."""
     from src.analytics.pagerank import team_strength
 
-    since = (date.today() - timedelta(days=int(days))).isoformat()
+    if since is None:
+        since = (date.today() - timedelta(days=int(days))).isoformat()
     out: Dict[tuple, float] = {}
     comps = [c for c in dict.fromkeys(comps) if c]
     if not comps:
@@ -208,8 +217,9 @@ def opponent_strength(db, comps: Sequence[str], days: int = 400) -> Dict[tuple, 
     ph = ",".join("?" * len(comps))
     with db.connect() as conn:
         m = pd.read_sql_query(f"SELECT competition_name AS comp, home_team_name, away_team_name, home_score, away_score "
-                              f"FROM matches WHERE match_date >= ? AND competition_name IN ({ph}) AND home_score IS NOT NULL",
-                              conn, params=[since, *comps])
+                              f"FROM matches WHERE match_date >= ?{' AND match_date < ?' if until else ''} "
+                              f"AND competition_name IN ({ph}) AND home_score IS NOT NULL",
+                              conn, params=[since, *([until] if until else []), *comps])
     for comp, grp in m.groupby("comp"):
         st = team_strength(grp)
         for r in st.itertuples():

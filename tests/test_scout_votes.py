@@ -41,5 +41,6 @@ def test_apply_votes_keeps_valid_pairs_and_ignores_malformed_feedback():
 
     assert by_name.loc["Jogador A", "votos_scout"] == (2, 1)
     assert by_name.loc["Jogador B", "votos_scout"] == (0, 0)
-    assert by_name.loc["Jogador A", "score_scout"] == 13.0
+    # rodada 29: voto é nota humana separada — a nota não muda
+    assert by_name.loc["Jogador A", "score_scout"] == 10.0
     assert by_name.loc["Jogador B", "score_scout"] == 8.0

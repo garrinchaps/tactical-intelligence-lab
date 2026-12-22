@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.359 testes verdes na rodada 28v, ramo `claude/r28v-integracao`; React: `npm test` em apps/web, 42 testes).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.505 testes verdes na rodada 29, ramo `claude/r29-integracao`; React: `npm test` em apps/web, 42 testes).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -80,7 +80,8 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 
 **Convenções:** níveis `EVENTS` / `BOXSCORE` / `RESULT` / `SIMULATED` / `UPLOAD`. Ids internos por faixa de fonte:
 statsbomb <10M · wyscout 10M · api_football 100M · football_data 300M · espn 500M · fdcouk 2B · openfootball 3B ·
-intl 4B · understat 6B · brasileirao 7B · open_matchday 8B · cbf 9B · openplay 11B. Mesma partida em fontes
+intl 4B · understat 6B · brasileirao 7B · open_matchday 8B · cbf 9B · openplay 11B · fotmob 12B · skillcorner 13B
+(tracking, rodada 29). Mesma partida em fontes
 diferentes = mesma data ±1 dia + mesmos times (`_same`, `consolidate.py`); divergências são registradas, nunca
 viram média. Coordenadas no padrão StatsBomb 120×80, ataque para a direita.
 
@@ -1795,6 +1796,46 @@ com 8 especialistas em paralelo + revisor crítico; tudo no ramo `claude/r28v-in
   endereço responde 303 para o login do Streamlit = app PRIVADO na conta do Streamlit (decisão do dono, não defeito).
 - Não atacados nesta rodada: ACCESS-087, ARCH-118, QA-120/121/122, UX-084/115/116/117; parciais: GUARD-093 (de quem é o
   número), AI-094 (fatos do cérebro), OPS-110 (checkpoint), ID-100 (núcleo de nome no Scout), 047b.
+
+Rodada 29 (22/12/2026, 1.373 testes verdes; ramo `claude/r29-fontes` do Agente 06, SEM merge) — fontes, matriz de cobertura e tracking (relatório docs/r29/fontes.md):
+- ✅ `src/data_hub/coverage_matrix.py`: Fonte × País × Competição × Temporada × Tipo (resultados, escalações, eventos,
+  individuais, coletivas, tracking, físico; mercado e contratos pelo lake do Transfermarkt), completo ≥ 90% / parcial com
+  % / ausente, um GROUP BY com EXISTS por índice (300 mil jogos em ~6 s, guardado por versão). Jogo só com placar conta só
+  em Resultados. Aba "🗺️ Matriz de cobertura" em Dados & Fontes (filtros país/competição/fonte, legenda), monta só aberta.
+- ✅ `src/data_hub/provenance.py`: classes oficial/licenciado/público/estimado/inferido/simulado/ausente/desatualizado
+  (license_policy + registry.official + SIMULATED + método gravado + freshness); legenda no mapa de chutes e nos números
+  por jogador.
+- ✅ `src/data_hub/source_registry.py` + `docs/TIL_DATA_SOURCE_REGISTRY.md`: registro completo por fonte.
+- ✅ SkillCorner Open Data (MIT, ATTRIB): `src/data_hub/sources/skillcorner.py`, `--only skillcorner` ou
+  `python -m src.data_hub.sources.skillcorner --limite 10` (~90 MB por jogo, apagado depois): placar, escalação, minutos,
+  físico CALCULADO do tracking (distância, alta intensidade, sprints, velocidade máx. — estimativa), posse pelos quadros,
+  tabelas `match_tracking` e `match_tracking_frames` (1 quadro/s, metros). Metrica = HOLD (sem licença declarada).
+
+Rodada 29 (22/12/2026, 1.505 testes verdes, prova fixa 232/232, React 42/42) — "missão mundial" da Mesa (6
+especialistas em worktrees + auditor adversarial + integração; PR #50 juntado à `main` em c249b09; rodada no PR #51):
+- ✅ Motor de contratações `src/recruitment/` (aba 🎯 Recrutamento no Scout): diagnóstico por posição e FUNÇÃO
+  (`needs.py`, catálogo de `roles.py`), perfil editável, 4 dimensões independentes com confiança própria
+  (`dimensions.py`), índice com decomposição, pesos por objetivo (EDITORIAIS) e sensibilidade ±25% (`decide.py`),
+  preço em faixa rotulada ≠ valor de mercado, salário e aceitação "indeterminados", 5 alternativas (`alternatives.py`).
+  Votos 👍/👎 NÃO mexem mais na nota nem na ordem (`engine.apply_votes` = nota humana separada).
+- ✅ Validação fora da amostra `src/validation/backtest.py` (`site-diagnostico.yml` com `validacao=sim` usa a base
+  CHEIA): nota do laboratório antecipa (ρ 0,29 nota futura / 0,33 produção), ganha de "só minutos"; a nota externa
+  do ano anterior prevê melhor a nota futura; em contratações os minutos de antes preveem melhor quem vira titular
+  (AUC 0,64 × 0,59). Resultados em docs/TIL_MODEL_VALIDATION.md §6.1. Overall NÃO mudou.
+- ✅ Fontes: `coverage_matrix.py` (aba 🗺️ em Dados & Fontes), `provenance.py`, `source_registry.py`
+  (docs/TIL_DATA_SOURCE_REGISTRY.md), conector SkillCorner Open Data (tracking, MIT com crédito, faixa 13B).
+- ✅ Autonomia `src/ops/` (níveis 1–3: disjuntor de fonte, alertas, fila de duplicatas, selo de calibração;
+  data/ops/atuacoes.jsonl), painel 🩺 em Bastidores › Sistema, vigia diário `til-vigia.yml` + `scripts/vigia.py`.
+- ✅ Vitrine pública (`TIL_VITRINE=1`, padrão desligado): Início, Academia, Cobertura, Demonstração sem login; resto
+  atrás do login; anônimo nunca prepara a base; lê só `public/vitrine_publica.json` (gerado na base real por
+  `site-diagnostico.yml` com `vitrine=sim`). Menu por produtos (`src/ui/products.py`).
+- ✅ Carga em 5 camadas (`load.readiness`), pós-jogo (`src/analytics/postmatch.py`), perfil do rival em 5 perguntas
+  (`opponent_profile.py`, como reage atrás).
+- ✅ Auditoria adversarial (docs/r29/auditoria.md): 7 falhas achadas e corrigidas com teste de regressão.
+- Documentos: TIL_MASTER_ROADMAP, TIL_GLOBAL_AUDIT, TIL_RELEASE_READINESS, TIL_AGENT_WORKLOG, TIL_RECRUITMENT_ENGINE,
+  TIL_MODEL_VALIDATION, TIL_DATA_SOURCE_REGISTRY, TIL_AUTONOMY_AND_MONITORING, TIL_SECURITY_AND_PRIVACY,
+  TIL_COMMERCIAL_STRATEGY; relatórios em docs/r29/.
+- Do dono: ligar a vitrine (Secrets `TIL_VITRINE="1"`) e tornar o app público no share.streamlit.io.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

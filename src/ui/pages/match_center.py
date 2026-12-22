@@ -284,6 +284,9 @@ def _fotmob_shots(ctx: MatchContext, home: str) -> None:
                                          alvo=("resultado", lambda r: int(r.isin(["gol", "defendida"]).sum())))
         st.caption("Posição APROXIMADA: a narração diz a zona do chute (\"de dentro da área, pelo meio\", \"de fora "
                    "da área\"…), não o ponto exato. Sem xG — essa fonte não mede.")
+        from src.data_hub import provenance as _pv
+
+        st.caption(_pv.caption("espn_narracao"))
         for col, (team, r) in zip(st.columns(max(len(by), 1)), by.iterrows()):
             with col:
                 metric_card(f"Finalizações — {team}", f"{int(r['chutes'])}",
@@ -295,6 +298,10 @@ def _fotmob_shots(ctx: MatchContext, home: str) -> None:
         return
     fonte = "ESPN (dados Opta)" if (sh.get("source", pd.Series(dtype=str)).astype(str) == "espn_opta").any() else "FotMob"
     st.markdown(f"##### 📍 Finalizações e xG ({fonte})")
+    from src.data_hub import provenance as _pv
+
+    _src = str(sh["source"].dropna().astype(str).iloc[0]) if "source" in sh and sh["source"].notna().any() else fonte
+    st.caption(_pv.caption(_src, data_level=(ctx.bundle.level if ctx.bundle else None)))
     raw_xg = pd.to_numeric(sh["xg"], errors="coerce")
     shots["_xg_ok"] = raw_xg.notna().values
     by = shots.groupby("equipe").agg(chutes=("xg", "size"), xg=("xg", "sum"), medidos=("_xg_ok", "sum"),

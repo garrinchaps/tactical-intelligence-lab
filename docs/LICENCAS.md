@@ -19,6 +19,12 @@ ela só garante que o uso continua pessoal.
 - não há atualização diária pela FotMob/ESPN;
 - um site configurado como público recusa instalar um pacote do perfil privado.
 
+**Regra 3 (rodada 29, vitrine).** Com `TIL_VITRINE=1` o site B pode ficar aberto no Streamlit, mas só as páginas
+públicas abrem sem login (Início, Academia, Cobertura, Demonstração). Elas não leem a base privada: leem
+`public/vitrine_publica.json`, que leva CONTAGENS agregadas (fatos sobre a base, sem dado das partidas) e resultados
+apenas de fontes ALLOW/ATTRIB. O arquivo é saneado ao gerar e ao ler (`src/tools/vitrine_publica.py`). Todo o resto
+continua atrás da senha/contas. Valor inválido ou ausente de `TIL_VITRINE` = vitrine desligada.
+
 ## Tabela das fontes (`src/data_hub/license_policy.py`)
 
 | Fonte | Licença | Nível | Site público? |
@@ -36,11 +42,15 @@ ela só garante que o uso continua pessoal.
 | Understat | uso pessoal | EXCLUDE | nunca |
 | football-data.co.uk | uso pessoal | EXCLUDE | nunca |
 | open-matchday | não declarada | EXCLUDE | nunca |
+| SkillCorner Open Data (rodada 29) | MIT (Copyright (c) 2020 SkillCorner) | ATTRIB | sim, com o crédito abaixo |
+| Metrica Sports sample-data (não integrada) | não declarada | HOLD | não |
+| OpenLigaDB (não integrada) | ODbL 1.0 | HOLD (fora da tabela) | não |
 
 Uma fonte nova ou desconhecida entra como **HOLD**: fica de fora até alguém conferir os termos.
 
 Crédito obrigatório do Wyscout: *Wyscout Public Dataset — Pappalardo et al., Scientific Data 6:236 (2019),
-CC BY 4.0.* Ele aparece em Bastidores › Sistema › Fontes e licenças e na API (`attribution`).
+CC BY 4.0.* Crédito da SkillCorner (MIT exige manter o aviso): *Tracking: SkillCorner Open Data
+(github.com/SkillCorner/opendata), MIT — Copyright (c) 2020 SkillCorner.* Os dois aparecem em Bastidores › Sistema › Fontes e licenças e na API (`attribution`).
 
 ## Onde cada regra está no código
 - API: `/matches` e `/sources` filtram no `WHERE` e `/ai/*` devolve 404 para jogo de fonte barrada.

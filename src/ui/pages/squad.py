@@ -503,7 +503,7 @@ def _traits_table(items: List[Dict[str, Any]], better_word: str) -> pd.DataFrame
 def _matchday(team: str, version: str, n: int, target_competition: Optional[str] = None,
               ref_day: Optional[str] = None) -> Dict[str, Any]:
     """`ref_day` = kickoff do jogo analisado (r28v, TIL-FUT-066): a carga é a da véspera do jogo, não a de hoje. Faz
-    parte da chave do cache — trocar de jogo recalcula a carga."""
+    parte da chave do cache — trocar de jogo recalcula a carga. r29: coluna `prontidao` (5 camadas) — muda o cache."""
     from src.squad import matchday as M
     from src.ui.context import get_service
     from src.ui.pages.clubs import same_team_names
@@ -655,6 +655,46 @@ def _load_panel(mine, theirs, team, rival, xm, xr, ref: Optional[Dict[str, Any]]
                     st.caption("Sem minutos por jogador nos jogos recentes da base.")
                 else:
                     st.dataframe(t, hide_index=True, width="stretch")
+                r5 = L.readiness_rows(df, names or None)        # rodada 29: as 5 camadas, separadas
+                if not r5.empty:
+                    st.markdown("*Prontidão em 5 camadas*")
+                    st.dataframe(r5, hide_index=True, width="stretch")
+        st.caption(L.READINESS_LIMITS)
+
+
+@st.cache_data(show_spinner=False, max_entries=48, ttl=3600)
+def _behind_cached(names: tuple, version: str) -> Dict[str, Any]:
+    from src.analytics.opponent_profile import behind_from_db
+    from src.ui.context import get_service
+
+    return behind_from_db(get_service().db, list(names), 20)
+
+
+def _opponent_profile(rival: str, names, version: str, b: Dict[str, Any], f) -> None:
+    """Rodada 29: perfil do adversário em 5 perguntas, cada uma com estado (respondido × lacuna), base e método."""
+    from src.analytics import opponent_profile as OP
+    from src.squad import matchday as M
+
+    with st.expander(f"🧭 Perfil de {rival} em 5 perguntas", expanded=True):
+        try:
+            from src.ui import identity_view
+            from src.ui.pages.patterns import _history
+
+            ident = identity_view._data(tuple(names), version, 20)
+            vu = (_history(rival, int(f["match_id"]) if f is not None else 0, version) or {}).get("vulneraveis") or {}
+            try:
+                stru = identity_view._structs(tuple(names), version)
+            except Exception:                         # noqa: BLE001
+                stru = {}
+            ans = OP.build_answers(rival, ident, vu, M.threats(b), _behind_cached(tuple(names), version), stru)
+        except Exception as exc:                      # noqa: BLE001
+            st.caption(f"Perfil indisponível ({type(exc).__name__}).")
+            return
+        for a_ in ans:
+            icon = "✅" if a_["estado"] == "respondido" else "⬜ lacuna"
+            st.markdown(f"**{icon} {a_['pergunta']}** — {a_['texto']}")
+            if a_.get("base") or a_.get("metodo"):
+                st.caption(" · ".join(x for x in (a_.get("base"), a_.get("metodo")) if x))
 
 
 def _grouped(rows, field: str) -> str:
@@ -983,6 +1023,13 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
             return r.get("pe") or r.get("pe_preferido")
 
         txt = plan_text(team, rival, mu, str(fm or ""), str(fr or ""), foot_of=_foot)
+        if txt and f is not None and f.get("kickoff"):     # rodada 29: o pós-jogo compara plano × execução
+            try:
+                from src.analytics.postmatch import register_plan
+
+                register_plan(team, rival, f.get("kickoff"), txt)
+            except Exception:                         # noqa: BLE001
+                pass
     except Exception as exc:                          # noqa: BLE001
         st.caption(f"Plano em texto indisponível ({type(exc).__name__}).")
     # rodada 28v (TIL-UX-088): campo compacto + plano ao lado, cartões em grade de largura inteira (matchday_view)
@@ -1081,6 +1128,7 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
                         st.markdown(f"- ⚠️ Sinal: {p_['problema']} ({p_['jogos_acima']} de {p_['jogos']} jogos)")
             except Exception:
                 pass
+            _opponent_profile(rival, rv["names"], version, b, f)      # rodada 29: as 5 perguntas do perfil do rival
             lu = b["escalacoes"]
             if lu is not None and not lu.empty:
                 with st.expander(f"Últimos jogos de {rival} usados na leitura"):
