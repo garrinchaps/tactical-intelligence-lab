@@ -54,7 +54,7 @@ def test_sessao_autorizada_prepara_uma_vez_so(monkeypatch):
     threads = []
 
     class T:
-        def __init__(self, target=None, name=None, daemon=None):
+        def __init__(self, target=None, name=None, daemon=None, args=(), kwargs=None):
             threads.append(name)
 
         def start(self):

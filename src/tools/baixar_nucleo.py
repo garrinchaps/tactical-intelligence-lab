@@ -176,8 +176,7 @@ def _boot_download(state: Optional[dict] = None) -> None:
         inc = __import__("uuid").uuid4().hex[:8]
         _BOOT["error"] = f"falha ao preparar ({type(exc).__name__})"
         _BOOT["incident"] = inc
-        _BOOT["done"] = True                       # a tela já pode mostrar o erro; o registro vem depois
-        try:
+        try:                                       # o registro vem antes de "pronto" (finally): a tela e o log batem
             boot_log(f"falha no preparo da base [incidente {inc}]: {type(exc).__name__}: {exc}")
         except Exception:                          # noqa: BLE001 — registro nunca derruba o preparo
             pass

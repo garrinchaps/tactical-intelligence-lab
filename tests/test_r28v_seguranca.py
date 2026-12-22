@@ -545,7 +545,7 @@ def app_run(monkeypatch, tmp_path):
         calls["prefetch"] += 1
         real_prefetch()                                             # o prefetch e o _boot_start são os REAIS
 
-    def spy_download():
+    def spy_download(*_a, **_k):
         calls["download"] += 1
         BN._BOOT.update(done=True)
 
