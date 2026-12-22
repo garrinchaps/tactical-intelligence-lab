@@ -102,8 +102,11 @@ export async function evaluateFuzzyPressure(
 export type LabAnswer = {
   markdown: string;
   engine: string;
-  n_facts: number;
-  facts: Array<{ key: string; team: string; player: string | null; score: number }>;
+  /** null = o motor ainda não informa quantos fatos leu (facts_status "nao_instrumentado"), nunca "leu 0". */
+  n_facts: number | null;
+  facts: Array<{ key: string; team: string; player: string | null; score: number }> | null;
+  facts_status?: "instrumentado" | "nao_instrumentado";
+  guard_status?: string;
 };
 
 export type LabReport = {

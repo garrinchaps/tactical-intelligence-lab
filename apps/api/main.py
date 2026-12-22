@@ -473,22 +473,38 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     def lab_ask(payload: LabAskRequest) -> dict[str, Any]:
         """IA do laboratório: responde pelo MESMO cérebro do Assistente do app (rodada 27x; antes era o motor antigo).
         Sem resposta do cérebro, cai no motor anterior. Não registra nada pela API."""
+        from src.intelligence.lab_ai import brain
         from src.intelligence.lab_ai import engine as lab
+        from src.intelligence.lab_ai.clean import clean
 
         meta, df, box, db = _match_inputs(payload.match_id)
         try:
-            from src.intelligence.lab_ai import brain
-            from src.intelligence.lab_ai.clean import clean
-
             b = brain.respond(payload.question, meta, df, box, payload.focus, db=db)
         except Exception:                                 # noqa: BLE001 — nunca derruba a rota
             b = None
+        def _checked(markdown: str) -> dict[str, Any]:
+            """TIL-AI-091/092: a API confere o texto FINAL como o Assistente (mesma política e mesmos estados)."""
+            from src.guard.final_check import finalize, game_evidence
+
+            extra = None
+            try:
+                extra = game_evidence(brain._game_memo(meta, df, box, db, lambda t: t))
+            except Exception:                             # noqa: BLE001 — sem os dados do jogo, confere só o texto
+                pass
+            r = finalize({"report_markdown": markdown}, extra, engine_text=True)
+            return {"markdown": r["report_markdown"], "guard_status": r["guard_status"],
+                    "guard_motivo": r.get("guard_motivo")}
+
         if b and b.get("markdown"):
-            return {"match": meta, "markdown": clean(b["markdown"], payload.question),
-                    "engine": "lab_brain:" + str(b.get("intent") or ""), "n_facts": 0, "facts": []}
+            # TIL-AI-094: o cérebro ainda não devolve a lista de fatos que leu — null + "nao_instrumentado", nunca
+            # um 0 que pareça "leu zero fatos"
+            return {"match": meta, **_checked(clean(b["markdown"], payload.question)),
+                    "engine": "lab_brain:" + str(b.get("intent") or ""), "n_facts": None, "facts": None,
+                    "facts_status": "nao_instrumentado", "intent": b.get("intent"), "confianca": b.get("confianca")}
         r = lab.answer(payload.question, meta, df, box, payload.focus, db=db)
-        return {"match": meta, "markdown": r["markdown"], "engine": r["engine"], "n_facts": r["n_facts"],
-                "facts": [{k: f[k] for k in ("key", "team", "player", "score")} for f in r["facts"]]}
+        facts = [{k: f[k] for k in ("key", "team", "player", "score")} for f in r["facts"]]
+        return {"match": meta, **_checked(r["markdown"]), "engine": r["engine"], "n_facts": len(facts),
+                "facts": facts, "facts_status": "instrumentado"}
 
     @app.get("/api/v1/matches/{match_id}/report", dependencies=[Depends(_limit)])
     def lab_report(match_id: int, focus: str | None = None) -> dict[str, Any]:

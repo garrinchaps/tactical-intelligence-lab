@@ -61,7 +61,7 @@ export function LabAssistant({ matches }: { matches: Match[] }) {
           </form>
           <div className="chips">{EXAMPLES.map((q) => <button key={q} className="chip" onClick={() => void ask(q)}>{q}</button>)}</div>
           {error && <p className="error">{error}</p>}
-          {answer && <article className="lab-answer"><small>{answer.engine} · {answer.n_facts} fatos lidos</small><Md text={answer.markdown} /></article>}
+          {answer && <article className="lab-answer"><small>{answer.engine} · {answer.n_facts == null ? "contagem de fatos não instrumentada" : `${answer.n_facts} fatos lidos`}</small><Md text={answer.markdown} /></article>}
           {report && (
             <article className="lab-answer">
               <small>Relatório · {report.nivel} · {report.n_fatos} fatos · seletor v{String(report.versao).padStart(3, "0")}</small>
