@@ -12,7 +12,8 @@ def test_accounts_create_verify_invite_and_block(tmp_path, monkeypatch):
     monkeypatch.setenv("TIL_CONVITE", "futebol2026")
     assert "convite" in A.create_account("Ana", "ana@x.com", "senha1234", "errado", path=db)
     assert A.create_account("Ana", "ana@x.com", "senha1234", "futebol2026", path=db) == ""
-    assert "Já existe" in A.create_account("Ana", "ANA@x.com", "senha1234", "futebol2026", path=db)
+    # rodada 28v (TIL-SEC-090): e-mail repetido recebe a mensagem genérica (não confirma que a conta existe)
+    assert A.create_account("Ana", "ANA@x.com", "senha1234", "futebol2026", path=db) == A.SIGNUP_GENERIC
     assert A.verify("ana@x.com", "senha1234", path=db) == ""
     assert A.verify("ana@x.com", "outra", path=db) != ""
     A.set_status("ana@x.com", "bloqueada", path=db)
