@@ -69,10 +69,15 @@ _NOTA_AFTER = re.compile(r"^\s*(?:\*\*)?\s*/\s*(?:10|100)\b|^\s*(?:\*\*)?\s+de\s
 _P90_AFTER = re.compile(r"^\s*(?:\*\*)?\s*(?:[\wÀ-ÿ]+\s+){0,3}?(?:por|a\s+cada|/)\s*90\b|^\s*(?:\*\*)?\s*p90\b", re.I)
 
 
+_ZONE_BEFORE = re.compile(r"\bzona\s*$", re.I)
+
+
 def detect(text: str, start: int, end: int, unit: str = "") -> Optional[str]:
     """Família da métrica do número em text[start:end] pelo texto em volta, ou None (só conferência por valor)."""
     after = text[end:end + 60]
     before = text[max(0, start - 45):start]
+    if _ZONE_BEFORE.search(before):
+        return None  # "Zona 14" é nome de lugar do campo, não valor de métrica
     m = _X_UNIT_AFTER.match(after)
     if m:
         return m.group(1).lower()

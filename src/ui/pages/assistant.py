@@ -96,7 +96,21 @@ def _intent_box(i: int, brain: dict, question: str) -> None:
             except Exception:
                 ans = None
             if ans:
-                st.markdown(ans["markdown"])
+                # TIL-AI-091: esta resposta também vai para a tela — passa pelo mesmo verificador final
+                from src.guard.final_check import CAPTIONS as _GCAP, finalize, game_evidence
+
+                g_mem = next((v for k, v in reversed(list(BRAIN._GAMES.items())) if k[0] == mid), None)
+                try:
+                    from src.intelligence.lab_ai.clean import clean as _cl
+
+                    shown = _chat_text(_cl(ans["markdown"], free or question))
+                except Exception:                       # noqa: BLE001
+                    shown = _chat_text(ans["markdown"])
+                chk = finalize({"report_markdown": shown}, game_evidence(g_mem) if g_mem is not None else None,
+                               engine_text=True)
+                st.markdown(chk["report_markdown"])
+                if chk["guard_status"] in _GCAP:
+                    st.caption(_GCAP[chk["guard_status"]])
                 st.caption(f"🧭 Respondido como: {labels.get(ans['intent'], ans['intent'])}")
             else:
                 st.caption("Não consegui responder essa leitura com os números deste jogo.")

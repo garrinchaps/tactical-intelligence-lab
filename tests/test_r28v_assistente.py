@@ -330,3 +330,21 @@ def test_web_type_accepts_null_fact_count():
     ts = open("apps/web/src/api.ts", encoding="utf-8").read()
     assert "n_facts: number | null" in ts
     assert "não instrumentada" in open("apps/web/src/LabPanels.tsx", encoding="utf-8").read()
+
+
+def test_other_reading_answer_is_also_checked():
+    # "Era outra coisa? → Responder com essa leitura" mostra outra resposta do cérebro: também passa pelo verificador
+    from src.ui.pages import assistant as A
+
+    src = inspect.getsource(A._intent_box)
+    i_ans, i_show = src.index("respond_cached"), src.index('st.markdown(chk["report_markdown"])')
+    assert i_ans < src.index("finalize(", i_ans) < i_show and 'st.markdown(ans["markdown"])' not in src
+
+
+def test_zona_14_nao_vira_por90():
+    """'Zona 14' é lugar do campo: o 14 antes de '/90' não pode ganhar a família 'por 90'."""
+    from src.guard import families as FAM
+    t = "- **Bolas na Zona 14 /90: 1.03** — bem abaixo"
+    i = t.index("14")
+    assert FAM.detect(t, i, i + 2) is None
+    assert FAM.detect("Finalizações 2,4 /90", 13, 16) == "por90"
