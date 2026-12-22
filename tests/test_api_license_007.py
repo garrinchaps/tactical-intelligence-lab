@@ -70,7 +70,14 @@ def test_match_of_blocked_source_is_404_on_every_ai_route(client):
 
 
 def test_owner_private_mode_sees_everything(client, monkeypatch):
+    import apps.api.main as api_main
+
     monkeypatch.setenv("TIL_API_FONTES", "todas")
+    # rodada 28v (TIL-SEC-089): sem autenticação configurada, "todas" fecha (503); anônimo nunca vê (401)
+    assert client.get("/api/v1/matches").status_code == 503
+    monkeypatch.setenv("SUPABASE_URL", "https://exemplo.invalid")
+    assert client.get("/api/v1/matches").status_code == 401
+    monkeypatch.setattr(api_main, "current_user", lambda cred: {"id": "dono", "email": None, "role": "admin"})
     r = client.get("/api/v1/matches", params={"limit": 100}).json()
     assert len(r["items"]) == len(ROWS) and r["license_mode"] == "todas"
     monkeypatch.setenv("TIL_API_FONTES", "tudo")                 # valor desconhecido = público (falha fechada)

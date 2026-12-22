@@ -29,6 +29,11 @@ def _database(path):
 
 def test_api_exposes_paged_shared_data_without_writing(tmp_path, monkeypatch):
     monkeypatch.setenv("TIL_API_FONTES", "todas")      # fontes de exemplo fora da matriz: modo privado do dono
+    # rodada 28v (TIL-SEC-089): o modo privado exige autenticação configurada e login de dono/analista
+    import apps.api.main as api_main
+
+    monkeypatch.setenv("SUPABASE_URL", "https://exemplo.invalid")
+    monkeypatch.setattr(api_main, "current_user", lambda cred: {"id": "dono", "email": None, "role": "admin"})
     db = tmp_path / "api.sqlite"
     _database(db)
     client = TestClient(create_app(db))
