@@ -913,6 +913,12 @@ def _dossier(player, roster):
     st.caption(syn.get("limite", "A sinergia é uma aproximação por posição e estatísticas; não é tracking."))
 
 
+def _urg(v, default: float) -> float:
+    """Rodada 28v (TIL-SCOUT-076): urgência 0 é 0; só ausente (None/NaN) recebe o padrão da tela."""
+    x = E._num(v)
+    return float(default) if x is None else x
+
+
 def _score_breakdown(player) -> None:
     """Rodada 28u (TIL-SCOUT-058): de onde vem a nota da indicação, pedaço por pedaço."""
     parts = player.get("score_partes")
@@ -920,13 +926,38 @@ def _score_breakdown(player) -> None:
         return
     with st.expander(f"🧮 Como a nota da indicação ({player.get('score_scout', '—')}) foi feita", expanded=False):
         rows = [{"Parte": E.SCOUT_LABELS.get(k, k), "Valor (0–100)": round(v.get("valor", 0)),
-                 "Peso": f"{100 * v.get('peso', 0):.0f}%", "Pontos": round(v.get("contribuicao", 0), 1),
-                 "Dado": "⚠️ sem dado — valor neutro" if v.get("imputado") else "medido"} for k, v in parts.items()]
+                 "Peso": f"{100 * v.get('peso', 0):.0f}%", "Pontos": round(v.get("contribuicao", 0), 2),
+                 "Dado": _STATUS_TXT.get(_status_of(v), _status_of(v)),
+                 "Por quê": str(v.get("motivo") or "")} for k, v in parts.items()]
         comparison_table(pd.DataFrame(rows))
+        # rodada 28v (TIL-SCOUT-078): da soma dos pesos até a nota final, ajuste por ajuste — a conta fecha
+        sub = player.get("score_subtotal")
+        adj = player.get("score_ajustes")
+        if isinstance(adj, list) and sub is not None and sub == sub:
+            lines = [{"Passo": "Soma dos pesos (subtotal)", "Pontos": round(float(sub), 2), "Por quê": ""}]
+            lines += [{"Passo": _ADJ_TXT.get(a.get("regra"), a.get("regra")), "Pontos": round(float(a.get("valor", 0)), 2),
+                       "Por quê": str(a.get("razao") or "")} for a in adj if isinstance(a, dict)]
+            lines.append({"Passo": "= Nota da indicação", "Pontos": player.get("score_scout"), "Por quê": ""})
+            comparison_table(pd.DataFrame(lines))
         st.caption("A nota da indicação mistura o jogador (qualidade) com a chance de o negócio sair (viabilidade, que "
                    "usa valor de mercado e verba) e com o elenco. Não é o overall. Os pesos são regra do laboratório, "
-                   "ainda sem validação fora da amostra." + (" Sem overall: além do valor neutro, −8 pontos."
-                                                              if (parts.get("qualidade") or {}).get("imputado") else ""))
+                   "ainda sem validação fora da amostra. \"Medido\" = calculado com os números observados; "
+                   "\"estimado\" = parte das entradas faltou ou é regra por posição; \"neutro\" = sem dado, entrou o "
+                   "valor do meio.")
+
+
+_STATUS_TXT = {"MEDIDO": "✅ medido", "ESTIMADO": "≈ estimado", "NEUTRO POR AUSÊNCIA": "⚠️ sem dado — valor neutro",
+               "INDISPONÍVEL": "⛔ indisponível (0 ponto)", "SIMULADO": "🧪 simulado"}
+_ADJ_TXT = {"feedback": "Motivo de recusa do clube", "sem_qualidade": "Sem overall", "teto_patamar": "Fora do patamar",
+            "limite_0_100": "Limite 0–100", "arredondamento": "Arredondamento", "votos": "Votos 👍/👎"}
+
+
+def _status_of(v) -> str:
+    """Fotografias/planos antigos não têm status: sem dado continua 'neutro'; o resto fica 'não informado' (nunca
+    'medido' por omissão)."""
+    if v.get("status"):
+        return str(v["status"])
+    return "NEUTRO POR AUSÊNCIA" if v.get("imputado") else "não informado"
 
 
 def _traits_short(player):
@@ -1458,7 +1489,7 @@ def render(_ctx=None):
     # rodada 21: a IA sugere para as carências OU para qualquer posição (reforço/concorrência), à escolha do usuário
     scope = st.segmented_control("A IA sugere para", ["Carências do elenco", "Todas as posições", "Escolher posições"],
                                  default="Carências do elenco", key="scout_need_scope") or "Carências do elenco"
-    urg = {n.get("papel"): float(n.get("urgencia") or 40) for n in needs}
+    urg = {n.get("papel"): _urg(n.get("urgencia"), 40) for n in needs}
     if scope == "Todas as posições":
         needs = [{"papel": r, "urgencia": urg.get(r, 40),
                   "motivo": next((n.get("motivo") for n in needs if n.get("papel") == r), "reforço/concorrência na posição")}
@@ -1589,7 +1620,7 @@ def render(_ctx=None):
                 else:
                     # rodada 11: sempre só esta posição — no ranking geral o mesmo atleta fica na posição em que pontua mais
                     # (um lateral virava "ala"/"ponta") e a lista desta posição chegava vazia
-                    urg = next((float(n.get("urgencia") or 40) for n in needs if n.get("papel") == role), 40)
+                    urg = next((_urg(n.get("urgencia"), 40) for n in needs if n.get("papel") == role), 40)
                     with st.spinner(f"A IA está garimpando {_role(role).lower()}s…"):
                         base_rank = _rank_candidates(version, team, country, competition, next_season,
                                                      tuple(rejected_for_run), feedback_reason, pool,
