@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.358 testes verdes na rodada 28v, ramo `claude/r28v-integracao`; React: `npm test` em apps/web, 42 testes).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.359 testes verdes na rodada 28v, ramo `claude/r28v-integracao`; React: `npm test` em apps/web, 42 testes).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1763,7 +1763,7 @@ Rodada 28u (21/12/2026, 1.121 testes verdes com os 4 PRs juntos, prova fixa 232/
 - Pendente: confiabilidade por liga (047b), nota 40 no melhor XI (060 — resolvido na 28v), cenários what-if (046/048), isolamento de
   cache (064), matriz de rotas (065).
 
-Rodada 28v (22/12/2026, 1.358 testes verdes, prova fixa 232/232, React 42/42) — seções 19 e 20 da Mesa e Issue #33,
+Rodada 28v (22/12/2026, 1.359 testes verdes, CI verde no 6ab9e11, prova fixa 232/232, React 42/42) — seções 19 e 20 da Mesa e Issue #33,
 com 8 especialistas em paralelo + revisor crítico; tudo no ramo `claude/r28v-integracao` (PR #50, rascunho, SEM merge):
 - Integração: main + PRs #43–#49 num SHA só (TIL-CI-083). Relatórios por área em `docs/r28v/*.md`; resumo e matriz em
   `docs/MESA_RODADA_28V.md`.

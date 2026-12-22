@@ -69,6 +69,10 @@ Não é defeito do código. A decisão de manter privado ou público é do dono.
 6. Teste de boot do site instável no CI (Python 3.11): o registro do erro rodava antes de marcar "pronto".
    Corrigido: o estado é marcado primeiro e o prazo do teste ficou maior.
 7. CLAUDE.md desatualizado (contagem, `weight_sensitivity`, nota 40). Corrigido.
+8. (Achado no CI, existia antes da rodada.) Com o preparo da base do site em erro, a tela recomeçava o preparo sozinha a cada recarga.
+   O erro virava "preparando…" e o botão "Tentar de novo" não fazia diferença. Corrigido: a tela mostra o erro e só tenta de novo pelo botão.
+
+**Resultado final:** 1.359 testes verdes aqui; CI verde no `6ab9e11` (Python 3.11, Python 3.13 e React, duas execuções cada); prova fixa do Assistente 232/232.
 
 Ficam abertos:
 - `build_simulation` com `fillna(45)` no Scout;
