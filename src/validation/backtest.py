@@ -1,0 +1,817 @@
+"""
+Rodada 29 — BACKTEST FORA DA AMOSTRA das notas do laboratório (protocolo em docs/TIL_MODEL_VALIDATION.md).
+
+Pergunta: a nota que o Scout daria a um jogador numa data D, usando SÓ o que existia antes de D, antecipa como ele
+jogou DEPOIS de D? E nas contratações: o que se sabia antes da transferência dizia algo sobre como foi no clube novo?
+
+Regras (inegociáveis):
+- holdout TEMPORAL: o estado em D usa só jogos com data < D (`player_games(..., until=D)` e `_window`); o desempenho
+  medido vem de [D, D + horizonte). Nada do futuro entra na nota (teste em tests/test_r29_validacao.py).
+- idade e valor de mercado ATUAIS não entram na nota reconstruída (seriam vazamento); o valor de mercado só entra como
+  BASELINE e só o último valor publicado ANTES de D (tm_valores do lake), quando existe.
+- ausente ≠ zero: quem não tem nota/valor não vira 0; fica fora daquela comparação e a amostra é dita.
+- toda métrica diz o tamanho da amostra; abaixo de `MIN_N` o resultado é "inconclusivo".
+- sem viés de sobrevivência na parte de contratações: jogar pouco no clube novo é RESULTADO (entra como minutos baixos);
+  só sai da conta quem não dá para medir (clube novo fora da cobertura da base, identidade não confirmada ou janela
+  depois do fim da base), e cada exclusão é contada por motivo.
+
+A nota reconstruída é a avaliação por desempenho do laboratório (`src/scout/evaluation.py`: percentil na função e na
+competição, encolhido pelos minutos, levado ao nível da liga = `geral_entre_ligas`). A nota OFICIAL do Scout (overall)
+mistura reputação/valor ATUAL, âncoras de referência escritas depois e elencos de hoje — não dá para reconstruí-la
+honestamente numa data passada; por isso o backtest valida a parte medida pelos jogos (ver limites no documento).
+
+CLI:
+    python -m src.validation.backtest                     # cortes automáticos (1º de julho de cada ano possível)
+    python -m src.validation.backtest --cortes 2024-07-01,2025-07-01 --horizonte 365 --janela 365
+    python -m src.validation.backtest --resumo-md caminho.md   # resumo agregado (GitHub Actions)
+    python -m src.validation.backtest --drift a.pkl b.pkl --coluna overall
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from datetime import date, timedelta
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
+
+import numpy as np
+import pandas as pd
+
+OUT_PATH = Path("data/processed/validacao.json")
+
+LOOKBACK_DAYS = 365          # janela de informação antes do corte
+HORIZON_DAYS = 365           # janela de desempenho depois do corte
+MIN_MIN_BEFORE = 900         # minutos antes do corte para ter nota
+MIN_MIN_AFTER = 900          # minutos depois do corte para medir desempenho
+MIN_RATED_GAMES = 3          # jogos com nota (≥ 20 min) para a nota média valer
+MIN_N = 30                   # abaixo disto: inconclusivo
+N_BOOT = 500
+SEED = 29
+NEW_CLUB_MIN_RATED = 450     # minutos no clube novo para medir a nota lá
+SUCCESS_MIN = 900            # "virou jogador do clube novo" = 900+ min no horizonte
+
+PREDICTORS = {"modelo": "nota do laboratório (desempenho, reconstruída antes do corte)",
+              "valor": "só valor de mercado (último antes do corte)",
+              "minutos": "só minutos antes do corte",
+              "nota_anterior": "só nota média FotMob/ESPN do ano anterior"}
+TARGETS = {"nota": "nota média FotMob/ESPN depois do corte (jogos ≥ 20 min)",
+           "producao": "produção por 90 na função depois do corte (percentil bruto na competição)"}
+
+
+# ------------------------------------------------------------------ dados
+def _iso(d: Any) -> str:
+    return pd.Timestamp(d).date().isoformat()
+
+
+def _shift(d: str, days: int) -> str:
+    return (pd.Timestamp(d) + pd.Timedelta(days=int(days))).date().isoformat()
+
+
+def load_games(db, since: str, until: Optional[str] = None):
+    """Atuações (mesmo preparo do Scout) e partidas com placar em [since, until). `until` exclusivo."""
+    from src.scout import evaluation as EV
+
+    g = EV.player_games(db, since=since, until=until)
+    q = ("SELECT match_id, match_date, competition_name AS comp, home_team_name, away_team_name, home_score, away_score "
+         "FROM matches WHERE match_date >= ?" + (" AND match_date < ?" if until else "") + " AND home_score IS NOT NULL "
+         "AND COALESCE(data_source, '') NOT IN ('simulated', 'upload')")
+    with db.connect() as conn:
+        m = pd.read_sql_query(q, conn, params=[since, until] if until else [since])
+    m["day"] = m["match_date"].astype(str).str[:10]
+    return g, m
+
+
+def data_span(db) -> Dict[str, Optional[str]]:
+    """Primeira e última data com números por jogador (minutos > 0)."""
+    with db.connect() as conn:
+        r = conn.execute("SELECT MIN(m.match_date), MAX(m.match_date) FROM match_player_stats p JOIN matches m "
+                         "ON m.match_id = p.match_id WHERE COALESCE(p.minutes, 0) > 0 "
+                         "AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')").fetchone()
+    return {"inicio": str(r[0])[:10] if r and r[0] else None, "fim": str(r[1])[:10] if r and r[1] else None}
+
+
+def _window(df: pd.DataFrame, start: str, end: str) -> pd.DataFrame:
+    if df is None or df.empty:
+        return df.iloc[0:0] if df is not None else pd.DataFrame()
+    d = df["day"].astype(str)
+    return df[(d >= start) & (d < end)]
+
+
+def _strength(matches: pd.DataFrame, comps: Iterable[str], start: str, end: str) -> Dict[tuple, float]:
+    from src.analytics.pagerank import team_strength
+
+    m = _window(matches, start, end)
+    comps = set(c for c in comps if c)
+    out: Dict[tuple, float] = {}
+    for comp, grp in m[m["comp"].isin(comps)].groupby("comp"):
+        st = team_strength(grp)
+        for r in st.itertuples():
+            out[(comp, r.time)] = float(r.forca_pagerank)
+    return out
+
+
+@lru_cache(maxsize=200_000)
+def club_like(a: str, b: str) -> bool:
+    from src.data_lake.ids import team_core
+    from src.scout.engine import _club_like
+
+    return bool(_club_like(team_core(str(a or "")), team_core(str(b or ""))))
+
+
+def ambiguous_cores(g: pd.DataFrame, days: int = 3) -> set:
+    """Mesmo nome normalizado jogando por dois clubes diferentes com ≤ `days` dias de diferença = provavelmente duas
+    pessoas (homônimos). Ficam fora (contadas), porque juntar duas carreiras falsearia tanto a nota quanto o alvo."""
+    if g is None or g.empty:
+        return set()
+    x = g[["core", "day", "team_name"]].drop_duplicates().sort_values(["core", "day"])
+    same = x["core"].eq(x["core"].shift())
+    gap = (pd.to_datetime(x["day"]) - pd.to_datetime(x["day"].shift())).dt.days
+    diff_team = x["team_name"].ne(x["team_name"].shift())
+    cand = x[same & diff_team & (gap <= days)]
+    prev = x["team_name"].shift()[cand.index]
+    return {c for c, t, p in zip(cand["core"], cand["team_name"], prev) if not club_like(t, p)}
+
+
+# ------------------------------------------------------------------ estado antes do corte / desempenho depois
+STATE_COLS = ["core", "player_name", "comp", "family", "team_name", "ultimo_time", "modelo", "desempenho_90",
+              "minutos", "jogos", "nota_anterior"]
+
+
+def _rating_mean(w: pd.DataFrame, min_games: int = MIN_RATED_GAMES) -> pd.Series:
+    r = w[(w["minutes"] >= 20) & w["rating"].notna()]
+    G = r.groupby("core")["rating"]
+    return G.mean().where(G.size() >= min_games)
+
+
+def _evaluate_window(w: pd.DataFrame, matches: pd.DataFrame, start: str, end: str) -> pd.DataFrame:
+    from src.scout import evaluation as EV
+
+    if w.empty:
+        return pd.DataFrame()
+    st = _strength(matches, w["comp"].unique().tolist(), start, end)
+    agg = EV.aggregate(w, st)
+    if agg.empty:
+        return agg
+    # idade/valor NÃO são passados: os cadastros guardam o valor de HOJE (vazamento); nível da liga só pelos dados da
+    # própria janela (`league_factors`, dentro de evaluate), nunca pelo modelo de 3 anos que olha até hoje.
+    return EV.evaluate(agg)
+
+
+def state_at(games: pd.DataFrame, matches: pd.DataFrame, cutoff: str, lookback: int = LOOKBACK_DAYS) -> pd.DataFrame:
+    """O que o Scout saberia ANTES de `cutoff` (só jogos com data < cutoff). Uma linha por jogador (núcleo do nome)."""
+    start = _shift(cutoff, -lookback)
+    w = _window(games, start, cutoff)
+    if w is None or w.empty:
+        return pd.DataFrame(columns=STATE_COLS)
+    ev = _evaluate_window(w, matches, start, cutoff)
+    if ev.empty:
+        return pd.DataFrame(columns=STATE_COLS)
+    ev = ev.sort_values("minutes", ascending=False).drop_duplicates("core")
+    ev["modelo"] = pd.to_numeric(ev["geral_entre_ligas"], errors="coerce").fillna(
+        pd.to_numeric(ev["desempenho_90"], errors="coerce") * (0.45 + 0.55 * ev["nivel_competicao"]))
+    tot = w.groupby("core").agg(minutos=("minutes", "sum"), jogos=("match_id", "nunique"))
+    last = w.sort_values("day").drop_duplicates("core", keep="last").set_index("core")["team_name"]
+    out = ev[["core", "player_name", "comp", "family", "team_name", "modelo", "desempenho_90"]].set_index("core")
+    out = out.join(tot).join(last.rename("ultimo_time")).join(_rating_mean(w).rename("nota_anterior"))
+    return out.reset_index()[STATE_COLS]
+
+
+def outcome_after(games: pd.DataFrame, matches: pd.DataFrame, cutoff: str, horizon: int = HORIZON_DAYS) -> pd.DataFrame:
+    """Desempenho em [cutoff, cutoff + horizonte): minutos, nota média e produção na função (percentil bruto)."""
+    end = _shift(cutoff, horizon)
+    w = _window(games, cutoff, end)
+    cols = ["core", "minutos_depois", "nota", "producao"]
+    if w is None or w.empty:
+        return pd.DataFrame(columns=cols)
+    ev = _evaluate_window(w, matches, cutoff, end)
+    prod = (ev.sort_values("minutes", ascending=False).drop_duplicates("core").set_index("core")["desempenho_bruto"]
+            if not ev.empty else pd.Series(dtype=float))
+    out = pd.DataFrame({"minutos_depois": w.groupby("core")["minutes"].sum()})
+    out["nota"] = _rating_mean(w)
+    out["producao"] = pd.to_numeric(prod, errors="coerce")
+    return out.reset_index().rename(columns={"index": "core"})[cols]
+
+
+# ------------------------------------------------------------------ valor de mercado (baseline, ponto no tempo)
+def market_values_at(valuations: Optional[pd.DataFrame], names: Optional[pd.DataFrame], cutoff: str) -> Dict[str, float]:
+    """Último valor publicado ANTES do corte, por núcleo do nome. Nome com 2+ cadastros (homônimos) fica fora."""
+    if valuations is None or names is None or valuations.empty or names.empty:
+        return {}
+    from src.data_lake.ids import player_core
+
+    nm = names[["transfermarkt_id", "nome"]].dropna().copy()
+    nm["tid"] = nm["transfermarkt_id"].astype(str).str.replace(".0", "", regex=False)
+    nm["core"] = nm["nome"].map(player_core)
+    uniq = nm.groupby("core")["tid"].nunique()
+    nm = nm[nm["core"].map(uniq) == 1].drop_duplicates("tid")
+    v = valuations.copy()
+    v["tid"] = v["transfermarkt_id"].astype(str).str.replace(".0", "", regex=False)
+    v["d"] = v["data"].astype(str).str[:10]
+    v = v[(v["d"] < cutoff) & pd.to_numeric(v["valor_mercado_eur"], errors="coerce").gt(0)]
+    last = v.sort_values("d").drop_duplicates("tid", keep="last").set_index("tid")["valor_mercado_eur"]
+    m = nm.set_index("tid")["core"]
+    out = {}
+    for tid, val in last.items():
+        if tid in m.index:
+            out[m[tid]] = float(val)
+    return out
+
+
+def _lake_table(name: str) -> pd.DataFrame:
+    try:
+        from src.squad.data import table
+
+        return table(name)
+    except Exception:
+        return pd.DataFrame()
+
+
+# ------------------------------------------------------------------ métricas
+def _status(n: int, lo: Optional[float], hi: Optional[float], min_n: int = MIN_N) -> str:
+    if n < min_n or lo is None or hi is None:
+        return "inconclusivo (amostra pequena)"
+    if lo > 0:
+        return "antecipa (IC 95% acima de zero)"
+    if hi < 0:
+        return "contrário (IC 95% abaixo de zero)"
+    return "inconclusivo (IC 95% inclui zero)"
+
+
+def _spearman(x: np.ndarray, y: np.ndarray) -> float:
+    from scipy.stats import spearmanr
+
+    if len(x) < 3 or np.ptp(x) == 0 or np.ptp(y) == 0:
+        return float("nan")
+    return float(spearmanr(x, y).statistic)
+
+
+def _kendall(x: np.ndarray, y: np.ndarray) -> float:
+    from scipy.stats import kendalltau
+
+    if len(x) < 3 or np.ptp(x) == 0 or np.ptp(y) == 0:
+        return float("nan")
+    return float(kendalltau(x, y).statistic)
+
+
+def _auc(score: np.ndarray, label: np.ndarray) -> float:
+    from scipy.stats import rankdata
+
+    pos = label.astype(bool)
+    n1, n0 = int(pos.sum()), int((~pos).sum())
+    if n1 == 0 or n0 == 0:
+        return float("nan")
+    r = rankdata(score)
+    return float((r[pos].sum() - n1 * (n1 + 1) / 2) / (n1 * n0))
+
+
+def _boot_indices(clusters: np.ndarray, n_boot: int, seed: int) -> List[np.ndarray]:
+    """Reamostra JOGADORES (clusters) com reposição: o mesmo jogador em vários cortes entra/sai junto."""
+    rng = np.random.default_rng(seed)
+    uniq, inv = np.unique(clusters, return_inverse=True)
+    rows_of = [np.flatnonzero(inv == k) for k in range(len(uniq))] if len(uniq) != len(clusters) else None
+    out = []
+    for _ in range(int(n_boot)):
+        pick = rng.integers(0, len(uniq), len(uniq))
+        out.append(pick if rows_of is None else np.concatenate([rows_of[k] for k in pick]))
+    return out
+
+
+def _ci(vals: Sequence[float]) -> tuple:
+    a = np.array([v for v in vals if np.isfinite(v)])
+    if len(a) < 20:
+        return None, None
+    return float(np.percentile(a, 2.5)), float(np.percentile(a, 97.5))
+
+
+def _r(x: Optional[float], k: int = 3) -> Optional[float]:
+    return None if x is None or not np.isfinite(x) else round(float(x), k)
+
+
+def rank_metrics(pred: Sequence[float], real: Sequence[float], clusters: Optional[Sequence[Any]] = None,
+                 n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N) -> Dict[str, Any]:
+    """Spearman e Kendall com IC 95% (bootstrap por jogador), erro médio de colocação (pontos percentuais) e status."""
+    p = pd.to_numeric(pd.Series(list(pred)), errors="coerce").to_numpy(float)
+    y = pd.to_numeric(pd.Series(list(real)), errors="coerce").to_numpy(float)
+    c = np.asarray(list(clusters) if clusters is not None else range(len(p)), dtype=object)
+    ok = np.isfinite(p) & np.isfinite(y)
+    p, y, c = p[ok], y[ok], c[ok].astype(str)
+    n = int(len(p))
+    res: Dict[str, Any] = {"n": n, "jogadores": int(len(np.unique(c))) if n else 0}
+    if n < 3:
+        res.update(spearman=None, kendall=None, spearman_ic95=None, kendall_ic95=None, mae_colocacao=None,
+                   status=_status(n, None, None, min_n))
+        return res
+    rho, tau = _spearman(p, y), _kendall(p, y)
+    pr = pd.Series(p).rank(pct=True).to_numpy() * 100
+    yr = pd.Series(y).rank(pct=True).to_numpy() * 100
+    mae = float(np.mean(np.abs(pr - yr)))
+    lo = hi = tlo = thi = None
+    if n >= min_n:
+        bs, bt = [], []
+        for idx in _boot_indices(c, n_boot, seed):
+            bs.append(_spearman(p[idx], y[idx]))
+            bt.append(_kendall(p[idx], y[idx]))
+        lo, hi = _ci(bs)
+        tlo, thi = _ci(bt)
+    res.update(spearman=_r(rho), kendall=_r(tau), spearman_ic95=[_r(lo), _r(hi)] if lo is not None else None,
+               kendall_ic95=[_r(tlo), _r(thi)] if tlo is not None else None, mae_colocacao=_r(mae, 1),
+               mae_colocacao_acaso=33.3, status=_status(n, lo, hi, min_n))
+    return res
+
+
+def paired_delta(model: Sequence[float], base: Sequence[float], real: Sequence[float], clusters: Sequence[Any],
+                 n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N) -> Dict[str, Any]:
+    """Spearman(modelo) − Spearman(baseline) nas MESMAS linhas (onde os dois existem), bootstrap pareado por jogador."""
+    m = pd.to_numeric(pd.Series(list(model)), errors="coerce").to_numpy(float)
+    b = pd.to_numeric(pd.Series(list(base)), errors="coerce").to_numpy(float)
+    y = pd.to_numeric(pd.Series(list(real)), errors="coerce").to_numpy(float)
+    c = np.asarray(list(clusters), dtype=object).astype(str)
+    ok = np.isfinite(m) & np.isfinite(b) & np.isfinite(y)
+    m, b, y, c = m[ok], b[ok], y[ok], c[ok]
+    n = int(len(y))
+    if n < 3:
+        return {"n": n, "delta_spearman": None, "ic95": None, "status": _status(n, None, None, min_n)}
+    d = _spearman(m, y) - _spearman(b, y)
+    lo = hi = None
+    if n >= min_n:
+        vals = [_spearman(m[i], y[i]) - _spearman(b[i], y[i]) for i in _boot_indices(c, n_boot, seed)]
+        lo, hi = _ci(vals)
+    st = _status(n, lo, hi, min_n).replace("antecipa", "modelo melhor").replace("contrário", "baseline melhor")
+    return {"n": n, "delta_spearman": _r(d), "ic95": [_r(lo), _r(hi)] if lo is not None else None, "status": st}
+
+
+def calibration_bins(pred: Sequence[float], real: Sequence[float], bins: int = 5) -> List[Dict[str, Any]]:
+    """Faixas da nota (quantis) × colocação média do desempenho depois (0–100). Bom modelo = escada crescente."""
+    df = pd.DataFrame({"p": pd.to_numeric(pd.Series(list(pred)), errors="coerce"),
+                       "y": pd.to_numeric(pd.Series(list(real)), errors="coerce")}).dropna()
+    if len(df) < bins * 5:
+        return []
+    df["yr"] = df["y"].rank(pct=True) * 100
+    df["faixa"] = pd.qcut(df["p"].rank(method="first"), bins, labels=False)
+    out = []
+    for k, g in df.groupby("faixa"):
+        out.append({"faixa": int(k) + 1, "n": int(len(g)), "nota_media": _r(g["p"].mean(), 1),
+                    "colocacao_media_depois": _r(g["yr"].mean(), 1)})
+    return out
+
+
+# ------------------------------------------------------------------ drift
+def distribution_drift(old: Sequence[float], new: Sequence[float], bins: int = 10) -> Dict[str, Any]:
+    """Compara duas distribuições de notas: PSI (faixas pelos decis da antiga), KS, média/mediana/desvio e quantis."""
+    from scipy.stats import ks_2samp
+
+    a = pd.to_numeric(pd.Series(list(old)), errors="coerce").dropna().to_numpy(float)
+    b = pd.to_numeric(pd.Series(list(new)), errors="coerce").dropna().to_numpy(float)
+    res: Dict[str, Any] = {"n_antiga": int(len(a)), "n_nova": int(len(b))}
+    if len(a) < MIN_N or len(b) < MIN_N:
+        res["status"] = "inconclusivo (amostra pequena)"
+        return res
+    edges = np.unique(np.quantile(a, np.linspace(0, 1, bins + 1)))
+    edges[0], edges[-1] = -np.inf, np.inf
+    pa = np.histogram(a, edges)[0] / len(a)
+    pb = np.histogram(b, edges)[0] / len(b)
+    pa, pb = np.clip(pa, 1e-4, None), np.clip(pb, 1e-4, None)
+    psi = float(np.sum((pb - pa) * np.log(pb / pa)))
+    ks = ks_2samp(a, b)
+    q = [0.05, 0.25, 0.5, 0.75, 0.95]
+    res.update(psi=_r(psi), ks=_r(float(ks.statistic)), ks_p=_r(float(ks.pvalue), 4),
+               media=[_r(a.mean(), 2), _r(b.mean(), 2)], mediana=[_r(np.median(a), 2), _r(np.median(b), 2)],
+               desvio=[_r(a.std(), 2), _r(b.std(), 2)],
+               quantis={str(k): [_r(np.quantile(a, k), 2), _r(np.quantile(b, k), 2)] for k in q},
+               status="estável (PSI < 0,10)" if psi < 0.1 else "mudança moderada (PSI 0,10–0,25)" if psi < 0.25
+               else "mudança forte (PSI ≥ 0,25)")
+    return res
+
+
+def snapshot_drift(folder: Path = Path("data/processed"), column: Optional[str] = None) -> Dict[str, Any]:
+    """Drift entre as DUAS fotografias do Scout mais novas na pasta (arquivos do próprio laboratório)."""
+    files = sorted(folder.glob("scout_universe_v*.pkl"), key=lambda p: p.stat().st_mtime)
+    if len(files) < 2:
+        return {"status": "sem duas fotografias do Scout para comparar", "fotografias": len(files)}
+    frames = []
+    for f in files[-2:]:
+        obj = pd.read_pickle(f)
+        df = obj.get("universe") if isinstance(obj, dict) else obj
+        frames.append(df if isinstance(df, pd.DataFrame) else pd.DataFrame())
+    col = column or next((c for c in ("overall", "ovr", "qualidade") if all(c in f for f in frames)), None)
+    if not col:
+        return {"status": "fotografias sem coluna de nota em comum"}
+    out = distribution_drift(frames[0][col], frames[1][col])
+    out.update(coluna=col, antiga=files[-2].name, nova=files[-1].name)
+    return out
+
+
+# ------------------------------------------------------------------ backtest principal
+def auto_cutoffs(span: Dict[str, Optional[str]], lookback: int = LOOKBACK_DAYS, horizon: int = HORIZON_DAYS) -> List[str]:
+    """1º de julho de cada ano com `lookback` dias antes e `horizon` depois dentro da base."""
+    if not span.get("inicio") or not span.get("fim"):
+        return []
+    ini, fim = pd.Timestamp(span["inicio"]), pd.Timestamp(span["fim"])
+    out = []
+    for y in range(ini.year, fim.year + 1):
+        d = pd.Timestamp(f"{y}-07-01")
+        if d - pd.Timedelta(days=lookback) >= ini and d + pd.Timedelta(days=horizon) <= fim + pd.Timedelta(days=1):
+            out.append(d.date().isoformat())
+    return out
+
+
+def cutoff_rows(games: pd.DataFrame, matches: pd.DataFrame, cutoff: str, cfg: Dict[str, Any],
+                values: Optional[Dict[str, float]] = None, state: Optional[pd.DataFrame] = None) -> Dict[str, Any]:
+    """Linhas (jogador × corte) com previsores (só passado) e alvos (só futuro) + contagem de cada filtro."""
+    S = state if state is not None else state_at(games, matches, cutoff, cfg["janela"])
+    O = outcome_after(games, matches, cutoff, cfg["horizonte"])
+    amb = ambiguous_cores(_window(games, _shift(cutoff, -cfg["janela"]), _shift(cutoff, cfg["horizonte"])))
+    counts = {"com_jogos_antes": int(len(S))}
+    S = S[pd.to_numeric(S["minutos"], errors="coerce") >= cfg["min_antes"]]
+    counts["com_minutos_antes"] = int(len(S))
+    S = S[~S["core"].isin(amb)]
+    counts["homonimos_fora"] = counts["com_minutos_antes"] - int(len(S))
+    df = S.merge(O, on="core", how="left")
+    df["minutos_depois"] = pd.to_numeric(df["minutos_depois"], errors="coerce").fillna(0)   # não jogou = 0 min (fato)
+    enough = df["minutos_depois"] >= cfg["min_depois"]
+    counts["com_minutos_depois"] = int(enough.sum())
+    counts["menos_minutos_depois"] = int((~enough).sum())
+    for t in TARGETS:
+        df.loc[~enough, t] = np.nan                         # desempenho só se jogou o bastante para medir
+    df["valor"] = df["core"].map(values or {})
+    df["valor"] = np.log1p(pd.to_numeric(df["valor"], errors="coerce"))
+    df["corte"] = cutoff
+    return {"linhas": df, "contagens": counts}
+
+
+def evaluate_rows(df: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"n_linhas": int(len(df)), "jogadores": int(df["core"].nunique()) if len(df) else 0}
+    cl = df["core"].astype(str).tolist() if len(df) else []
+    for t in TARGETS:
+        block: Dict[str, Any] = {}
+        for p in PREDICTORS:
+            if p not in df or df[p].notna().sum() == 0:
+                block[p] = {"n": 0, "status": "indisponível (sem esse dado antes do corte)"}
+                continue
+            block[p] = rank_metrics(df[p], df[t], cl, n_boot, seed, min_n)
+            if p != "modelo":
+                block[p]["modelo_menos_baseline"] = paired_delta(df["modelo"], df[p], df[t], cl, n_boot, seed, min_n)
+        block["calibracao_modelo"] = calibration_bins(df["modelo"], df[t])
+        out[t] = block
+    # sem viés de sobrevivência: correlação com os minutos depois inclui quem jogou pouco ou nada
+    out["minutos_depois_todos"] = rank_metrics(df["modelo"], df["minutos_depois"], cl, n_boot, seed, min_n) if len(df) \
+        else {"n": 0, "status": "inconclusivo (amostra pequena)"}
+    return out
+
+
+def by_group(df: pd.DataFrame, col: str, n_boot: int, seed: int, min_n: int, top: int = 25) -> List[Dict[str, Any]]:
+    rows = []
+    for k, g in df.groupby(col):
+        r = {col: str(k), "n_nota": int(g["nota"].notna().sum()), "n_producao": int(g["producao"].notna().sum())}
+        for t in TARGETS:
+            m = rank_metrics(g["modelo"], g[t], g["core"].astype(str).tolist(), n_boot, seed, min_n)
+            r[f"{t}_spearman"], r[f"{t}_ic95"], r[f"{t}_status"] = m["spearman"], m.get("spearman_ic95"), m["status"]
+        rows.append(r)
+    rows.sort(key=lambda r: -(r["n_nota"] + r["n_producao"]))
+    return rows[:top]
+
+
+# ------------------------------------------------------------------ contratações
+def detect_transfers(games: pd.DataFrame, min_old_games: int = 3, horizon: int = HORIZON_DAYS) -> pd.DataFrame:
+    """Mudança de clube pelos JOGOS (quando não há tm_transferencias): A (≥ 3 jogos) → B, sem voltar a jogar por A no
+    horizonte (volta de empréstimo/homônimo fica fora). Limite declarado: só detecta quem entrou em campo pelo clube
+    novo — quem nunca jogou lá não aparece (viés de sobrevivência; o caminho pelo Transfermarkt não tem esse viés)."""
+    cols = ["core", "player_name", "data", "de_clube", "para_clube", "origem"]
+    if games is None or games.empty:
+        return pd.DataFrame(columns=cols)
+    x = games[["core", "player_name", "day", "team_name"]].sort_values(["core", "day"]).reset_index(drop=True)
+    rows = []
+    for core, g in x.groupby("core", sort=False):
+        teams, days, names = g["team_name"].tolist(), g["day"].tolist(), g["player_name"].tolist()
+        run_len = 1
+        for i in range(1, len(teams)):
+            if club_like(teams[i], teams[i - 1]):
+                run_len += 1
+                continue
+            old, new, t = teams[i - 1], teams[i], days[i]
+            back = any(club_like(teams[j], old) for j in range(i, len(teams)) if days[j] < _shift(t, horizon))
+            if run_len >= min_old_games and not back:
+                rows.append({"core": core, "player_name": names[i], "data": t, "de_clube": old, "para_clube": new,
+                             "origem": "jogos (mudança de clube nas escalações)"})
+            run_len = 1
+    return pd.DataFrame(rows, columns=cols)
+
+
+def transfers_from_tm(transfers: Optional[pd.DataFrame]) -> pd.DataFrame:
+    cols = ["core", "player_name", "data", "de_clube", "para_clube", "origem"]
+    if transfers is None or transfers.empty or not {"nome", "data", "para_clube"} <= set(transfers.columns):
+        return pd.DataFrame(columns=cols)
+    from src.data_lake.ids import player_core
+
+    t = transfers.copy()
+    t["core"] = t["nome"].map(player_core)
+    t["data"] = t["data"].astype(str).str[:10]
+    t["de_clube"] = t.get("de_clube", pd.Series("", index=t.index)).fillna("")
+    out = pd.DataFrame({"core": t["core"], "player_name": t["nome"], "data": t["data"], "de_clube": t["de_clube"],
+                        "para_clube": t["para_clube"].fillna(""), "origem": "Transfermarkt (tm_transferencias)"})
+    return out[(out["core"] != "") & (out["para_clube"] != "")].drop_duplicates(["core", "data"])[cols]
+
+
+def _quarter_start(d: str) -> str:
+    ts = pd.Timestamp(d)
+    return date(ts.year, 3 * ((ts.month - 1) // 3) + 1, 1).isoformat()
+
+
+def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, Any],
+                       transfers: Optional[pd.DataFrame] = None, values_fn: Optional[Callable[[str], Dict]] = None,
+                       state_cache: Optional[Dict[str, pd.DataFrame]] = None, span: Optional[Dict] = None,
+                       n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N) -> Dict[str, Any]:
+    """Cada transferência: informação ANTES (estado no início do trimestre da transferência, que é ≤ a data — nada
+    depois dela) × desempenho DEPOIS no clube novo. Exclusões só por impossibilidade de medir, contadas por motivo."""
+    tm = transfers_from_tm(transfers)
+    T = tm if not tm.empty else detect_transfers(games, horizon=cfg["horizonte"])
+    fonte = "Transfermarkt (tm_transferencias)" if not tm.empty else "jogos (mudança de clube nas escalações)"
+    res: Dict[str, Any] = {"fonte": fonte, "regra": (
+        "inclui quem jogou pouco ou nada no clube novo (minutos baixos = resultado). Fora só: janela depois do fim da "
+        "base (censurado), clube novo sem jogos na base no período (sem cobertura), jogador sem jogos pelo clube antigo "
+        "antes da data (identidade não confirmada) e nomes com dois clubes ao mesmo tempo (homônimos).")}
+    if T.empty:
+        res.update(n=0, status="inconclusivo (nenhuma transferência encontrada)")
+        return res
+    span = span or {"inicio": games["day"].min(), "fim": games["day"].max()}
+    state_cache = state_cache if state_cache is not None else {}
+    amb = ambiguous_cores(games)
+    excl = {"censurado": 0, "sem_cobertura": 0, "identidade_nao_confirmada": 0, "homonimos": 0, "sem_estado_antes": 0}
+    rows = []
+    teams_by_day = pd.concat([matches[["day", "home_team_name"]].rename(columns={"home_team_name": "t"}),
+                              matches[["day", "away_team_name"]].rename(columns={"away_team_name": "t"})])
+    by_core = {c: g for c, g in games.groupby("core")}
+    for tr in T.itertuples(index=False):
+        t = str(tr.data)[:10]
+        if _shift(t, -cfg["janela"]) < str(span["inicio"]) or _shift(t, cfg["horizonte"]) > _shift(str(span["fim"]), 1):
+            excl["censurado"] += 1
+            continue
+        if tr.core in amb:
+            excl["homonimos"] += 1
+            continue
+        g = by_core.get(tr.core)
+        before = _window(g, _shift(t, -cfg["janela"]), t) if g is not None else None
+        if before is None or before.empty or (tr.de_clube and not before["team_name"].map(
+                lambda x: club_like(x, tr.de_clube)).astype(bool).any()):
+            excl["identidade_nao_confirmada"] += 1
+            continue
+        tw = _window(teams_by_day, t, _shift(t, cfg["horizonte"]))
+        if not tw["t"].map(lambda x: club_like(x, tr.para_clube)).any():
+            excl["sem_cobertura"] += 1
+            continue
+        q = _quarter_start(t)
+        if q not in state_cache:
+            state_cache[q] = state_at(games, matches, q, cfg["janela"])
+        st = state_cache[q].set_index("core")
+        if tr.core not in st.index:
+            excl["sem_estado_antes"] += 1
+            continue
+        s = st.loc[tr.core]
+        after = _window(g, t, _shift(t, cfg["horizonte"]))
+        after = after[after["team_name"].map(lambda x: club_like(x, tr.para_clube)).astype(bool)]
+        mins = float(after["minutes"].sum()) if not after.empty else 0.0
+        rated = after[(after["minutes"] >= 20) & after["rating"].notna()]
+        nota_novo = float(rated["rating"].mean()) if (mins >= NEW_CLUB_MIN_RATED and len(rated) >= MIN_RATED_GAMES) \
+            else np.nan
+        vals = values_fn(q) if values_fn else {}
+        v = vals.get(tr.core)
+        rows.append({"core": tr.core, "jogador": tr.player_name, "data": t, "de": tr.de_clube, "para": tr.para_clube,
+                     "modelo": s["modelo"], "nota_anterior": s["nota_anterior"], "minutos": s["minutos"],
+                     "valor": np.log1p(v) if v else np.nan, "minutos_novo": mins, "nota_novo": nota_novo,
+                     "sucesso": mins >= SUCCESS_MIN})
+    D = pd.DataFrame(rows)
+    res.update(candidatas=int(len(T)), exclusoes=excl, n=int(len(D)))
+    if D.empty:
+        res["status"] = "inconclusivo (nenhuma transferência medível)"
+        return res
+    cl = D["core"].astype(str).tolist()
+    res["resultado"] = {"pct_viraram_jogador_900min": _r(100 * D["sucesso"].mean(), 1),
+                        "mediana_minutos_novo": _r(D["minutos_novo"].median(), 0),
+                        "com_nota_no_clube_novo": int(D["nota_novo"].notna().sum()),
+                        "sem_minutos_para_nota_no_clube_novo": int(D["nota_novo"].isna().sum())}
+    var = {}
+    for p in PREDICTORS:
+        if D[p].notna().sum() == 0:
+            var[p] = {"status": "indisponível"}
+            continue
+        ok = D[p].notna()
+        auc = _auc(D.loc[ok, p].to_numpy(float), D.loc[ok, "sucesso"].to_numpy())
+        aucs = []
+        if ok.sum() >= min_n:
+            sub = D[ok].reset_index(drop=True)
+            for i in _boot_indices(sub["core"].astype(str).to_numpy(), n_boot, seed):
+                aucs.append(_auc(sub[p].to_numpy(float)[i], sub["sucesso"].to_numpy()[i]))
+        lo, hi = _ci(aucs) if aucs else (None, None)
+        var[p] = {"vs_minutos_novo_todos": rank_metrics(D[p], D["minutos_novo"], cl, n_boot, seed, min_n),
+                  "vs_nota_novo": rank_metrics(D[p], D["nota_novo"], cl, n_boot, seed, min_n),
+                  "auc_virar_jogador": _r(auc), "auc_ic95": [_r(lo), _r(hi)] if lo is not None else None,
+                  "auc_status": "inconclusivo (amostra pequena)" if lo is None else
+                  ("tem poder preditivo (IC acima de 0,5)" if lo > .5 else
+                   "contrário (IC abaixo de 0,5)" if hi < .5 else "sem poder preditivo claro (IC inclui 0,5)")}
+    res["variaveis"] = var
+    # erro da previsão: colocação prevista (nota antes) × colocação real (nota no clube novo), entre as medíveis
+    E = D.dropna(subset=["modelo", "nota_novo"]).copy()
+    if len(E) >= 3:
+        E["prev"] = E["modelo"].rank(pct=True) * 100
+        E["real"] = E["nota_novo"].rank(pct=True) * 100
+        E["erro"] = (E["prev"] - E["real"]).abs()
+        res["erro_previsao"] = {"n": int(len(E)), "mae_colocacao": _r(E["erro"].mean(), 1), "acaso": 33.3}
+        top = E.sort_values("erro", ascending=False).head(10)
+        res["maiores_erros"] = [{"jogador": r.jogador, "data": r.data, "de": r.de, "para": r.para,
+                                 "colocacao_prevista": _r(r.prev, 0), "colocacao_real": _r(r.real, 0)}
+                                for r in top.itertuples()]
+    res["status"] = var.get("modelo", {}).get("auc_status", "inconclusivo")
+    return res
+
+
+# ------------------------------------------------------------------ orquestração
+def config(janela: int = LOOKBACK_DAYS, horizonte: int = HORIZON_DAYS, min_antes: int = MIN_MIN_BEFORE,
+           min_depois: int = MIN_MIN_AFTER) -> Dict[str, Any]:
+    return {"janela": int(janela), "horizonte": int(horizonte), "min_antes": int(min_antes), "min_depois": int(min_depois)}
+
+
+def run(db, cutoffs: Optional[List[str]] = None, cfg: Optional[Dict[str, Any]] = None, n_boot: int = N_BOOT,
+        seed: int = SEED, min_n: int = MIN_N, valuations: Optional[pd.DataFrame] = None,
+        names: Optional[pd.DataFrame] = None, transfers: Optional[pd.DataFrame] = None,
+        use_lake: bool = True, say: Callable[[str], None] = lambda m: None) -> Dict[str, Any]:
+    t0 = time.time()
+    cfg = dict(cfg or config())
+    span = data_span(db)
+    report: Dict[str, Any] = {"gerado": time.strftime("%Y-%m-%d %H:%M"), "base": span, "config": cfg,
+                              "min_n": min_n, "bootstrap": {"n": n_boot, "semente": seed, "unidade": "jogador"}}
+    cutoffs = list(cutoffs or auto_cutoffs(span, cfg["janela"], cfg["horizonte"]))
+    if not cutoffs and span.get("inicio") and span.get("fim"):
+        # base curta (o site guarda ~1 GB, os detalhes mais antigos saem): janela reduzida, declarada
+        dias = (pd.Timestamp(span["fim"]) - pd.Timestamp(span["inicio"])).days
+        if dias >= 240:
+            half = dias // 2
+            cfg.update(janela=half, horizonte=half, min_antes=int(900 * half / 365), min_depois=int(900 * half / 365))
+            cutoffs = [_shift(span["inicio"], half)]
+            report["config"] = cfg
+            report["aviso"] = f"base com {dias} dias de números por jogador: janela reduzida para {half} dias"
+    report["cortes"] = cutoffs
+    if not cutoffs:
+        report["status"] = "inconclusivo (base sem histórico suficiente antes e depois de um corte)"
+        return report
+    if use_lake:
+        valuations = valuations if valuations is not None else _lake_table("tm_valores")
+        names = names if names is not None else _lake_table("tm_jogadores")
+        transfers = transfers if transfers is not None else _lake_table("tm_transferencias")
+    report["baseline_valor"] = ("tm_valores (último valor antes do corte)" if valuations is not None and not valuations.empty
+                                else "indisponível nesta base (sem tm_valores no lake)")
+    since = _shift(min(cutoffs), -cfg["janela"])
+    say(f"lendo atuações desde {since}…")
+    games, matches = load_games(db, since)
+    say(f"{len(games):,} atuações".replace(",", "."))
+    state_cache: Dict[str, pd.DataFrame] = {}
+    parts, per_cut = [], []
+    for c in cutoffs:
+        say(f"corte {c}: estado antes e desempenho depois…")
+        state_cache[c] = state_at(games, matches, c, cfg["janela"])
+        out = cutoff_rows(games, matches, c, cfg, market_values_at(valuations, names, c), state=state_cache[c])
+        parts.append(out["linhas"])
+        ev = evaluate_rows(out["linhas"], n_boot, seed, min_n)
+        per_cut.append({"corte": c, "contagens": out["contagens"], "nota": ev["nota"]["modelo"],
+                        "producao": ev["producao"]["modelo"]})
+    rows = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+    report["por_temporada"] = per_cut
+    say("métricas agregadas (bootstrap por jogador)…")
+    report["geral"] = evaluate_rows(rows, n_boot, seed, min_n)
+    report["por_competicao"] = by_group(rows, "comp", n_boot, seed, min_n) if len(rows) else []
+    report["por_funcao"] = by_group(rows, "family", n_boot, seed, min_n) if len(rows) else []
+    if len(cutoffs) >= 2:
+        report["drift_entre_cortes"] = distribution_drift(state_cache[cutoffs[0]]["modelo"],
+                                                          state_cache[cutoffs[-1]]["modelo"])
+    report["drift_fotografias"] = snapshot_drift()
+    say("contratações…")
+    report["contratacoes"] = transfers_backtest(
+        games, matches, cfg, transfers, values_fn=lambda q: market_values_at(valuations, names, q),
+        state_cache=state_cache, span=span, n_boot=n_boot, seed=seed, min_n=min_n)
+    st = report["geral"]["nota"]["modelo"].get("status", "")
+    report["status"] = st
+    report["segundos"] = round(time.time() - t0, 1)
+    return report
+
+
+def save(report: Dict[str, Any], path: Path = OUT_PATH) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    return path
+
+
+# ------------------------------------------------------------------ resumo (só números agregados)
+def _fmt(m: Dict[str, Any]) -> str:
+    if not m or m.get("spearman") is None:
+        return f"n={m.get('n', 0) if m else 0} · {m.get('status', '—') if m else '—'}"
+    ic = m.get("spearman_ic95")
+    ics = f" [{ic[0]}; {ic[1]}]" if ic else ""
+    return f"ρ={m['spearman']}{ics} · τ={m.get('kendall')} · erro de colocação {m.get('mae_colocacao')} pp · n={m['n']}"
+
+
+def summary_md(report: Dict[str, Any]) -> str:
+    L = ["## Validação fora da amostra das notas (rodada 29)", "",
+         f"Base: {report.get('base')} · cortes: {', '.join(report.get('cortes') or []) or '—'} · "
+         f"janela {report['config']['janela']} d antes / {report['config']['horizonte']} d depois · "
+         f"bootstrap {report['bootstrap']['n']}× por jogador (semente {report['bootstrap']['semente']})", ""]
+    if report.get("aviso"):
+        L += [f"> {report['aviso']}", ""]
+    g = report.get("geral")
+    if not g:
+        L.append(f"**{report.get('status')}**")
+        return "\n".join(L)
+    L += [f"Linhas (jogador × corte): {g['n_linhas']} · jogadores: {g['jogadores']} · baseline de valor: "
+          f"{report.get('baseline_valor')}", ""]
+    for t, lab in TARGETS.items():
+        L += [f"### Alvo: {lab}", "", "| previsor | resultado | modelo − baseline |", "|---|---|---|"]
+        for p, plab in PREDICTORS.items():
+            m = g[t].get(p, {})
+            d = m.get("modelo_menos_baseline") or {}
+            ds = (f"{d.get('delta_spearman')} {d.get('ic95') or ''} · {d.get('status')}" if d else "—")
+            L.append(f"| {plab} | {_fmt(m)} · {m.get('status', '')} | {ds} |")
+        cal = g[t].get("calibracao_modelo") or []
+        if cal:
+            L.append("")
+            L.append("Faixas da nota → colocação média depois: " +
+                     " · ".join(f"{c['faixa']}ª ({c['n']}): {c['colocacao_media_depois']}" for c in cal))
+        L.append("")
+    L += [f"Sem sobrevivência (modelo × minutos depois, todos): {_fmt(g.get('minutos_depois_todos', {}))}", "",
+          "### Por temporada (corte)", "", "| corte | contagens | nota | produção |", "|---|---|---|---|"]
+    for r in report.get("por_temporada", []):
+        L.append(f"| {r['corte']} | {r['contagens']} | {_fmt(r['nota'])} | {_fmt(r['producao'])} |")
+    L += ["", "### Por competição (as 25 com mais amostra)", "", "| competição | n nota | ρ nota | n produção | ρ produção |",
+          "|---|---|---|---|---|"]
+    for r in report.get("por_competicao", []):
+        L.append(f"| {r['comp']} | {r['n_nota']} | {r['nota_spearman']} {r['nota_ic95'] or ''} | {r['n_producao']} | "
+                 f"{r['producao_spearman']} {r['producao_ic95'] or ''} |")
+    c = report.get("contratacoes") or {}
+    L += ["", "### Contratações", "", f"Fonte: {c.get('fonte')} · candidatas {c.get('candidatas', 0)} · medidas "
+          f"{c.get('n', 0)} · exclusões {c.get('exclusoes', {})}", "", f"Regra: {c.get('regra', '')}", ""]
+    if c.get("resultado"):
+        L.append(f"Resultado: {c['resultado']}")
+        L += ["", "| variável | AUC virar jogador (900+ min) | ρ minutos no clube novo (todos) | ρ nota no clube novo |",
+              "|---|---|---|---|"]
+        for p, plab in PREDICTORS.items():
+            v = c.get("variaveis", {}).get(p, {})
+            if "auc_virar_jogador" not in v:
+                L.append(f"| {plab} | {v.get('status', '—')} | — | — |")
+                continue
+            L.append(f"| {plab} | {v['auc_virar_jogador']} {v.get('auc_ic95') or ''} · {v['auc_status']} | "
+                     f"{_fmt(v['vs_minutos_novo_todos'])} | {_fmt(v['vs_nota_novo'])} |")
+        if c.get("erro_previsao"):
+            L += ["", f"Erro da previsão (colocação, pp): {c['erro_previsao']}"]
+        if c.get("maiores_erros"):
+            L += ["", "Maiores erros (até 10): " + "; ".join(
+                f"{e['jogador']} ({e['data']}: prevista {e['colocacao_prevista']} × real {e['colocacao_real']})"
+                for e in c["maiores_erros"][:10])]
+    for k in ("drift_entre_cortes", "drift_fotografias"):
+        if report.get(k):
+            d = report[k]
+            L += ["", f"**{k.replace('_', ' ')}**: {d.get('status')} · PSI {d.get('psi')} · KS {d.get('ks')} · "
+                      f"n {d.get('n_antiga')}→{d.get('n_nova')}"]
+    L += ["", f"Status geral (nota): **{report.get('status')}** · {report.get('segundos')} s"]
+    return "\n".join(L)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description="Backtest fora da amostra das notas do laboratório")
+    ap.add_argument("--cortes", default="", help="datas de corte AAAA-MM-DD separadas por vírgula (padrão: automático)")
+    ap.add_argument("--janela", type=int, default=LOOKBACK_DAYS)
+    ap.add_argument("--horizonte", type=int, default=HORIZON_DAYS)
+    ap.add_argument("--min-antes", type=int, default=MIN_MIN_BEFORE)
+    ap.add_argument("--min-depois", type=int, default=MIN_MIN_AFTER)
+    ap.add_argument("--bootstrap", type=int, default=N_BOOT)
+    ap.add_argument("--semente", type=int, default=SEED)
+    ap.add_argument("--resumo-md", default="", help="grava o resumo agregado (markdown) neste arquivo (acrescenta)")
+    ap.add_argument("--saida", default=str(OUT_PATH))
+    ap.add_argument("--drift", nargs=2, metavar=("ANTIGA", "NOVA"), help="compara duas fotografias do Scout (.pkl)")
+    ap.add_argument("--coluna", default="overall")
+    a = ap.parse_args(argv)
+    if a.drift:
+        frames = []
+        for f in a.drift:
+            obj = pd.read_pickle(f)
+            frames.append(obj.get("universe") if isinstance(obj, dict) else obj)
+        print(json.dumps(distribution_drift(frames[0][a.coluna], frames[1][a.coluna]), ensure_ascii=False, indent=1))
+        return 0
+    from src.data_hub.db import DataHubDB
+
+    t0 = time.time()
+    say = lambda m: print(f"  [{time.time() - t0:6.0f} s] {m}", flush=True)
+    cuts = [_iso(c.strip()) for c in a.cortes.split(",") if c.strip()]
+    rep = run(DataHubDB(), cuts or None, config(a.janela, a.horizonte, a.min_antes, a.min_depois),
+              n_boot=a.bootstrap, seed=a.semente, say=say)
+    p = save(rep, Path(a.saida))
+    md = summary_md(rep)
+    print(md)
+    if a.resumo_md:
+        with open(a.resumo_md, "a", encoding="utf-8") as fh:
+            fh.write(md + "\n")
+    print(f"\nRelatório: {p}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
