@@ -1,0 +1,33 @@
+# Rodada 29 — VIGIA DIÁRIO: confere o site (visita HTTP + última visita com navegador), o robô diário da base e o CI
+# da main. Problema crítico → abre (ou atualiza, sem duplicar) UMA issue "🚨 Vigia TIL: <problema>"; quando volta ao
+# normal, comenta e fecha. Só lê execuções e escreve issues. Sem laço: uma execução por dia (ou à mão).
+name: TIL - vigia diario
+
+on:
+  schedule:
+    - cron: "41 11 * * *"        # 08:41 em Brasília, depois do robô diário (06:23)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: til-vigia
+  cancel-in-progress: true
+
+jobs:
+  vigiar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Vigiar (site, robô diário, CI da main)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TIL_SITE_URL: ${{ vars.TIL_SITE_URL || 'https://tactical-intelligence-lab.streamlit.app' }}
+        run: python scripts/vigia.py

@@ -186,6 +186,16 @@ def run_sync(
             results[src] = {"status": "DESATIVADA"}
             say(f"• {src}: desativada (sem chave/flag no .env) [{DESATIVADO}] — nada foi coletado")
             continue
+        try:                                             # rodada 29: disjuntor/quarentena (src/ops/actuators.py)
+            from src.ops import actuators as _OPS
+
+            _blocked = _OPS.blocked_reason(src)
+        except Exception:                                # noqa: BLE001 — o atuador nunca impede a sincronização
+            _OPS, _blocked = None, None
+        if _blocked:
+            results[src] = {"status": "BLOQUEADA", "motivo": _blocked}
+            say(f"• {src}: pausada — {_blocked} [{BLOQUEADO}] (desfazer: python -m src.ops.actuators --fechar {src})")
+            continue
         started = utc_now()
         say(f"• {src}: sincronizando...")
         try:
@@ -210,6 +220,11 @@ def run_sync(
             db.log_sync(src, started, "ERRO", 0, 0, redact(f"{exc}\n{traceback.format_exc()[-800:]}"))
             results[src] = {"status": "ERRO", "message": redact(exc)}
             say(f"  ✖ {src}: {redact(exc)} [{FALHOU}]")
+        if _OPS is not None and results[src].get("status") in ("OK", "ERRO"):
+            try:
+                _OPS.record_result(src, results[src]["status"] == "OK", str(results[src].get("message") or ""), db=db)
+            except Exception:                            # noqa: BLE001
+                pass
         net_log(src, f"{results[src].get('status')}: {redact(results[src])[:300]}")
 
     if prefetch_events > 0:

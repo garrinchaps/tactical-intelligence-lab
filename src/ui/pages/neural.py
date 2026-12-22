@@ -505,6 +505,10 @@ def _system_corner(owner: bool) -> None:
     with st.expander("📈 Atividade de aprendizado (votos e respostas)"):
         _learning_activity_panel()
     if owner:
+        with st.expander("🩺 Saúde do laboratório (banco, fontes, deploy, custos, atuações)"):
+            from src.ui.ops_view import render as render_ops   # rodada 29: painel central, só dono
+
+            render_ops()
         with st.expander("👥 Contas"):
             from src.ui.pages.accounts_view import render_accounts
 
