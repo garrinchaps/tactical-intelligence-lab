@@ -178,8 +178,85 @@ def canonical_names(names: Sequence[str], roster_names: Sequence[str]) -> Dict[s
     return out
 
 
+# rodada 28v (TIL-DATA-095): AUSENTE ≠ ZERO. Cada número por jogador tem um ESTADO:
+OBSERVED_ZERO = "zero observado"            # a fonte mandou a chave com 0
+OBSERVED_NONZERO = "observado"              # a fonte mandou a chave com valor > 0
+NOT_PROVIDED = "não fornecido"              # a chave não veio (a fonte não publica ou não mandou neste jogo)
+SOURCE_ERROR = "erro na fonte"              # JSON ilegível ou valor que não é número
+# campo da tela → chaves aceitas, na ordem (ESPN em camelCase; a FotMob grava cartões em snake_case)
+PLAYER_STAT_KEYS: Dict[str, Tuple[str, ...]] = {
+    "gols": ("totalGoals",), "assistencias": ("goalAssists",), "finalizacoes": ("totalShots",),
+    "no_alvo": ("shotsOnTarget",), "faltas": ("foulsCommitted",), "amarelos": ("yellowCards", "yellow_cards"),
+    "vermelhos": ("redCards", "red_cards"), "defesas": ("saves",),
+}
+
+
+def stat_state(stats: Any, field: str) -> Tuple[Optional[float], str]:
+    """(valor, estado) de um campo de `PLAYER_STAT_KEYS` num `stats_json` já lido. `stats` que não é dict = erro na
+    fonte. Nunca devolve 0 para chave ausente: zero só quando a fonte mandou zero."""
+    if not isinstance(stats, dict):
+        return None, SOURCE_ERROR
+    for k in PLAYER_STAT_KEYS[field]:
+        if k in stats:
+            v = stats[k]
+            if v is None:
+                return None, NOT_PROVIDED
+            if isinstance(v, bool):
+                return None, SOURCE_ERROR
+            try:
+                x = float(v)
+            except (TypeError, ValueError):
+                return None, SOURCE_ERROR
+            if x != x:
+                return None, NOT_PROVIDED
+            return x, (OBSERVED_ZERO if x == 0 else OBSERVED_NONZERO)
+    return None, NOT_PROVIDED
+
+
+def _known_int(row: Any, col: str) -> Optional[int]:
+    """Número inteiro registrado ou None (sem linha, sem coluna ou NaN) — nunca 0 por falta de dado."""
+    if row is None:
+        return None
+    try:
+        v = row[col]
+    except (KeyError, IndexError, TypeError):
+        return None
+    try:
+        return None if v is None or v != v else int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _production_component(df: pd.DataFrame, games: int, gcol: str, acol: str
+                          ) -> Tuple[List[Optional[float]], List[str]]:
+    """Produção (0–1) por jogador = min((gols + 0,7·assist.)/jogos ÷ 0,5; 1), só com os DOIS campos registrados.
+    Ausentes: mediana do elenco quando ≥ 5 jogadores e ≥ 50% dos titulares da janela têm o dado; senão None para
+    todos (o componente sai da conta). Devolve (valores, observação para o porquê)."""
+    g = pd.to_numeric(df[gcol], errors="coerce") if gcol in df else pd.Series(np.nan, index=df.index)
+    a = pd.to_numeric(df[acol], errors="coerce") if acol in df else pd.Series(np.nan, index=df.index)
+    obs = g.notna() & a.notna()
+    val = ((g + 0.7 * a) / max(games, 1) / 0.5).clip(upper=1.0)
+    starters = pd.to_numeric(df.get("titular_temporada", pd.Series(0, index=df.index)), errors="coerce").fillna(0) > 0
+    n_obs = int(obs.sum())
+    st_cov = float(obs[starters].mean()) if starters.any() else 0.0
+    if n_obs >= 5 and st_cov >= 0.5:
+        med = float(val[obs].median())
+        out = [float(x) if o else med for x, o in zip(val, obs)]
+        note = ["" if o else " · gols/assistências sem registro na fonte: produção = mediana do elenco (peso neutro)"
+                for o in obs]
+        return out, note
+    note = " · gols/assistências com pouca cobertura na fonte: produção fora da conta para todos"
+    return [None] * len(df), [note if n_obs else " · sem gols/assistências registrados na fonte" for _ in obs]
+
+
 def recent_player_stats(db, match_ids: Sequence[int], team_names: Sequence[str],
                         canon: Optional[Dict[str, str]] = None) -> pd.DataFrame:
+    """
+    Soma por jogador dos números dos jogos `match_ids` (gols, assistências, chutes, no alvo, faltas, amarelos,
+    vermelhos, defesas). Rodada 28v (TIL-DATA-095): campo que a fonte não mandou fica VAZIO (NaN), nunca 0 — a soma só
+    existe quando ao menos um jogo trouxe o campo. Colunas de cobertura: `jogos_com_numeros` (linhas com JSON legível),
+    `json_invalido` (linhas ilegíveis) e `cob_<campo>` (em quantos jogos o campo veio).
+    """
     if not match_ids:
         return pd.DataFrame()
     ph, ps = _names_sql([int(x) for x in match_ids])
@@ -193,13 +270,18 @@ def recent_player_stats(db, match_ids: Sequence[int], team_names: Sequence[str],
     rows = []
     for r in d.itertuples():
         try:
-            s = json.loads(r.stats_json or "{}")
+            s = json.loads(r.stats_json) if r.stats_json else {}
         except Exception:
-            s = {}
-        rows.append({"jogador": r.player_name, "gols": s.get("totalGoals", 0) or 0, "assistencias": s.get("goalAssists", 0) or 0,
-                     "finalizacoes": s.get("totalShots", 0) or 0, "no_alvo": s.get("shotsOnTarget", 0) or 0,
-                     "faltas": s.get("foulsCommitted", 0) or 0, "amarelos": s.get("yellowCards", 0) or 0,
-                     "vermelhos": s.get("redCards", 0) or 0, "defesas": s.get("saves", 0) or 0})
+            s = None                                      # ilegível: erro, não "zero em tudo"
+        if not isinstance(s, dict):
+            s = None
+        row: Dict[str, Any] = {"jogador": r.player_name, "jogos_com_numeros": 0.0 if s is None else 1.0,
+                               "json_invalido": 1.0 if s is None else 0.0}
+        for field in PLAYER_STAT_KEYS:
+            v, state = stat_state(s, field)
+            row[field] = v if v is not None else np.nan
+            row["cob_" + field] = 1.0 if state in (OBSERVED_ZERO, OBSERVED_NONZERO) else 0.0
+        rows.append(row)
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
@@ -207,7 +289,12 @@ def recent_player_stats(db, match_ids: Sequence[int], team_names: Sequence[str],
         extra = canonical_names([n for n in df["jogador"].unique() if n not in canon], list(dict.fromkeys(canon.values())))
         m = {**canon, **extra}
         df["jogador"] = df["jogador"].map(lambda x: m.get(x, x))
-    return df.groupby("jogador", as_index=False).sum(numeric_only=True)
+    num = [c for c in df.columns if c != "jogador"]
+    df[num] = df[num].astype(float)
+    g = df.groupby("jogador")
+    out = g[list(PLAYER_STAT_KEYS)].sum(min_count=1)              # tudo ausente continua ausente
+    cov = g[[c for c in num if c not in PLAYER_STAT_KEYS]].sum()
+    return out.join(cov).reset_index()
 
 
 def suspensions(db, last_match_id: Optional[int], team_names: Sequence[str],
@@ -308,8 +395,9 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
         start5 = int(st["match_id"].isin(last5).sum()) if len(st) else 0
         started_last = bool(len(st) and last_id in set(st["match_id"]))
         unavailable = (r_ros["lesao"] if r_ros is not None and r_ros["lesao"] else "") or susp.get(p, "")
-        g, a = (int(ss["gols"]), int(ss["assistencias"])) if ss is not None else (0, 0)
-        g5, a5 = (int(s5["gols"]), int(s5["assistencias"])) if s5 is not None else (0, 0)
+        # rodada 28v (TIL-DATA-095): sem linha de números ou sem o campo = None ("sem registro na fonte"), nunca 0
+        g, a = _known_int(ss, "gols"), _known_int(ss, "assistencias")
+        g5, a5 = _known_int(s5, "gols"), _known_int(s5, "assistencias")
         share = n_start / G
         prob = 0.5 * share + 0.35 * start5 / G5 + 0.15 * float(started_last)
         if comp_set:
@@ -323,8 +411,9 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
                     "titular_temporada": n_start, "jogos_temporada": G, "titular_ult5": start5, "titular_ultimos": n_start,
                     "comecou_ultimo": started_last, "jogos_relacionado": int(apps["match_id"].nunique()) if len(apps) else 0,
                     "gols": g, "assistencias": a, "gols_ult5": g5, "assist_ult5": a5,
-                    "finalizacoes": int(ss["finalizacoes"]) if ss is not None else 0,
-                    "amarelos": int(ss["amarelos"]) if ss is not None else 0,
+                    "finalizacoes": _known_int(ss, "finalizacoes"),
+                    "amarelos": _known_int(ss, "amarelos"),
+                    "jogos_com_numeros": _known_int(ss, "jogos_com_numeros") or 0,
                     "indisponivel": unavailable, "no_elenco_atual": r_ros is not None if not ros.empty else None,
                     "idade": _age(r_ros["birth"]) if r_ros is not None else None,
                     "posicoes": dict(roles), "origem_posicao": pos_src, "prob_titular": round(100 * (0 if unavailable else prob))})
@@ -378,12 +467,18 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
                                                          if isinstance(r.papel, str) and not r.papel.endswith("?")}, canon)
     except Exception:
         dest = {}
+    # rodada 28v (TIL-DATA-095): componente de produção (gols + 0,7 × assistências por jogo) só existe para quem tem
+    # OS DOIS campos registrados. Quem não tem não leva zero: recebe a MEDIANA do elenco (peso neutro declarado) quando
+    # ≥ 5 jogadores e ≥ 50% dos titulares da janela têm o dado; com cobertura menor o componente sai da conta de TODOS
+    # (pesos renormalizados) — ausência nunca baixa nem sobe a nota em relação aos colegas.
+    prod, prod_rule = _production_component(df, G, "gols", "assistencias")
+    prod5, prod5_rule = _production_component(df, G5, "gols_ult5", "assist_ult5")
     q, f, base = [], [], []
-    for r in df.itertuples():
+    for i, r in enumerate(df.itertuples()):
         share = r.titular_temporada / G
-        ga = (r.gols + 0.7 * r.assistencias) / G
         v = (float(r.valor) / vmax) ** 0.5 if vmax and r.valor and r.valor == r.valor else None
-        parts = [(0.6, share), (0.3, min(ga / 0.5, 1.0))] + ([(0.1, v)] if v is not None else [])
+        pc = prod[i]
+        parts = [(0.6, share)] + ([(0.3, pc)] if pc is not None else []) + ([(0.1, v)] if v is not None else [])
         base_quality = 10 * sum(w * x for w, x in parts) / sum(w for w, _ in parts)
         stat = dest.get(r.nome) or {}
         stat_score, stat_conf, stat_peers = stat.get("desempenho"), stat.get("confianca_pct"), stat.get("pares", 0)
@@ -391,13 +486,14 @@ def player_table(db, team_names: Sequence[str], n: int = 10, tm_values: Optional
         if stat_score is not None and pd.notna(stat_score) and (stat_conf or 0) >= 50 and (stat_peers or 0) >= 20:
             q.append(round(0.65 * base_quality + 0.35 * float(stat_score), 1))
             base.append("titularidade/produção + nota 2.0 por estatísticas da mesma função"
-                        + (" + valor de mercado (desempate)" if v is not None else ""))
+                        + (" + valor de mercado (desempate)" if v is not None else "") + prod_rule[i])
         else:
             q.append(round(base_quality, 1))
             base.append("titularidade e gols/assistências da janela de escalações"
-                        + (" + valor de mercado (desempate)" if v is not None else ""))
-        ga5 = (r.gols_ult5 + 0.7 * r.assist_ult5) / G5
-        f.append(round(10 * (0.6 * r.titular_ult5 / G5 + 0.4 * min(ga5 / 0.5, 1.0)), 1))
+                        + (" + valor de mercado (desempate)" if v is not None else "") + prod_rule[i])
+        pc5 = prod5[i]
+        f.append(round(10 * (0.6 * r.titular_ult5 / G5 + 0.4 * pc5) if pc5 is not None
+                       else 10 * r.titular_ult5 / G5, 1))              # sem o componente: pesos renormalizados
     df["qualidade"], df["fase"], df["nota_base"] = q, f, base
     df["nota"] = (df["qualidade"] * 10).round()                  # compatibilidade com as telas antigas (0–100)
     # rodada 28t — carga e recuperação: camada SEPARADA (não muda qualidade, fase nem chance de começar)
@@ -634,8 +730,10 @@ def reasons(row: Dict[str, Any], slot_role: str, bench: pd.DataFrame, n_games: i
     if row.get("carga") in ("alta", "média"):
         out.append(f"🔋 carga {row['carga']}: {row.get('carga_porque', '')} — prontidão para o próximo jogo pede atenção "
                    "(estimativa por minutos e descanso; não mede lesão)")
-    if row.get("gols") or row.get("assistencias"):
-        out.append(f"{row.get('gols', 0)} gol(s) e {row.get('assistencias', 0)} assistência(s) nos jogos da janela com "
+    g_, a_ = _known_int(row, "gols"), _known_int(row, "assistencias")      # 28v: NaN/None = sem registro, não 0
+    if g_ or a_:
+        out.append(f"{g_ if g_ is not None else 'sem registro de'} gol(s) e "
+                   f"{a_ if a_ is not None else 'sem registro de'} assistência(s) nos jogos da janela com "
                    "números por jogador")
     if row.get("duvida"):
         out.append(f"⚠️ dúvida: {row['duvida']}")
@@ -674,10 +772,11 @@ def sector_weaknesses(info: Dict[str, Any], team: str) -> List[Dict[str, Any]]:
                             "texto": f"a posição de {_rpt(role)} não tem dono: {k} titulares diferentes "
                                      f"nos últimos {g['match_id'].nunique()} jogos ({', '.join(g['jogador'].unique()[:4])})",
                             "peso": k})
-    cards = pl[pl["amarelos"] >= 2]
+    # 28v: amarelo sem registro na fonte (NaN) não entra — nem como "0 cartões", nem como pendurado
+    cards = pl[pd.to_numeric(pl["amarelos"], errors="coerce") >= 2]
     for r in cards.itertuples():
-        out.append({"setor": r.setor, "tipo": "cartões", "peso": r.amarelos,
-                    "texto": f"{r.nome} ({_rpt(r.papel)}) levou {r.amarelos} amarelos nos "
+        out.append({"setor": r.setor, "tipo": "cartões", "peso": int(r.amarelos),
+                    "texto": f"{r.nome} ({_rpt(r.papel)}) levou {int(r.amarelos)} amarelos nos "
                              f"últimos jogos: atacar o 1x1 em cima dele"})
     return sorted(out, key=lambda d: -d["peso"])
 
@@ -686,10 +785,13 @@ def threats(info: Dict[str, Any], top: int = 3) -> List[Dict[str, Any]]:
     pl = info["jogadores"]
     if pl is None or pl.empty:
         return []
-    t = pl[~pl["indisponivel"].astype(bool)].assign(ga=lambda d: d["gols"] + d["assistencias"])
-    t = t[t["ga"] > 0].sort_values(["ga", "finalizacoes"], ascending=False).head(top)
-    return [{"nome": r.nome, "gols": r.gols, "assistencias": r.assistencias, "papel": r.papel, "lado": r.lado}
-            for r in t.itertuples()]
+    # 28v: ordena pelo que FOI registrado; campo sem registro fica None (a tela mostra "sem registro"), nunca 0
+    num = lambda c: pd.to_numeric(pl[c], errors="coerce") if c in pl else pd.Series(np.nan, index=pl.index)  # noqa: E731
+    t = pl[~pl["indisponivel"].astype(bool)].assign(
+        ga=num("gols").fillna(0) + num("assistencias").fillna(0), _fin=num("finalizacoes").fillna(-1))
+    t = t[t["ga"] > 0].sort_values(["ga", "_fin"], ascending=False).head(top)
+    return [{"nome": r.nome, "gols": _known_int(r._asdict(), "gols"), "assistencias": _known_int(r._asdict(), "assistencias"),
+             "papel": r.papel, "lado": r.lado} for r in t.itertuples()]
 
 
 def drop_played(db, fx: pd.DataFrame) -> pd.DataFrame:

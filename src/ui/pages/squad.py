@@ -987,7 +987,9 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
                 for t in M.threats(b):
                     st.markdown(f'<div class="fm-card" style="border-left:4px solid #EF4444;border-radius:14px;padding:.55rem .9rem;'
                                 f'margin-bottom:.45rem">🎯 <b>{t["nome"]}</b> ({t["papel"] or "?"}{", lado " + t["lado"] if t["lado"] else ""}): '
-                                f'{t["gols"]} gols e {t["assistencias"]} assistências nos últimos {len(b["jogos"])} jogos</div>',
+                                f'{"sem registro de" if t["gols"] is None else t["gols"]} gols e '
+                                f'{"sem registro de" if t["assistencias"] is None else t["assistencias"]} assistências '
+                                f'nos últimos {len(b["jogos"])} jogos</div>',
                                 unsafe_allow_html=True)
             try:                                           # rodada 5: estilo habitual e problemas que se repetem (pré-jogo)
                 from src.ui.pages.patterns import _history
