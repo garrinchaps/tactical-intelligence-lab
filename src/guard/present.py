@@ -128,8 +128,14 @@ def present(res: Dict[str, Any], show_tags: bool = False) -> Dict[str, Any]:
     try:
         tagged, n = tag_numbers(raw, res.get("evidence") or {}, show_tags=show_tags)
     except Exception as exc:               # a apresentação nunca derruba a resposta — mas NÃO finge que conferiu
+        # TIL-AI-092: falha FECHADA — as frases com número saem e o aviso fica visível no próprio texto
+        from src.guard.final_check import FAIL_NOTICE, _strip_numeric
+
         res["guard_status"] = "falhou"
         res["guard_erro"] = f"{type(exc).__name__}: {exc}"[:200]
+        res["report_raw"] = raw
+        res["report_markdown"] = (_strip_numeric(raw) + "\n\n" + FAIL_NOTICE).strip()
+        res["number_tags"] = {"exato": 0, "derivado": 0, "sem_origem": 0, "ocultadas": 0, "falhou": True}
         try:
             from pathlib import Path
 

@@ -188,6 +188,9 @@ def _answer(question: str, current_context, use_llm: bool):
     from src.guard.present import present
 
     present(res)                                        # confere os números; trechos sem origem saem do texto
+    # TIL-AI-091: a partir daqui qualquer motor pode trocar o texto; a conferência que vale é a do texto FINAL
+    # (src/guard/final_check.finalize, último passo antes da tela). Guarda quem escreveu o texto conferido acima.
+    engine_presented = res.get("engine_used")
     from src.intelligence import player_line as PL
 
     intro_teams = [meta.get("home_team_name") or "", meta.get("away_team_name") or ""]
@@ -300,10 +303,7 @@ def _answer(question: str, current_context, use_llm: bool):
             res["report_markdown"] = J.dedupe(res.get("report_markdown") or "", prev)   # sem blocos repetidos
         except Exception as exc:                           # noqa: BLE001
             res["lab_ai_error"] = f"{type(exc).__name__}: {exc}"
-    # rodada 27p: de onde vêm os números da resposta FINAL (o verificador confere a resposta do analista clássico;
-    # quando a IA do laboratório substitui o texto, os números saem direto dos dados do jogo pelo motor dela)
-    if "IA DO LABORATÓRIO" in str(res.get("engine_used", "")) and res.get("guard_status") != "falhou":
-        res["guard_status"] = "motor"
+    # TIL-AI-091: nenhum motor se dá selo sozinho — o estado da conferência sai de finalize(), no fim.
     # Tags HTML de subscrito não fazem parte do texto conversacional do assistente.
     res["report_markdown"] = _chat_text(res.get("report_markdown"))
     # rodada 27m: redação escolhida pelo NOSSO modelo de linguagem (mesmos números; varia cabeçalhos/conectores)
@@ -314,9 +314,14 @@ def _answer(question: str, current_context, use_llm: bool):
             v = VOICE.realize(res["report_markdown"])
             import re as _re
 
+            from src.guard.final_check import same_claims
+
+            # a redação nova só entra com os MESMOS números E cada número ligado à MESMA métrica (TIL-AI-091:
+            # trocar "18 passes" por "18 finalizações" mantém os algarismos, mas muda o fato)
             if sorted(_re.findall(r"\d+(?:[.,]\d+)?", v["texto"])) == sorted(_re.findall(r"\d+(?:[.,]\d+)?",
-                                                                                         res["report_markdown"])):
-                res["report_markdown"] = v["texto"]          # a redação nova só entra com os MESMOS números
+                                                                                         res["report_markdown"])) \
+                    and same_claims(res["report_markdown"], v["texto"]):
+                res["report_markdown"] = v["texto"]
             res["voz"] = {"trocas": v["trocas"], "nota_original": v["nota_original"], "nota_escolhida": v["nota_escolhida"]}
         except Exception:
             pass
@@ -334,6 +339,7 @@ def _answer(question: str, current_context, use_llm: bool):
                 st.session_state["brain_mem"] = m0
     except Exception:
         pass
+    _finalize_answer(res, meta, ctx, engine_presented)   # TIL-AI-091: ÚLTIMO passo que mexe no texto exibido
     try:                                                 # rodada 27p: comentário livre da IA generativa NEURAL
         from src.intelligence.lab_ai import neural_lm as NLM
 
@@ -341,6 +347,27 @@ def _answer(question: str, current_context, use_llm: bool):
     except Exception:
         res["comentario_gerado"] = None
     return res, loc, switched
+
+
+def _finalize_answer(res, meta, ctx, engine_presented) -> None:
+    """Confere o texto exatamente como vai para a tela. Se um motor do laboratório trocou o texto do analista, a
+    evidência inclui os dados do jogo que esse motor leu (mesmo objeto `Game` do cérebro)."""
+    from src.guard.final_check import finalize, game_evidence
+
+    engine_text = res.get("engine_used") != engine_presented
+    extra = None
+    if engine_text:
+        try:
+            from src.intelligence.lab_ai import brain as BRAIN
+            from src.ui.context import get_service
+            from src.ui.names import pt as _ptf
+
+            extra = game_evidence(BRAIN._game_memo(meta, ctx.df, ctx.bundle.boxscore, get_service().db, _ptf))
+        except Exception as exc:                          # noqa: BLE001 — sem os dados do jogo, confere só o que há
+            res["guard_extra_erro"] = f"{type(exc).__name__}: {exc}"[:200]
+    res["report_markdown"] = _chat_text(res.get("report_markdown"))   # a mesma limpeza da tela, ANTES de conferir
+    finalize(res, extra, engine_text=engine_text,
+             reason=f"texto final de {res.get('engine_used') or 'analista'}" if engine_text else "")
 
 
 def _mentioned(res) -> dict:
@@ -455,13 +482,10 @@ def render(current_context, match_bar) -> None:
         with st.chat_message("assistant", avatar="⚽"):
             st.markdown(_chat_text(h.get("a")))
             gs = h.get("guard")
-            if gs in ("falhou", "sem_evidencia"):       # rodada 27v: o selo só aparece quando é preciso desconfiar
-                st.caption({"conferido": "🔒 Números conferidos pelo verificador contra os dados da partida.",
-                            "motor": "📐 Números calculados direto dos dados do jogo.",
-                            "sem_evidencia": "ℹ️ Esta resposta não tem dados da partida por trás; números sem "
-                                             "origem foram retirados do texto.",
-                            "falhou": "⚠️ A conferência automática dos números falhou nesta resposta — confira os "
-                                      "números na página do jogo."}.get(gs, ""))
+            from src.guard.final_check import CAPTIONS as _GCAP
+
+            if gs in _GCAP:                             # o selo só aparece quando é preciso desconfiar (TIL-AI-092)
+                st.caption(_GCAP[gs])
             if h.get("gerado") and st.session_state.get("as_show_generated", False):
                 with st.expander("✍️ Texto livre escrito pela IA generativa (rede neural do laboratório)"):
                     st.markdown(h["gerado"])
@@ -499,5 +523,6 @@ def render(current_context, match_bar) -> None:
                     "match_id": int(st.session_state.get("match_id") or 0),
                     "learning_id": res.get("interaction_id"), "engine": res.get("engine_used"),
                     "intent": (res.get("scope") or {}).get("ask"), "brain": res.get("brain"),
-                    "guard": res.get("guard_status"), "gerado": res.get("comentario_gerado")})
+                    "guard": res.get("guard_status"), "guard_sha": res.get("report_final_sha"),
+                    "guard_motivo": res.get("guard_motivo"), "gerado": res.get("comentario_gerado")})
     st.rerun()

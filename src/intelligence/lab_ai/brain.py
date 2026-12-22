@@ -1271,9 +1271,19 @@ def h_neutralize(g: Game, q: str, team: str, memory) -> Optional[str]:
         return _f(d.get(k)) or 0
 
     if d:
-        nums.append(f"{fmt(n('minutes'), 0)} min · {fmt(n('totalGoals'), 0)} gol(s) · {fmt(n('totalShots'), 0)} finalizações "
-                    f"(xG {fmt(n('xg'))}) · {fmt(n('chances_created'), 0)} passes para finalização · "
-                    f"{fmt(n('dribbles_succeeded'), 0)} dribles certos · {fmt(n('touches'), 0)} toques")
+        # r28v: número que a fonte NÃO traz fica de fora (antes virava "xG 0" e "0 toques" — ausência ≠ zero)
+        def has(k):
+            return _f(d.get(k)) is not None
+
+        shots = f"{fmt(n('totalShots'), 0)} finalizações" + (f" (xG {fmt(n('xg'))})" if has("xg") else "")
+        parts = [f"{fmt(n('minutes'), 0)} min" if has("minutes") else "",
+                 f"{fmt(n('totalGoals'), 0)} gol(s)" if has("totalGoals") else "",
+                 shots if has("totalShots") else "",
+                 f"{fmt(n('chances_created'), 0)} passes para finalização" if has("chances_created") else "",
+                 f"{fmt(n('dribbles_succeeded'), 0)} dribles certos" if has("dribbles_succeeded") else "",
+                 f"{fmt(n('touches'), 0)} toques" if has("touches") else ""]
+        if any(parts):
+            nums.append(" · ".join(p for p in parts if p))
     ev = g.events
     if ev is not None and "player_name" in ev:
         me = ev[ev["player_name"] == name]
