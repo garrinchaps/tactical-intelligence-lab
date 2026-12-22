@@ -1,5 +1,8 @@
 # Rodada 28s — visita o site a cada 6 h para ele não "dormir" (o plano grátis do Streamlit desliga o app depois de
 # horas sem visita; acordar + preparar a base levava minutos). Só abre a tela de entrada: não entra, não lê dados.
+# Rodada 28v (TIL-OPS-088): também é o MONITOR — registra rota, hora, código HTTP, duração, o SHA publicado (SITE_VERSION
+# da branch `site`) e o estado (ok / senha do TIL / base em preparo / dormindo / login do Streamlit / erro), com resumo
+# no GITHUB_STEP_SUMMARY. Sem senha, sem cookie, sem texto da página.
 name: Site - manter acordado
 
 on:
@@ -27,7 +30,15 @@ jobs:
         run: |
           pip install playwright
           python -m playwright install --with-deps chromium
+      - name: Versão publicada (SITE_VERSION da branch site)
+        id: versao
+        run: |
+          if git fetch --depth=1 origin site 2>/dev/null; then
+            sha=$(git show FETCH_HEAD:SITE_VERSION 2>/dev/null | head -c 40 | tr -cd '0-9a-f')
+          fi
+          echo "sha=${sha:-}" >> "$GITHUB_OUTPUT"
       - name: Visitar o site
         env:
           TIL_SITE_URL: ${{ vars.TIL_SITE_URL || 'https://tactical-intelligence-lab.streamlit.app' }}
+          TIL_SITE_SHA: ${{ steps.versao.outputs.sha }}
         run: python scripts/manter_site_acordado.py
