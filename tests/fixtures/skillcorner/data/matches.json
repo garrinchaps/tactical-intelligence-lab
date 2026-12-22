@@ -1,0 +1,18 @@
+[
+ {
+  "id": 2017461,
+  "date_time": "2025-05-17T09:35:00Z",
+  "home_team": {
+   "id": 868,
+   "short_name": "Melbourne V FC"
+  },
+  "away_team": {
+   "id": 4177,
+   "short_name": "Auckland FC"
+  },
+  "status": "closed",
+  "competition_id": 61,
+  "season_id": 95,
+  "competition_edition_id": 870
+ }
+]

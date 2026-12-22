@@ -36,11 +36,15 @@ ela só garante que o uso continua pessoal.
 | Understat | uso pessoal | EXCLUDE | nunca |
 | football-data.co.uk | uso pessoal | EXCLUDE | nunca |
 | open-matchday | não declarada | EXCLUDE | nunca |
+| SkillCorner Open Data (rodada 29) | MIT (Copyright (c) 2020 SkillCorner) | ATTRIB | sim, com o crédito abaixo |
+| Metrica Sports sample-data (não integrada) | não declarada | HOLD | não |
+| OpenLigaDB (não integrada) | ODbL 1.0 | HOLD (fora da tabela) | não |
 
 Uma fonte nova ou desconhecida entra como **HOLD**: fica de fora até alguém conferir os termos.
 
 Crédito obrigatório do Wyscout: *Wyscout Public Dataset — Pappalardo et al., Scientific Data 6:236 (2019),
-CC BY 4.0.* Ele aparece em Bastidores › Sistema › Fontes e licenças e na API (`attribution`).
+CC BY 4.0.* Crédito da SkillCorner (MIT exige manter o aviso): *Tracking: SkillCorner Open Data
+(github.com/SkillCorner/opendata), MIT — Copyright (c) 2020 SkillCorner.* Os dois aparecem em Bastidores › Sistema › Fontes e licenças e na API (`attribution`).
 
 ## Onde cada regra está no código
 - API: `/matches` e `/sources` filtram no `WHERE` e `/ai/*` devolve 404 para jogo de fonte barrada.

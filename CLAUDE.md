@@ -80,7 +80,8 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 
 **Convenções:** níveis `EVENTS` / `BOXSCORE` / `RESULT` / `SIMULATED` / `UPLOAD`. Ids internos por faixa de fonte:
 statsbomb <10M · wyscout 10M · api_football 100M · football_data 300M · espn 500M · fdcouk 2B · openfootball 3B ·
-intl 4B · understat 6B · brasileirao 7B · open_matchday 8B · cbf 9B · openplay 11B. Mesma partida em fontes
+intl 4B · understat 6B · brasileirao 7B · open_matchday 8B · cbf 9B · openplay 11B · fotmob 12B · skillcorner 13B
+(tracking, rodada 29). Mesma partida em fontes
 diferentes = mesma data ±1 dia + mesmos times (`_same`, `consolidate.py`); divergências são registradas, nunca
 viram média. Coordenadas no padrão StatsBomb 120×80, ataque para a direita.
 
@@ -1795,6 +1796,20 @@ com 8 especialistas em paralelo + revisor crítico; tudo no ramo `claude/r28v-in
   endereço responde 303 para o login do Streamlit = app PRIVADO na conta do Streamlit (decisão do dono, não defeito).
 - Não atacados nesta rodada: ACCESS-087, ARCH-118, QA-120/121/122, UX-084/115/116/117; parciais: GUARD-093 (de quem é o
   número), AI-094 (fatos do cérebro), OPS-110 (checkpoint), ID-100 (núcleo de nome no Scout), 047b.
+
+Rodada 29 (22/12/2026, 1.373 testes verdes; ramo `claude/r29-fontes` do Agente 06, SEM merge) — fontes, matriz de cobertura e tracking (relatório docs/r29/fontes.md):
+- ✅ `src/data_hub/coverage_matrix.py`: Fonte × País × Competição × Temporada × Tipo (resultados, escalações, eventos,
+  individuais, coletivas, tracking, físico; mercado e contratos pelo lake do Transfermarkt), completo ≥ 90% / parcial com
+  % / ausente, um GROUP BY com EXISTS por índice (300 mil jogos em ~6 s, guardado por versão). Jogo só com placar conta só
+  em Resultados. Aba "🗺️ Matriz de cobertura" em Dados & Fontes (filtros país/competição/fonte, legenda), monta só aberta.
+- ✅ `src/data_hub/provenance.py`: classes oficial/licenciado/público/estimado/inferido/simulado/ausente/desatualizado
+  (license_policy + registry.official + SIMULATED + método gravado + freshness); legenda no mapa de chutes e nos números
+  por jogador.
+- ✅ `src/data_hub/source_registry.py` + `docs/TIL_DATA_SOURCE_REGISTRY.md`: registro completo por fonte.
+- ✅ SkillCorner Open Data (MIT, ATTRIB): `src/data_hub/sources/skillcorner.py`, `--only skillcorner` ou
+  `python -m src.data_hub.sources.skillcorner --limite 10` (~90 MB por jogo, apagado depois): placar, escalação, minutos,
+  físico CALCULADO do tracking (distância, alta intensidade, sprints, velocidade máx. — estimativa), posse pelos quadros,
+  tabelas `match_tracking` e `match_tracking_frames` (1 quadro/s, metros). Metrica = HOLD (sem licença declarada).
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
