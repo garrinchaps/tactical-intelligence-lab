@@ -51,8 +51,10 @@ class NumberClassifier:
         for f in facts:
             by_parent.setdefault(f.parent, []).append(f.value)
             by_leaf.setdefault(f.leaf, []).append(f.value)
-        groups = [np.unique(np.array(v)) for v in by_parent.values() if 2 <= len(v) <= 80]
-        groups += [np.unique(np.array(v)) for v in by_leaf.values() if 2 <= len(v) <= 4]
+        # sem np.unique: dois fatos IGUAIS (3 gols de cada lado) são dois fatos — 3 + 3 = 6 gols tem de ser derivável;
+        # a diagonal (o mesmo fato duas vezes) continua proibida em classify()
+        groups = [np.sort(np.array(v, dtype=float)) for v in by_parent.values() if 2 <= len(v) <= 80]
+        groups += [np.sort(np.array(v, dtype=float)) for v in by_leaf.values() if 2 <= len(v) <= 4]
         return groups
 
     @staticmethod

@@ -127,6 +127,10 @@ def render(ctx: MatchContext) -> None:
 
             present(res)                                # confere os números; trechos sem origem saem do texto
             st.markdown(res["report_markdown"])
+            from src.guard.final_check import CAPTIONS as _GCAP
+
+            if res.get("guard_status") in _GCAP:        # TIL-AI-092: falha/sem evidência têm selo visível
+                st.caption(_GCAP[res["guard_status"]])
             if res.get("llm_error"):
                 st.warning(f"O Gemini não respondeu ({res['llm_error']}). O texto acima veio do redator local, "
                            "com os mesmos dados.")

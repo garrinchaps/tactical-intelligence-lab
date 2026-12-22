@@ -86,6 +86,10 @@ jobs:
       - name: Compile and build web application
         run: npm run build
 
+      - name: Web tests (Vitest + Testing Library)
+        # TIL-REACT-108: validação de JSON, paginação, estados de erro/timeout e indicador de saúde; bloqueia o build.
+        run: npm test
+
       - name: Dependency audit (report only)
         # a Mesa pediu o resultado do npm audit; aqui o registro é acessível. Só informa (não bloqueia o build).
         run: npm audit --audit-level=high || echo "::warning::npm audit encontrou vulnerabilidades (ver log acima)"

@@ -44,7 +44,10 @@ def render_accounts() -> None:
         act = b.radio("Ação", ["Bloquear", "Liberar / reativar", "Apagar"], horizontal=True)
         if st.form_submit_button("Aplicar", type="primary"):
             if act == "Apagar":
-                A.delete(who)
+                msg = A.delete(who)
             else:
-                A.set_status(who, "bloqueada" if act == "Bloquear" else "ativa")
-            st.rerun()
+                msg = A.set_status(who, "bloqueada" if act == "Bloquear" else "ativa")
+            if msg:                                       # rodada 28v: a conta do dono não é bloqueada nem apagada
+                st.error(msg)
+            else:
+                st.rerun()

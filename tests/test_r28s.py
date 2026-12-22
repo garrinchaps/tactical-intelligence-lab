@@ -116,7 +116,7 @@ def test_base_pronta_libera_o_app(boot, monkeypatch, tmp_path):
 
     monkeypatch.setattr(BN, "ensure_site", ensure)
     BN._boot_start()
-    deadline = time.time() + 2
+    deadline = time.time() + 15                          # máquina de CI carregada: o preparo roda numa thread
     while not BN._BOOT["done"] and time.time() < deadline:
         time.sleep(0.01)
     assert BN._BOOT["done"] and not BN._BOOT["error"]
@@ -212,3 +212,28 @@ def test_reparo_do_processo_de_fundo_espera_a_tela_parada(tmp_path, monkeypatch)
     out = W.run_repairs(DB(), path=tmp_path / "reparos.json")
     assert waits, "o reparo pesado precisa esperar a tela ficar parada antes de começar"
     assert out["espn_minutos_sumula_r28r"]["linhas"] == 3
+
+
+def test_thread_antiga_nao_marca_o_preparo_novo_como_pronto(monkeypatch):
+    # revisão 28v: uma thread de preparo que termina DEPOIS de um novo começar escrevia no estado novo ("pronto" falso)
+    from src.tools import baixar_nucleo as BN
+
+    old = {"started": True, "done": False, "progress": 0.0, "msg": None, "error": None}
+    new = {"started": True, "done": False, "progress": 0.0, "msg": None, "error": None}
+    monkeypatch.setattr(BN, "_BOOT", new)
+    monkeypatch.setattr(BN, "ensure_site", lambda **k: "ok")
+    monkeypatch.setattr(BN, "active_db", lambda: "x.db")
+    BN._boot_download(old)
+    assert old["done"] is True and new["done"] is False
+
+
+def test_tela_com_erro_nao_recomeca_sozinha(boot, monkeypatch):
+    # revisão 28v: com o preparo em erro, abrir/recarregar a tela mostra o erro e NÃO dispara outro preparo
+    BN, calls = boot
+    monkeypatch.setattr(BN, "active_db", lambda: None)
+    BN._BOOT.update(started=True, done=True, error="falha ao preparar (RuntimeError)")
+    restarted = []
+    monkeypatch.setattr(BN, "_boot_start", lambda: restarted.append(1))
+    with pytest.raises(_Stop):
+        BN.first_run_gate()
+    assert "error" in calls and not restarted

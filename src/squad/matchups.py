@@ -49,8 +49,8 @@ DIMENSIONS = [
      "buscar {att} pelo alto: bola longa e cruzamento na direção de {deff}"),
     ("faltas", "Faltas perigosas", "fouled_p90", "fouls_p90", True,
      "provocar {deff} com {att} em velocidade: falta perto da área vira bola parada"),
-    ("duelo", "Duelo físico no chão", "duel_pct", "duel_pct", False,
-     "jogar no corpo a corpo: {att} ganha duelos e {deff} perde"),
+    ("duelo", "Duelo no chão", "gd_pct", "gd_pct", False,
+     "bola nos pés de {att} contra {deff}: {att} ganha disputas no chão e {deff} perde"),
     ("presenca", "Ataque à área", "tob_p90", "int_p90", False,
      "{att} vive dentro da área e {deff} intercepta pouco: atacar o espaço nas costas dele"),
     ("pressao", "Pressão na saída de bola", "rec_p90", "disp_p90", True,
@@ -69,11 +69,12 @@ TEAM_PAIRS = [  # (coluna a favor, coluna contra do rival, título, como explora
     ("crosses_total", "c_crosses_total", "Jogo pelos lados com cruzamento",
      "abrir o campo e cruzar: eles costumam sofrer muitos cruzamentos"),
     ("touches_opp_box", "c_touches_opp_box", "Presença na área",
-     "encher a área: eles deixam o rival tocar muito dentro da própria área"),
+     "ocupar a área em alturas diferentes (1º poste, centro, 2º poste e rebote) sem tirar a cobertura atrás: eles deixam "
+     "o rival tocar muito dentro da própria área"),
     ("big_chances", "c_big_chances", "Chances claras",
      "atacar o espaço com passes de ruptura: eles cedem grandes chances com frequência"),
     ("shots_outside_box", "c_shots_outside_box", "Chute de fora",
-     "finalizar de média distância: eles deixam chutar de fora"),
+     "finalizar de média distância como opção, com o receptor livre e de frente — eles costumam deixar chutar de fora"),
     ("pct_bolas_longas", "c_xg", "Jogo direto",
      "bola longa nas costas: eles cedem muito xG e nós jogamos direto"),
 ]
@@ -99,14 +100,29 @@ def _per90(df: pd.DataFrame) -> pd.DataFrame:
         d["lb_pct"] = (100 * d["lb"] / d["lb_t"].replace(0, np.nan)).where(d["lb_t"] >= 10)
     tot = d["duel_w"] + d["duel_l"]
     d["duel_pct"] = (100 * d["duel_w"] / tot.replace(0, np.nan)).where(tot >= 10)
+    return _ground(d)
+
+
+def _ground(d: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 28v (TIL-VULN-094): duelo NO CHÃO só com o número de duelo no chão da fonte (≥ 10 disputas). O
+    'duel_pct' junta chão e alto e nunca vira "no chão"."""
+    if "gd_w" in d and "gd_t" in d and "gd_pct" not in d:
+        t = pd.to_numeric(d["gd_t"], errors="coerce")
+        d["gd_pct"] = (100 * pd.to_numeric(d["gd_w"], errors="coerce") / t.replace(0, np.nan)).where(t >= 10)
     return d
+
+
+# o duelo sem o número do chão: a mesma ideia, dita como disputa em geral (chão e alto somados)
+DUEL_TOTAL = ("Duelos (chão e alto somados)", "duel_pct", "duel_pct",
+              "disputas contra {deff}: {att} ganha mais duelos e {deff} perde mais — o número junta chão e alto; ver no "
+              "vídeo em qual tipo antes de escolher a jogada")
 
 
 def reference(db, force: bool = False) -> pd.DataFrame:
     """Régua dos jogadores (últimos 365 dias, ≥ 450 min): números somados no SQLite (json_extract), em disco por 24 h."""
     if not force and REF_PATH.exists() and time.time() - REF_PATH.stat().st_mtime < REF_MAX_AGE_S:
         try:
-            return pd.read_parquet(REF_PATH)
+            return _ground(pd.read_parquet(REF_PATH))
         except Exception:
             pass
     q = f"""SELECT p.player_name, p.team_name, SUM(p.minutes) AS mins, COUNT(*) AS jogos, {_sum_sql()}
@@ -234,6 +250,9 @@ def duel_findings(my_xi, rv_xi, my_stats, rv_stats, ref, me: str, rival: str, at
                 for did, title, am, dm, bad_high, how in DIMENSIONS:
                     pa = _pct(ref, am, ra.get(am))
                     pdv = _pct(ref, dm, rd.get(dm))
+                    if did == "duelo" and (pa is None or pdv is None):      # sem o número do chão: total, dito como total
+                        title, am, dm, how = DUEL_TOTAL
+                        pa, pdv = _pct(ref, am, ra.get(am)), _pct(ref, dm, rd.get(dm))
                     if pa is None or pdv is None:
                         continue
                     d_good = 100 - pdv if bad_high else pdv        # quão BOM o defensor é nisso (0–100)
@@ -286,11 +305,12 @@ def _fmt(metric: str, v) -> str:
     if v is None or pd.isna(v):
         return "—"
     names = {"drb_p90": "dribles certos por 90", "drb_past_p90": "vezes driblado por 90", "aer_pct": "% de duelos aéreos ganhos",
-             "fouled_p90": "faltas sofridas por 90", "fouls_p90": "faltas cometidas por 90", "duel_pct": "% de duelos ganhos",
+             "fouled_p90": "faltas sofridas por 90", "fouls_p90": "faltas cometidas por 90",
+             "duel_pct": "% de duelos ganhos (chão e alto somados)",
              "tob_p90": "toques na área rival por 90", "int_p90": "interceptações por 90",
              # rodada 22: todos os números que aparecem nos cartões têm nome de futebol (antes saía "rec_p90")
              "rec_p90": "recuperações de bola por 90", "disp_p90": "vezes que perdeu a bola por 90",
-             "drb_pct": "% de dribles certos", "crs_p90": "cruzamentos certos por 90", "crs_t_p90": "cruzamentos tentados por 90",
+             "drb_pct": "% de dribles certos", "gd_pct": "% de duelos no chão ganhos", "crs_p90": "cruzamentos certos por 90", "crs_t_p90": "cruzamentos tentados por 90",
              "crs_pct": "% de cruzamentos certos", "cc_p90": "chances criadas por 90", "xg_p90": "xG por 90",
              "xa_p90": "xA por 90", "def_p90": "ações defensivas por 90", "tkl_p90": "desarmes por 90",
              "off_p90": "impedimentos por 90", "lb_p90": "bolas longas certas por 90", "lb_t_p90": "bolas longas tentadas por 90",
@@ -329,9 +349,10 @@ def style_findings(db, my_names: Sequence[str], rv_names: Sequence[str], me: str
         if p_me >= 65 and p_rv >= 65:
             level = "escancarado" if p_me >= 80 and p_rv >= 80 else "claro"
             out.append({"tipo": "estilo", "titulo": title, "nivel": level,
-                        "evidencia": (f"{me}: acima do normal em {p_me:.0f}% dos últimos {len(mine)} jogos "
-                                      f"(média {mine.mean():.1f}) · {rival} cede acima do normal em {p_rv:.0f}% dos últimos "
-                                      f"{len(theirs)} jogos (média {theirs.mean():.1f})"),
+                        "evidencia": (f"{me}: ficou acima do normal em {p_me:.0f}% dos últimos {len(mine)} jogos "
+                                      f"(média {mine.mean():.1f} por jogo) · {rival} cedeu acima do normal em {p_rv:.0f}% "
+                                      f"dos últimos {len(theirs)} jogos (média {theirs.mean():.1f} por jogo). A % é de "
+                                      f"JOGOS acima do normal, não de chutes/lances"),
                         "acao": "FORÇAR: " + how, "base": f"normal = mediana de {len(rs_f)} atuações nas mesmas competições"})
         # o contrário: o rival é forte nisso e nós cedemos (onde EVITAR)
         their_f = pd.to_numeric(vr.get(f"f_{fcol}"), errors="coerce").dropna()
@@ -342,7 +363,7 @@ def style_findings(db, my_names: Sequence[str], rv_names: Sequence[str], me: str
             if q_rv >= 65 and q_me >= 65:
                 out.append({"tipo": "estilo_contra", "titulo": title, "nivel": "escancarado" if min(q_rv, q_me) >= 80 else "claro",
                             "evidencia": (f"{rival}: acima do normal em {q_rv:.0f}% dos jogos · {me} cede acima do normal em "
-                                          f"{q_me:.0f}% dos jogos"),
+                                          f"{q_me:.0f}% dos jogos (% de jogos acima do normal, não de lances)"),
                             "acao": f"EVITAR: não dar a {rival} o jogo de {title.lower()} — é a força deles e o nosso ponto fraco",
                             "base": f"normal = mediana de {len(rs_f)} atuações nas mesmas competições"})
     out.sort(key=lambda x: (x["nivel"] != "escancarado", x["tipo"] != "estilo"))
@@ -471,39 +492,73 @@ GOAL_SITUATIONS = {"FastBreak": "contra-ataque", "FromCorner": "escanteio", "Set
 _GOAL_BASE: dict = {}
 
 
-def _goal_base(db, conn) -> pd.DataFrame:
+def _goal_base(db, conn) -> Dict[str, Any]:
     """Rodada 27r — tipos de gol da base inteira (lia TODOS os gols do banco a cada pré-jogo: era uma das consultas
-    lentas do painel). Memorizado por revisão do catálogo, em memória e em disco."""
+    lentas do painel). Memorizado por revisão do catálogo, em memória e em disco. Rodada 28v (TIL-MODEL-098): também o
+    DENOMINADOR — chutes e xG por situação por time-jogo na base (uma consulta agregada), para dizer se o rival cede
+    MAIS chances numa situação, e não só que os gols dele vieram de lá."""
     try:
         ver = str(db.catalog_version())
     except Exception:                                       # noqa: BLE001
         ver = "?"
-    if _GOAL_BASE.get("v") == ver:
-        return _GOAL_BASE["df"]
+    if _GOAL_BASE.get("v") == ver and "chances" in _GOAL_BASE:
+        return _GOAL_BASE
     from pathlib import Path
 
-    path = Path("data/processed/goal_base.pkl")
+    path = Path("data/processed/goal_base_v2.pkl")
     try:
         cached = pd.read_pickle(path)
-        if isinstance(cached, dict) and cached.get("v") == ver:
+        if isinstance(cached, dict) and cached.get("v") == ver and "chances" in cached:
+            _GOAL_BASE.clear()
             _GOAL_BASE.update(cached)
-            return cached["df"]
+            return _GOAL_BASE
     except Exception:                                       # noqa: BLE001
         pass
     df = pd.read_sql_query("SELECT situation, shot_type FROM match_shots WHERE outcome = 'Goal' "
                            "AND COALESCE(own_goal, 0) = 0", conn)
-    _GOAL_BASE.update(v=ver, df=df)
+    ch = pd.read_sql_query("SELECT situation, COUNT(*) AS chutes, SUM(xg) AS xg, COUNT(xg) AS com_xg FROM match_shots "
+                           "GROUP BY situation", conn)
+    tg = conn.execute("SELECT COUNT(*) FROM (SELECT DISTINCT match_id, team_name FROM match_shots)").fetchone()[0]
+    _GOAL_BASE.clear()
+    _GOAL_BASE.update(v=ver, df=df, chances=ch, time_jogos=int(tg or 0))
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        pd.to_pickle({"v": ver, "df": df}, path)
+        pd.to_pickle(dict(_GOAL_BASE), path)
     except Exception:                                       # noqa: BLE001
         pass
-    return df
+    return _GOAL_BASE
+
+
+SITUATION_MIN_SHOTS = 6     # chutes cedidos na situação para falar em fragilidade (não só composição dos gols)
+
+
+def situation_rates(conceded: pd.DataFrame, n_games: int, vals: Sequence[str], col: str,
+                    base: Dict[str, Any]) -> Dict[str, Any]:
+    """Chutes e xG cedidos por jogo numa situação × o normal por time-jogo da base. Só para a coluna 'situation'
+    (cabeceio não tem denominador agregado: fica descritivo)."""
+    if col != "situation" or not n_games:
+        return {}
+    part = conceded[conceded["situation"].isin(vals)]
+    ch = base.get("chances")
+    tg = base.get("time_jogos") or 0
+    if ch is None or ch.empty or not tg:
+        return {}
+    b = ch[ch["situation"].isin(vals)]
+    out = {"chutes": int(len(part)), "chutes_jogo": len(part) / n_games, "base_chutes_jogo": float(b["chutes"].sum()) / tg}
+    x = pd.to_numeric(part.get("xg"), errors="coerce")
+    if x.notna().any() and float(b["com_xg"].sum()) > 0:
+        out["xg_jogo"] = float(x.sum()) / n_games
+        out["base_xg_jogo"] = float(b["xg"].sum()) / tg
+    return out
 
 
 def shot_findings(db, my_names: Sequence[str], rv_names: Sequence[str], me: str, rival: str, n: int = 20) -> Dict[str, List]:
-    """Como os gols aconteceram (mapa de chutes da FotMob): de onde o rival sofre e de onde ele marca, contra o normal
-    da base inteira. Ex.: '40% dos gols que eles sofreram foram de contra-ataque (normal: 12%)'."""
+    """Como os gols aconteceram (mapa de chutes): de onde o rival sofre e de onde ele marca, contra o normal da base.
+
+    Rodada 28v (TIL-MODEL-098): '40% dos gols sofridos foram de contra-ataque' é COMPOSIÇÃO dos gols, não prova de
+    fragilidade (poucos gols, e não diz quantas chances houve). Só vira leitura de fragilidade ('claro') quando os
+    CHUTES e o xG cedidos por jogo naquela situação também ficam acima do normal da base, com amostra mínima. Sem
+    isso o cartão é descritivo ('indício') e diz por quê."""
     out = {"forcar": [], "proteger": []}
     rv = [x for x in rv_names if x]
     if not rv:
@@ -518,42 +573,63 @@ def shot_findings(db, my_names: Sequence[str], rv_names: Sequence[str], me: str,
             if len(ids) < 6:
                 return out
             iph = ",".join("?" * len(ids))
-            g = pd.read_sql_query(f"SELECT match_id, team_name, situation, shot_type FROM match_shots WHERE outcome = 'Goal' "
-                                  f"AND COALESCE(own_goal, 0) = 0 AND match_id IN ({iph})", conn, params=ids)
+            shots = pd.read_sql_query(f"SELECT match_id, team_name, situation, shot_type, xg, outcome, own_goal FROM "
+                                      f"match_shots WHERE match_id IN ({iph})", conn, params=ids)
             base = _goal_base(db, conn)
     except Exception:
         return out
-    if g.empty or len(base) < 100:
+    goals = shots[(shots["outcome"] == "Goal") & (pd.to_numeric(shots["own_goal"], errors="coerce").fillna(0) == 0)]
+    gb = base.get("df") if isinstance(base, dict) else None
+    if goals.empty or gb is None or len(gb) < 100:
         return out
-    mine = g["team_name"].isin(rv)
-    conceded, scored = g[~mine], g[mine]
+    mine = goals["team_name"].isin(rv)
+    conceded, scored = goals[~mine], goals[mine]
+    shots_conceded = shots[~shots["team_name"].isin(rv)]
 
     def share(df, col, vals):
         return float(df[col].isin(vals).mean()) if len(df) else 0.0
 
     checks = [("FastBreak", ["FastBreak"], "situation", "Transição rápida",
-               "atacar rápido depois de recuperar — eles demoram a recompor"),
+               "atacar rápido depois de recuperar"),
               ("bola parada", ["FromCorner", "SetPiece", "FreeKick", "ThrowInSetPiece"], "situation", "Bola parada",
-               "buscar escanteios e faltas laterais: é por aí que eles mais sofrem"),
+               "buscar escanteios e faltas laterais"),
               ("cabeça", ["Header"], "shot_type", "Jogo aéreo na área",
-               "cruzar e atacar a área pelo alto: muitos gols sofridos de cabeça")]
+               "cruzar e atacar a área pelo alto, com alvo que ganhe no alto")]
     for label, vals, col, title, how in checks:
         sc = share(conceded, col, vals)
-        sb = share(base, col, vals)
+        sb = share(gb, col, vals)
         if len(conceded) >= 6 and sc >= max(1.6 * sb, sb + .12):
-            out["forcar"].append({"tipo": "estilo", "dimensao": f"gols_sofridos_{label}", "titulo": title,
-                                  "nivel": "escancarado" if sc >= 2.2 * sb else "claro",
-                                  "evidencia": (f"{100 * sc:.0f}% dos {len(conceded)} gols que o {rival} sofreu nos últimos "
-                                                f"{len(ids)} jogos com mapa de chutes (normal da base: {100 * sb:.0f}%)"),
-                                  "acao": "FORÇAR: " + how, "base": "mapa de chutes da FotMob (gols contra, sem gol contra)"})
+            comp = (f"{100 * sc:.0f}% dos {len(conceded)} gols que o {rival} sofreu nos últimos {len(ids)} jogos com mapa "
+                    f"de chutes (normal da base: {100 * sb:.0f}%)")
+            rt = situation_rates(shots_conceded, len(ids), vals, col, base)
+            more_shots = bool(rt) and rt["chutes"] >= SITUATION_MIN_SHOTS and rt["chutes_jogo"] >= 1.3 * rt["base_chutes_jogo"]
+            more_xg = "xg_jogo" in rt and rt["xg_jogo"] >= 1.3 * rt["base_xg_jogo"]
+            if rt:
+                comp += (f" · chances cedidas nessa situação: {rt['chutes_jogo']:.1f} chutes por jogo (normal "
+                         f"{rt['base_chutes_jogo']:.1f})"
+                         + (f", xG {rt['xg_jogo']:.2f} por jogo (normal {rt['base_xg_jogo']:.2f})" if "xg_jogo" in rt else
+                            ", xG não medido"))
+            proven = more_shots and ("xg_jogo" not in rt or more_xg)
+            out["forcar"].append({
+                "tipo": "estilo", "dimensao": f"gols_sofridos_{label}",
+                "titulo": (title if proven else f"Gols sofridos: composição ({title.lower()})"),
+                "nivel": ("claro" if proven else "indicio"),
+                "evidencia": comp,
+                "acao": ("FORÇAR: " + how + " — eles cedem mais chances assim do que o normal" if proven else
+                         "OBSERVAR: muitos dos gols sofridos vieram daí, mas sem mais chances cedidas nessa situação do "
+                         "que o normal (ou sem amostra) isso descreve os gols, não prova fragilidade"),
+                "base": ("mapa de chutes (gols sem gol contra; chances = chutes e xG cedidos por jogo na situação)"
+                         if rt else "mapa de chutes (gols sem gol contra) — composição dos gols, sem denominador de chances"),
+                "composicao": not proven})
         ss = share(scored, col, vals)
         if len(scored) >= 6 and ss >= max(1.6 * sb, sb + .12):
-            out["proteger"].append({"tipo": "estilo_contra", "dimensao": f"gols_feitos_{label}", "titulo": title,
-                                    "nivel": "claro",
+            out["proteger"].append({"tipo": "estilo_contra", "dimensao": f"gols_feitos_{label}",
+                                    "titulo": f"Gols deles: composição ({title.lower()})", "nivel": "indicio",
                                     "evidencia": (f"{100 * ss:.0f}% dos {len(scored)} gols do {rival} nos últimos "
                                                   f"{len(ids)} jogos (normal: {100 * sb:.0f}%)"),
-                                    "acao": f"EVITAR: é a arma deles — {title.lower()} pede atenção redobrada",
-                                    "base": "mapa de chutes da FotMob"})
+                                    "acao": f"ATENÇÃO: boa parte dos gols deles sai de {title.lower()} — conferir no vídeo",
+                                    "base": "mapa de chutes — composição dos gols, não volume de chances",
+                                    "composicao": True})
     return out
 
 
@@ -674,6 +750,7 @@ def analyze(db, me: str, rival: str, my_names, rv_names, my_xi, rv_xi, formation
     force, protect = merge_same_defender(force), merge_same_defender(protect)
     combos = combo_findings(my_xi, rv_xi, ms, rs, ref, me, rival)
     shots = shot_findings(db, my_names, rv_names, me, rival)
+    shots["forcar"].sort(key=lambda x: bool(x.get("composicao")))     # rodada 28v: composição dos gols vai por último
     # rodada 21: mistura os tipos — combinações e "de onde saem os gols" entram entre os duelos
     force = _diverse(sorted(force, key=lambda x: (x["nivel"] != "escancarado", -x.get("score", 0)))
                      [:2] + team_force[:2] + combos["forcar"] + shots["forcar"] + force[2:] + team_force[2:])

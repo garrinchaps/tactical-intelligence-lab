@@ -154,10 +154,13 @@ _BOOT: dict = {"started": False, "done": False, "progress": 0.0, "msg": None, "e
 _BOOT_LOCK = __import__("threading").Lock()
 
 
-def _boot_download() -> None:
+def _boot_download(state: Optional[dict] = None) -> None:
     """Rodada 28s: o download da base roda numa THREAD do servidor, não dentro da tela de quem chegou primeiro.
     Antes: recarregar a página no meio interrompia o download (recomeçava do zero) e a 2ª aba encontrava a trava,
-    seguia SEM base e marcava o site como pronto — o app ficava vazio até o servidor reiniciar."""
+    seguia SEM base e marcava o site como pronto — o app ficava vazio até o servidor reiniciar.
+    Revisão 28v: a thread escreve só no estado com que nasceu (`state`) — uma thread antiga que termina depois de um
+    novo preparo não marca o novo como pronto."""
+    _BOOT = state if state is not None else globals()["_BOOT"]   # noqa: N806 — mesmo nome, estado desta execução
     try:
         for _ in range(3):                             # trava de outro preparo (refresher): espera e tenta de novo
             msg = ensure_site(progress=lambda f: _BOOT.__setitem__("progress", float(f)), force_check=True)
@@ -168,7 +171,15 @@ def _boot_download() -> None:
         else:
             _BOOT["error"] = "a base não ficou pronta (outro preparo em andamento ou download incompleto)"
     except Exception as exc:                           # noqa: BLE001 — a tela mostra e oferece tentar de novo
-        _BOOT["error"] = f"{type(exc).__name__}: {exc}"
+        # rodada 28v (TIL-OPS-088): o visitante vê só o tipo do erro e um CÓDIGO de incidente; a mensagem completa
+        # (que pode ter caminho local ou endereço) vai só para o registro do servidor, com o mesmo código.
+        inc = __import__("uuid").uuid4().hex[:8]
+        _BOOT["error"] = f"falha ao preparar ({type(exc).__name__})"
+        _BOOT["incident"] = inc
+        try:                                       # o registro vem antes de "pronto" (finally): a tela e o log batem
+            boot_log(f"falha no preparo da base [incidente {inc}]: {type(exc).__name__}: {exc}")
+        except Exception:                          # noqa: BLE001 — registro nunca derruba o preparo
+            pass
     finally:
         _BOOT["done"] = True
 
@@ -179,10 +190,25 @@ def _boot_start() -> None:
             return
         if _BOOT["started"] and _BOOT["done"] and not _BOOT["error"]:
             return
-        _BOOT.update(started=True, done=False, progress=0.0, msg=None, error=None)
+        _BOOT.update(started=True, done=False, progress=0.0, msg=None, error=None, incident=None)
         import threading
 
-        threading.Thread(target=_boot_download, name="til-site-base", daemon=True).start()
+        threading.Thread(target=_boot_download, args=(_BOOT,), name="til-site-base", daemon=True).start()
+
+
+# rodada 28v (TIL-OPS-088): rótulos FIXOS dos estados da base — o monitor do site (scripts/manter_site_acordado.py)
+# reconhece a tela por eles, e o visitante nunca vê uma página quebrada sem explicação.
+BASE_PREPARING = "⏳ Base em preparação"
+BASE_UNAVAILABLE = "⚠️ Base indisponível no momento"
+
+
+def boot_error_text() -> str:
+    """Texto da tela quando o preparo falhou: estado claro, tipo do erro e código do incidente (o mesmo do registro
+    do servidor). Sem caminho, endereço ou segredo."""
+    inc = _BOOT.get("incident")
+    tail = f" Código do incidente: {inc} (o mesmo aparece no registro do servidor)." if inc else ""
+    return (f"{BASE_UNAVAILABLE}: não consegui preparar a base do laboratório — {_BOOT.get('error') or 'motivo desconhecido'}."
+            f"{tail} Tente de novo em alguns minutos.")
 
 
 def first_run_gate() -> None:
@@ -209,7 +235,8 @@ def first_run_gate() -> None:
             return
         if not _BOOT["started"]:
             boot_log("abrindo o site (sem base: baixando em segundo plano)")
-        _boot_start()
+        if not (_BOOT["done"] and _BOOT["error"]):    # revisão 28v: com erro, mostra o erro; só o botão tenta de novo
+            _boot_start()                              # (antes recomeçava sozinho a cada recarga e o erro sumia)
         if _BOOT["done"] and active_db() is not None:
             boot_promote()                             # já foi promovida pela thread; só aponta o banco
             boot_log(f"base pronta ({_BOOT.get('msg') or 'baixada'})")
@@ -217,13 +244,13 @@ def first_run_gate() -> None:
             start_refresher()
             st.rerun()
         if _BOOT["done"] and _BOOT["error"]:
-            st.error(f"Não consegui preparar a base do laboratório: {_BOOT['error']}")
+            st.error(boot_error_text())
             if st.button("Tentar de novo", key="til_boot_retry"):
                 _boot_start()
                 st.rerun()
             st.stop()
-        st.info("Preparando a base de dados do laboratório (só na primeira abertura do servidor, 1–3 min). "
-                "Pode deixar esta aba aberta — recarregar ou abrir outra aba não atrapalha.")
+        st.info(f"{BASE_PREPARING}: preparando a base de dados do laboratório (só na primeira abertura do servidor, "
+                "1–3 min). Pode deixar esta aba aberta — recarregar ou abrir outra aba não atrapalha.")
         st.progress(min(1.0, max(0.0, float(_BOOT.get("progress") or 0.0))))
         time.sleep(1.5)
         st.rerun()
@@ -232,7 +259,7 @@ def first_run_gate() -> None:
         return
     import streamlit as st
 
-    st.info("Preparando a base de dados do laboratório (só na primeira abertura do servidor)…")
+    st.info(f"{BASE_PREPARING}: preparando a base de dados do laboratório (só na primeira abertura do servidor)…")
     bar = st.progress(0.0)
     msg = ensure_database(progress=lambda f: bar.progress(min(1.0, f)))
     if msg:
@@ -664,8 +691,8 @@ def start_refresher() -> None:
 
 
 def prefetch() -> None:
-    """Rodada 28s: começa a baixar a base assim que o servidor acorda (antes do login). Só baixa para o servidor —
-    nada é mostrado a quem não entrou; quem entra encontra a base pronta ou quase."""
+    """Rodada 28s: começa a baixar a base na thread do servidor. Rodada 28u (TIL-SEC-044, PR #44): só é chamada DEPOIS
+    da senha — visita sem login (nem o robô que mantém o site acordado) não dispara download nem preparo da base."""
     try:
         if site_repo() and not _GATE.get("done") and active_db() is None:
             _boot_start()

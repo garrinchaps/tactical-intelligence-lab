@@ -99,6 +99,23 @@ def _derived(d: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
+def _age_reliable(d: pd.DataFrame, i, limit: float) -> bool:
+    """Rodada 28v (TIL-SCOUT-097): idade CONHECIDA (não estimada pela categoria de base) e ≤ `limit`."""
+    age = pd.to_numeric(d.at[i, "idade"], errors="coerce") if "idade" in d else np.nan
+    if pd.isna(age) or age > limit:
+        return False
+    est = d.at[i, "idade_estimada"] if "idade_estimada" in d else None
+    return not (isinstance(est, str) and est.strip()) and est is not True
+
+
+def _order(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Sinais de CONTAGEM (seleção de base) primeiro, por número de jogos; depois os percentis medidos, do maior."""
+    def key(x):
+        p = x.get("percentil")
+        return (0, -(x.get("contagem") or 0)) if p is None else (1, -float(p))
+    return sorted(items, key=key)
+
+
 def add_traits(universe: pd.DataFrame) -> pd.DataFrame:
     """Coluna `caracteristicas` (lista de dicts com nome, emoji, porquê, percentil) e `caracteristicas_top` (até 3)."""
     if universe is None or universe.empty:
@@ -147,11 +164,11 @@ def add_traits(universe: pd.DataFrame) -> pd.DataFrame:
                                         + ", ".join(LABELS.get(m, m) for m, _ in hits)})
         prec = pd.to_numeric(d.at[i, "precocidade"], errors="coerce") if "precocidade" in d else np.nan
         age = pd.to_numeric(d.at[i, "idade"], errors="coerce") if "idade" in d else np.nan
-        if pd.notna(prec) and pd.notna(age) and age <= 21 and prec >= 85:
+        if pd.notna(prec) and _age_reliable(d, i, 21) and prec >= 85:
             found.append({"nome": "Grande promessa", "emoji": "🌱", "percentil": round(prec),
                           "porque": f"valor de mercado e minutos de profissional acima de {prec:.0f}% de quem tem a "
                                     f"mesma idade ({age:.0f} anos)"})
-        found.sort(key=lambda x: -x["percentil"])
+        found = _order(found)
         out.append(found)
     # jovens com pouca minutagem também podem ser promessa (não exigem os 600 min das outras características)
     res = universe.copy()
@@ -160,6 +177,8 @@ def add_traits(universe: pd.DataFrame) -> pd.DataFrame:
         prec = pd.to_numeric(d["precocidade"], errors="coerce")
         age = pd.to_numeric(d["idade"], errors="coerce")
         for i in d.index[(~ok) & age.le(21) & prec.ge(85)]:
+            if not _age_reliable(d, i, 21):
+                continue
             res.at[i, "caracteristicas"] = [{"nome": "Grande promessa", "emoji": "🌱", "percentil": round(prec[i]),
                                              "porque": f"valor de mercado e minutos acima de {prec[i]:.0f}% de quem tem "
                                                        f"a mesma idade ({age[i]:.0f} anos)"}]
@@ -167,16 +186,20 @@ def add_traits(universe: pd.DataFrame) -> pd.DataFrame:
     if "selecao_base_jogos" in res:
         caps = pd.to_numeric(res["selecao_base_jogos"], errors="coerce")
         comps = res.get("selecao_base_comp", pd.Series("", index=res.index)).fillna("").astype(str)
+        # rodada 28v (TIL-SCOUT-097): é CONTAGEM de jogos, não percentil (não há população de comparação). O item leva
+        # "contagem" e percentil vazio; "Grande promessa" pela base só com idade CONHECIDA (não estimada) ≤ 21.
         for i in res.index[caps.fillna(0) >= 1]:
             n = int(caps[i])
-            item = {"nome": "Seleção de base", "emoji": "🏅", "percentil": min(99, 88 + n),
-                    "porque": f"{n} jogo{'s' if n > 1 else ''} por seleção de base ({comps[i] or 'competições de base'})"}
+            item = {"nome": "Seleção de base", "emoji": "🏅", "percentil": None, "contagem": n, "tipo": "contagem",
+                    "porque": f"{n} jogo{'s' if n > 1 else ''} por seleção de base ({comps[i] or 'competições de base'})"
+                              " — contagem de jogos, não é percentil"}
             cur = [x for x in (res.at[i, "caracteristicas"] or []) if x.get("nome") != "Seleção de base"]
-            age_i = pd.to_numeric(res.at[i, "idade"], errors="coerce") if "idade" in res else np.nan
-            if n >= 3 and (pd.isna(age_i) or age_i <= 21) and not any(x.get("nome") == "Grande promessa" for x in cur):
-                cur.append({"nome": "Grande promessa", "emoji": "🌱", "percentil": min(99, 85 + n),
-                            "porque": f"titular frequente da seleção de base ({n} jogos)"})
-            res.at[i, "caracteristicas"] = sorted(cur + [item], key=lambda x: -x["percentil"])
+            if n >= 3 and _age_reliable(res, i, 21) and not any(x.get("nome") == "Grande promessa" for x in cur):
+                cur.append({"nome": "Grande promessa", "emoji": "🌱", "percentil": None, "contagem": n,
+                            "tipo": "contagem",
+                            "porque": f"{n} jogos por seleção de base com {res.at[i, 'idade']:.0f} anos "
+                                      "(sinal descritivo, não é percentil)"})
+            res.at[i, "caracteristicas"] = _order(cur + [item])
     res["caracteristicas_top"] = res["caracteristicas"].map(
         lambda xs: " · ".join(f"{x['emoji']} {x['nome']}" for x in (xs or [])[:3]))
     return res

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Optional
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -27,6 +29,112 @@ def _fmt(n) -> str:
     return f"{int(n):,}".replace(",", ".")
 
 
+LICENSE_COMBINED = ("fontes combinadas — cada fonte tem a sua licença: matriz por fonte na tabela “Fontes e proveniência” "
+                    "abaixo, em Bastidores › Sistema › 📜 Fontes e licenças e em docs/LICENCAS.md")
+
+
+def unique_fixtures(cat: pd.DataFrame) -> Optional[int]:
+    """Rodada 28v (TIL-DATA-081): partidas ÚNICAS do catálogo — a mesma partida gravada por várias fontes conta 1 vez.
+    Regra = o 1º critério do `search_all.one_per_game` (a busca): os dois times pelo nome canônico (núcleo + tradução
+    das seleções) e data a até 1 dia da primeira gravação do grupo. Sem os critérios por nome parecido e por placar da
+    busca (lentos demais para 400 mil linhas), então é um LIMITE SUPERIOR: o número real pode ser um pouco menor.
+    Linha sem data válida não é juntada com nenhuma outra."""
+    if cat is None or cat.empty:
+        return 0
+    if not {"home_team_name", "away_team_name", "match_date"} <= set(cat.columns):
+        return None                                   # sem as colunas não dá para juntar: lacuna, não um número
+    from src.ui.pages.search_all import _team_canon
+
+    canon = _team_canon()
+    names = pd.unique(pd.concat([cat["home_team_name"], cat["away_team_name"]]).astype(str))
+    cmap = {n: canon(n) for n in names}
+    h = cat["home_team_name"].astype(str).map(cmap)
+    a = cat["away_team_name"].astype(str).map(cmap)
+    pair = [f"{x}|{y}" if x <= y else f"{y}|{x}" for x, y in zip(h, a)]
+    day = pd.to_datetime(cat["match_date"].astype(str).str[:10], errors="coerce")
+    d = pd.DataFrame({"p": pair, "d": day}).sort_values(["p", "d"], na_position="last")
+    n, last_p, start = 0, None, None
+    for p_, d_ in zip(d["p"].to_numpy(), d["d"].to_numpy()):
+        if pd.isna(d_):
+            n += 1
+            last_p, start = p_, None
+            continue
+        if p_ != last_p or start is None or (d_ - start) > np.timedelta64(1, "D"):
+            n += 1
+            start = d_
+        last_p = p_
+    return n
+
+
+def _max_date(series: Optional[pd.Series], fmt: str) -> Optional[str]:
+    """Maior data válida (pd.to_datetime com errors="coerce": texto quebrado vira vazio, nunca uma data inventada)."""
+    if series is None or len(series) == 0:
+        return None
+    d = pd.to_datetime(series.astype(str).str.strip(), errors="coerce", utc=True, format="mixed")
+    d = d.dropna()
+    return d.max().strftime(fmt) if not d.empty else None
+
+
+def overview_kpis(cat: pd.DataFrame, with_events: int, unique: Optional[int] = None, backend: Optional[str] = None,
+                  calculated_at: Optional[str] = None) -> list:
+    """Rodada 28u (TIL-DATA-037): cada número do topo de Dados & Fontes tem o SEU registro de proveniência — antes os
+    cinco cartões mostravam o mesmo registro (valor = total do catálogo). O cartão composto "boxscore / placar" virou
+    dois. Devolve [(rótulo, valor mostrado, ProvenanceRecord)].
+
+    Rodada 28v (TIL-DATA-080/081): registros × partidas únicas separados; "nível EVENTS" é o que a FONTE publica, não
+    lances gravados (cartão próprio); licença = fontes combinadas com a matriz por fonte; três datas diferentes — a
+    do jogo mais recente, a da última gravação real no banco (`last_synced`, vai no campo de ingestão do registro) e a
+    hora do cálculo (só no método). `unique` None = calculado aqui por `unique_fixtures`."""
+    by = cat["data_level"].value_counts() if not cat.empty else pd.Series(dtype=int)
+    src = f"banco SQLite local ({backend or 'database/tactical_lab.db'})"
+    conn, lic = "MatchDatabase", LICENSE_COMBINED
+    n_ev, n_box, n_res = int(by.get(DataLevel.EVENTS, 0)), int(by.get(DataLevel.BOXSCORE, 0)), int(by.get(DataLevel.RESULT, 0))
+    last = _max_date(cat["match_date"] if "match_date" in cat else None, "%Y-%m-%d")
+    ingest = _max_date(cat["last_synced"] if "last_synced" in cat else None, "%Y-%m-%d %H:%M UTC")
+    calc = calculated_at or pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%M UTC")
+    n_unique = unique_fixtures(cat) if unique is None else int(unique)
+    shown_unique = "—" if n_unique is None else _fmt(n_unique)
+
+    def rec(key, label, value, method, inputs):
+        r = ProvenanceRecord(key, label, value, src, conn, lic, "DERIVED", f"{method} · calculado em {calc}",
+                             inputs=inputs)
+        r.ingestion_timestamp = (f"última gravação no banco {ingest}" if ingest
+                                 else "desconhecida (catálogo sem data de gravação)")
+        return r
+    return [
+        ("registros no catálogo", _fmt(len(cat)), rec("db_partidas", "Registros no catálogo", int(len(cat)),
+         "contagem de linhas da tabela matches (todas as fontes e níveis, inclusive só placar) — a mesma partida "
+         "gravada por duas fontes conta 2 vezes", ["matches"])),
+        ("partidas únicas (estimativa)", shown_unique, rec("db_partidas_unicas", "Partidas únicas (limite superior)",
+         n_unique, "registros de fontes diferentes com os mesmos dois times (nome canônico) e data a até 1 dia "
+         "contam 1 vez — regra principal da busca (one_per_game), sem o nome parecido e o placar: o número real pode "
+         "ser um pouco menor", ["matches.home_team_name", "matches.away_team_name", "matches.match_date"])),
+        ("fonte publica lances (nível EVENTS)", _fmt(n_ev), rec("db_eventos_nivel", "Registros no nível EVENTS", n_ev,
+         "registros do catálogo com data_level = EVENTS: a FONTE publica lances para a partida — não quer dizer que os "
+         "lances já estejam gravados (ver o cartão ao lado)", ["matches.data_level"])),
+        ("partidas com lances gravados", _fmt(with_events), rec("db_eventos_baixados", "Partidas com lances gravados",
+         int(with_events), "COUNT(DISTINCT match_id) na tabela events (lances já gravados no banco)", ["events.match_id"])),
+        ("com estatísticas (boxscore)", _fmt(n_box), rec("db_boxscore", "Registros no nível BOXSCORE", n_box,
+         "registros do catálogo com data_level = BOXSCORE (estatísticas do jogo, sem lances)", ["matches.data_level"])),
+        ("só placar", _fmt(n_res), rec("db_placar", "Registros no nível RESULT", n_res,
+         "registros do catálogo com data_level = RESULT (só o placar)", ["matches.data_level"])),
+        ("jogo mais recente", last or "—", rec("db_ultimo_jogo", "Data do jogo mais recente", last,
+         "maior match_date válida do catálogo (pd.to_datetime, texto inválido descartado) — data do JOGO, não da "
+         "gravação", ["matches.match_date"])),
+        ("última gravação no banco", ingest or "—", rec("db_ultima_ingestao", "Última gravação real no banco", ingest,
+         "maior last_synced do catálogo: quando uma partida foi gravada/atualizada pela última vez (não é a hora "
+         "deste cálculo nem a data do jogo)", ["matches.last_synced"])),
+    ]
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def _unique_cached(version: str, n_rows: int) -> int:
+    """Partidas únicas do catálogo inteiro, recalculadas só quando o catálogo muda."""
+    from src.ui.context import cached_catalog
+
+    return unique_fixtures(cached_catalog(include_score_only=True))
+
+
 def _overview(reg: ProvenanceRegistry) -> None:
     svc = get_service()
     from src.ui.context import cached_catalog
@@ -34,21 +142,22 @@ def _overview(reg: ProvenanceRegistry) -> None:
     cat = cached_catalog(include_score_only=True)       # aqui a base inteira, inclusive só placar
     with svc.db.connect() as conn:
         with_events = conn.execute("SELECT COUNT(DISTINCT match_id) FROM events").fetchone()[0]
-    by = cat["data_level"].value_counts() if not cat.empty else pd.Series(dtype=int)
-    p = reg.register(ProvenanceRecord("db", "Base local", len(cat), "banco SQLite local (database/tactical_lab.db)",
-                                      "MatchDatabase", "conforme cada fonte", "DERIVED", "contagem de linhas do catálogo"))
-    c = st.columns(5)
-    with c[0]:
-        kpi("partidas no catálogo", _fmt(len(cat)), p)
-    with c[1]:
-        kpi("com eventos oficiais", _fmt(by.get(DataLevel.EVENTS, 0)), p)
-    with c[2]:
-        kpi("eventos já baixados (partidas)", _fmt(with_events), p)
-    with c[3]:
-        kpi("boxscore / placar", f"{_fmt(by.get(DataLevel.BOXSCORE, 0))} / {_fmt(by.get(DataLevel.RESULT, 0))}", p)
-    with c[4]:
-        dates = cat["match_date"][cat["match_date"].astype(str).str.len() >= 8] if not cat.empty else pd.Series(dtype=str)
-        kpi("jogo mais recente", str(dates.max()) if not dates.empty else "—", p)
+    calc = pd.Timestamp.now(tz="UTC")
+    kpis = overview_kpis(cat, with_events, unique=_unique_cached(svc.db.stable_version(), len(cat)),
+                         backend=Path(str(getattr(svc.db, "db_path", "") or "")).name or None,
+                         calculated_at=calc.strftime("%Y-%m-%d %H:%M UTC"))
+    c = st.columns(4) + st.columns(4)
+    for col, (label, shown, rec) in zip(c, kpis):
+        with col:
+            kpi(label, shown, reg.register(rec))
+    try:
+        from src.ui.brt import to_brt
+
+        calc_txt = to_brt(calc.strftime("%Y-%m-%d %H:%M:%S"))
+    except Exception:
+        calc_txt = calc.strftime("%d/%m/%Y %H:%M UTC")
+    st.caption(f"Números calculados agora ({calc_txt}). “Registros” conta cada gravação de cada fonte; “partidas únicas” "
+               "junta a mesma partida vinda de fontes diferentes. Licença: " + LICENSE_COMBINED + ".")
     if len(cat) < 500:
         note("Base pequena", "Clique em “Sincronizar agora” para trazer o catálogo completo do StatsBomb e da Wyscout.")
 

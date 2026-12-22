@@ -86,6 +86,12 @@ def sync_url(page: Any) -> None:
         qp = st.query_params
         path = getattr(page, "url_path", "") or ""
         kind_of_page = next((k for k, p in _PAGES.items() if getattr(p, "url_path", None) == path), None)
+        try:                                             # rodada 28v: troca de tela (telemetria desligada por padrão)
+            from src.ui import telemetry
+
+            telemetry.route_viewed(kind_of_page or path or "inicio")
+        except Exception:
+            pass
         url = {k: qp.get(k) for k in qp.keys()}
         if kind_of_page and url and not url.get("v"):
             # rodada 28q: link colado à mão (/jogo?match_id=…, /time?name=…) sem o "v" abria a tela vazia

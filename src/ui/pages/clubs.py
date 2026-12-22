@@ -222,6 +222,34 @@ def upcoming(names) -> pd.DataFrame:
         return pd.DataFrame()
 
 
+def fixtures_brt(fx: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 28u (TIL-FUT-050): calendário da ESPN/FotMob (gravado em UTC) em horário de Brasília."""
+    from src.ui.brt import to_brt
+
+    if fx is None or fx.empty:
+        return pd.DataFrame()
+    return pd.DataFrame({"data e hora (Brasília)": [to_brt(k) for k in fx["kickoff"]],
+                         "mandante": fx["home"].astype(str).values, "visitante": fx["away"].astype(str).values,
+                         "competição": fx["competition"].astype(str).values if "competition" in fx else ""})
+
+
+def upcoming_brt(names):
+    """Próximos jogos com o fuso dito: primeiro o calendário em UTC (ESPN/FotMob → Brasília); sem ele, a agenda do
+    open-matchday, cujo fuso a fonte não informa (junta várias origens) — mostrado como a fonte publica."""
+    try:
+        from src.squad.matchday import next_fixtures
+        from src.ui.context import get_service
+
+        fx = fixtures_brt(next_fixtures(get_service().db, list(names)))
+    except Exception:                                   # noqa: BLE001
+        fx = pd.DataFrame()
+    if not fx.empty:
+        return fx, "Calendário ESPN/FotMob: a fonte grava em UTC; aqui em horário de Brasília (UTC−3)."
+    om = upcoming(names)
+    return om, ("Agenda do open-matchday: horário como a fonte publica — o fuso NÃO é informado (a agenda junta "
+                "várias origens), então confira antes de usar.")
+
+
 @st.cache_data(show_spinner=False, ttl=3600, max_entries=32)
 def _roster_cached(names: tuple) -> pd.DataFrame:
     from src.squad.matchday import fotmob_roster
@@ -323,10 +351,10 @@ def render(_ctx=None) -> None:
          "barra": 100 * ev_n / jg if jg else None},
     ], cols=5)
 
-    nxt = upcoming(names)
+    nxt, tz_note = upcoming_brt(names)
     if not nxt.empty:
         st.markdown("##### 📅 Próximos jogos")
-        st.caption("Agenda do open-matchday (horário de início em CET-1, como a fonte publica).")
+        st.caption(tz_note)
         comparison_table(nxt.head(5))
     tP, t1, tR, t0, tI, t2, t3 = st.tabs(["🏠 Painel", "🗓️ Jogos", "📋 Relatório do olheiro", "🧬 Estilo e tendências",
                                           "🧭 Identidade tática", "💶 Elenco e valores", "📈 Temporada (xG)"],

@@ -40,7 +40,8 @@ ATT_TRAITS = {
 DEF_FLAWS = {
     "drb_past_p90": (True, "é driblado com frequência"),
     "aer_pct": (False, "perde pelo alto"),
-    "duel_pct": (False, "perde duelos no chão"),
+    "gd_pct": (False, "perde duelos no chão"),
+    "duel_pct": (False, "perde muitas disputas (chão e alto somados)"),   # rodada 28v (TIL-VULN-094): total ≠ chão
     "int_p90": (False, "intercepta pouco (deixa o passe entrar)"),
     "disp_p90": (True, "perde a bola quando pressionado"),
     "fouls_p90": (True, "faz muitas faltas"),
@@ -85,8 +86,10 @@ def _flaws(row: Optional[Dict[str, Any]], ref: pd.DataFrame, skip: str = "") -> 
         return []
     out = []
     for col, (bad_high, text) in DEF_FLAWS.items():
-        if col == skip:
+        if col == skip or (skip in ("gd_pct", "duel_pct") and col in ("gd_pct", "duel_pct")):
             continue
+        if col == "duel_pct" and _pct(ref, "gd_pct", row.get("gd_pct")) is not None:
+            continue                                     # com o número do chão, o total não repete a mesma fraqueza
         p = _pct(ref, col, row.get(col))
         if p is None:
             continue
@@ -159,7 +162,7 @@ def individualize(item: Dict[str, Any], att_xi: List[Dict[str, Any]], att_row: O
         return item
     dim_col = {"drible": "drb_p90", "aereo": "aer_pct", "faltas": "fouled_p90", "duelo": "duel_pct",
                "presenca": "tob_p90", "pressao": "rec_p90"}.get(str(item.get("dimensao")), "")
-    def_col = {"drible": "drb_past_p90", "aereo": "aer_pct", "faltas": "fouls_p90", "duelo": "duel_pct",
+    def_col = {"drible": "drb_past_p90", "aereo": "aer_pct", "faltas": "fouls_p90", "duelo": "gd_pct",
                "presenca": "int_p90", "pressao": "disp_p90"}.get(str(item.get("dimensao")), "")
     side, lane = SIDE.get(str(item.get("papel_defensor") or "").upper(), ("central", "meio"))
     strengths = _profile(att_row, ref, dim_col)

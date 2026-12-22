@@ -43,20 +43,32 @@ METRICS = [
 ]
 
 
-def _team_avgs(db, competitions: Sequence[str], limit: int = 3000) -> pd.DataFrame:
-    """Média por TIME (a favor e contra) nas mesmas competições — base da colocação."""
+def _team_avgs(db, competitions: Sequence[str], limit: int = 3000, date_from: Optional[str] = None,
+               date_to: Optional[str] = None) -> pd.DataFrame:
+    """Média por TIME (a favor e contra) nas mesmas competições — base da colocação. Rodada 28v (TIL-DATA-097): pode
+    ser limitada à janela de datas do recorte do time; a janela usada fica em `.attrs['janela']`."""
     from src.analytics import team_history as TH
 
     if not competitions:
         return pd.DataFrame()
     ph = ",".join("?" * len(competitions))
+    when, extra = "", []
+    if date_from:
+        when += " AND match_date >= ?"
+        extra.append(str(date_from))
+    if date_to:
+        when += " AND match_date <= ?"
+        extra.append(str(date_to) + " 23:59")
     with db.connect() as conn:
         s = pd.read_sql_query(
             f"SELECT s.match_id, s.team_name, s.stat_key, s.value FROM match_team_stats s WHERE s.match_id IN ("
-            f"SELECT match_id FROM matches WHERE competition_name IN ({ph}) ORDER BY match_date DESC LIMIT {int(limit)}) "
-            f"AND s.stat_key IN ({','.join('?' * len(TH.KEYS))})", conn, params=list(competitions) + TH.KEYS)
-    if s.empty:
-        return pd.DataFrame()
+            f"SELECT match_id FROM matches WHERE competition_name IN ({ph}){when} ORDER BY match_date DESC LIMIT {int(limit)}) "
+            f"AND s.stat_key IN ({','.join('?' * len(TH.KEYS))})", conn, params=list(competitions) + extra + TH.KEYS)
+        if s.empty:
+            return pd.DataFrame()
+        ids = s["match_id"].unique().tolist()
+        dts = pd.read_sql_query(f"SELECT match_date, season_name FROM matches WHERE match_id IN ({','.join('?' * len(ids))})",
+                                conn, params=[int(i) for i in ids])
     s["value"] = pd.to_numeric(s["value"], errors="coerce")
     w = s.pivot_table(index=["match_id", "team_name"], columns="stat_key", values="value", aggfunc="first").reset_index()
     opp = w.rename(columns={"team_name": "opp"}).add_prefix("c_").rename(columns={"c_match_id": "match_id", "c_opp": "opp"})
@@ -65,10 +77,22 @@ def _team_avgs(db, competitions: Sequence[str], limit: int = 3000) -> pd.DataFra
     g = j.groupby("team_name")
     avg = g.mean(numeric_only=True)
     avg["jogos"] = g.size()
-    return avg[avg["jogos"] >= 3].drop(columns=["match_id"], errors="ignore")
+    out = avg[avg["jogos"] >= 3].drop(columns=["match_id"], errors="ignore")
+    d = pd.to_datetime(dts["match_date"], errors="coerce").dropna()
+    out.attrs["janela"] = {"data_inicio": str(d.min().date()) if len(d) else None,
+                           "data_fim": str(d.max().date()) if len(d) else None,
+                           "temporadas": sorted({str(x) for x in dts["season_name"].dropna()}),
+                           "jogos": int(len(ids))}
+    return out
+
+
+REF_DAYS_BEFORE = 120   # a referência começa 120 dias antes do 1º jogo do recorte (comparável no tempo)
 
 
 def strengths_weaknesses(db, names: Sequence[str], n: int = 20, top: int = 3) -> Dict[str, Any]:
+    """Pontos fortes/fracos. Rodada 28v (TIL-DATA-097): a referência é a MEDIANA das médias por jogo dos OUTROS times
+    (o próprio time não entra — antes entrava duas vezes: a média dele na competição e o recorte), na mesma janela de
+    datas do recorte; o texto diz 'mediana', quantos times e de quando."""
     from src.analytics import team_history as TH
 
     m = TH._matches(db, list(names), n)
@@ -76,7 +100,14 @@ def strengths_weaknesses(db, names: Sequence[str], n: int = 20, top: int = 3) ->
     if v.empty:
         return {"fortes": [], "fracos": [], "jogos": 0}
     comps = v["competition_name"].dropna().value_counts().index[:3].tolist()
-    avgs = _team_avgs(db, comps)
+    dd = pd.to_datetime(m["match_date"], errors="coerce").dropna() if "match_date" in m else pd.Series(dtype="datetime64[ns]")
+    d0 = (dd.min() - pd.Timedelta(days=REF_DAYS_BEFORE)).strftime("%Y-%m-%d") if len(dd) else None
+    d1 = dd.max().strftime("%Y-%m-%d") if len(dd) else None
+    avgs = _team_avgs(db, comps, date_from=d0, date_to=d1)
+    janela = dict(getattr(avgs, "attrs", {}).get("janela") or {})
+    own = {str(x) for x in names}
+    if not avgs.empty:
+        avgs = avgs[~avgs.index.astype(str).isin(own)]
     mine = {c: float(pd.to_numeric(v[c], errors="coerce").mean()) for c, *_ in METRICS if c in v}
     out_s, out_w = [], []
     for col, hib, ic, title, good, bad in METRICS:
@@ -86,19 +117,24 @@ def strengths_weaknesses(db, names: Sequence[str], n: int = 20, top: int = 3) ->
         others = pd.to_numeric(avgs[col], errors="coerce").dropna()
         if len(others) < 6:
             continue
-        vals = list(others.values) + [x]
         rank = 1 + sum(1 for o in others.values if (o > x if hib else o < x))
         n_t = len(others) + 1
-        med = float(np.median(vals))
-        item = {"icone": ic, "titulo": title, "valor": round(x, 2), "media": round(med, 2), "posicao": rank, "de": n_t}
+        med = float(np.median(others.values))
+        item = {"icone": ic, "titulo": title, "valor": round(x, 2), "mediana": round(med, 2), "media": round(med, 2),
+                "referencia": "mediana", "n_times": int(len(others)), "posicao": rank, "de": n_t}
+        ref_txt = f"mediana dos outros {len(others)} times {med:.2f}"
         # rodada 23: entre os ~30% melhores/piores da competição (o FM sempre mostra alguns de cada lado)
         if rank <= max(2, round(n_t * .3)):
-            out_s.append({**item, "texto": f"{good}: {x:.2f} por jogo, {rank}º de {n_t} (média {med:.2f})", "forca": rank / n_t})
+            out_s.append({**item, "texto": f"{good}: {x:.2f} por jogo, {rank}º de {n_t} ({ref_txt})", "forca": rank / n_t})
         elif rank >= n_t - max(1, round(n_t * .3)) + 1:
-            out_w.append({**item, "texto": f"{bad}: {x:.2f} por jogo, {rank}º de {n_t} (média {med:.2f})", "forca": 1 - rank / n_t})
+            out_w.append({**item, "texto": f"{bad}: {x:.2f} por jogo, {rank}º de {n_t} ({ref_txt})", "forca": 1 - rank / n_t})
     out_s.sort(key=lambda d: d["forca"])
     out_w.sort(key=lambda d: d["forca"])
-    return {"fortes": out_s[:top], "fracos": out_w[:top], "jogos": int(len(v)), "competicoes": comps}
+    rec = {"jogos": int(len(v)), "data_inicio": str(dd.min().date()) if len(dd) else None,
+           "data_fim": str(dd.max().date()) if len(dd) else None}
+    return {"fortes": out_s[:top], "fracos": out_w[:top], "jogos": int(len(v)), "competicoes": comps,
+            "referencia": {"tipo": "mediana das médias por jogo dos outros times", "n_times": int(len(avgs)), **janela},
+            "recorte": rec}
 
 
 def season_start(season_name: Any, last_date: Any) -> Optional[str]:

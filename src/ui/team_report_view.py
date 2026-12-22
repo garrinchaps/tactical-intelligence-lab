@@ -99,6 +99,20 @@ def _league_of(names: Sequence[str]) -> str:
     return vc.index[0] if not vc.empty else ""
 
 
+def reference_note(fw: Dict[str, Any]) -> str:
+    """TIL-DATA-097: diz que a referência é MEDIANA, de quantos times, de quando — e de quando é o recorte do time."""
+    ref, rec = (fw or {}).get("referencia") or {}, (fw or {}).get("recorte") or {}
+    if not ref:
+        return ""
+    when = (f"de {ref['data_inicio']} a {ref['data_fim']}" if ref.get("data_inicio") else "datas não registradas")
+    seas = ref.get("temporadas") or []
+    comps = ", ".join((fw or {}).get("competicoes") or [])
+    return (f"Referência: mediana das médias por jogo de {ref.get('n_times', '?')} outros times ({comps}), {ref.get('jogos', '?')} "
+            f"jogos {when}" + (f", temporadas {', '.join(seas[:3])}" if seas else "") + ". Recorte do time: "
+            f"{rec.get('jogos', fw.get('jogos', '?'))} jogos"
+            + (f" de {rec['data_inicio']} a {rec['data_fim']}" if rec.get("data_inicio") else "") + ".")
+
+
 def render(team: str, names: Sequence[str], version: str, key: str, my_team: str = "", my_names: Sequence[str] = ()) -> None:
     from src.analytics import team_report as TR
     from src.scout import snapshot as S
@@ -114,6 +128,9 @@ def render(team: str, names: Sequence[str], version: str, key: str, my_team: str
         fm.panel("Relatório da equipe", fm.CYAN, f"últimos {fw.get('jogos', 0)} jogos com estatísticas")
         fm.icon_list([(x["icone"], f"{x['titulo']} — {x['texto']}") for x in fw.get("fortes") or []], "pro", "Pontos fortes")
         fm.icon_list([(x["icone"], f"{x['titulo']} — {x['texto']}") for x in fw.get("fracos") or []], "con", "Fraquezas")
+        ref_txt = reference_note(fw)
+        if ref_txt:
+            st.caption(ref_txt)
         fm.panel("Treinador", fm.BLUE)
         fm.rank_list([("🧑‍🏫", "Treinador", f"{co.get('treinador')}" + (f" · desde {co['desde']} ({co.get('jogos')} jogos)" if co.get("desde") else "")),
                       ("📐", "Formação preferida", co.get("formacao") or "—"),
@@ -169,8 +186,8 @@ def render(team: str, names: Sequence[str], version: str, key: str, my_team: str
             fm.facts_table(rows, my_team, team)
         except Exception:
             pass
-    st.caption("Pontos fortes/fraquezas = média por jogo contra os outros times das mesmas competições (só o que fica entre "
-               "os ~30% melhores/piores). Mentalidade pela posse e pressão pelo PPDA contra a média. Salário e capitão não "
+    st.caption("Pontos fortes/fraquezas = média por jogo do time no recorte contra a MEDIANA dos outros times das mesmas "
+               "competições, na mesma janela de datas (só o que fica entre os ~30% melhores/piores). Mentalidade pela posse e pressão pelo PPDA contra a média. Salário e capitão não "
                "aparecem porque nenhuma fonte aberta traz de forma confiável.")
 
 

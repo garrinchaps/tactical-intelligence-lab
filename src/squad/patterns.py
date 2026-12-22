@@ -160,7 +160,9 @@ def mechanisms(me: str, rival: str, mine: Dict[str, Any], theirs: Dict[str, Any]
             f"{an} pode pressionar a nossa saída curta — ter a saída longa pronta e não perder a bola perto da nossa área",
             ["Opção segura: goleiro ou zagueiro com a bola longa para o centroavante quando a pressão vier coordenada.",
              "Volante se oferece de frente entre os zagueiros (saída com 3) para ter sempre um passe livre.",
-             "Nunca o passe para dentro com o receptor de costas e marcado na nossa intermediária."])
+             "Nunca o passe para dentro com o receptor de costas e marcado na nossa intermediária.",
+             "Plano preventivo pelo estilo MÉDIO dos últimos jogos (bolas longas e PPDA aproximado): não diz se eles "
+             "pressionam sempre nem em que gatilho — conferir no vídeo."])
 
     # 5) segunda bola: o defensor joga muito longo → disputa e sobra
     ev, st = [], 0.0
@@ -191,9 +193,10 @@ def mechanisms(me: str, rival: str, mine: Dict[str, Any], theirs: Dict[str, Any]
         add("area", "Presença na área", ev, st,
             ("encher a área: é onde nós somos fortes e onde eles cedem" if attack else
              f"proteger a área: {an} vive dentro dela"),
-            ["Dois jogadores atacando a área em toda chegada pelo lado (primeiro e segundo poste).",
+            ["Ocupar a área em alturas diferentes: primeiro poste, centro e segundo poste, mais um no rebote.",
              "Passe rasteiro para dentro da área vale mais que o cruzamento alto contra zagueiros altos.",
-             "Rebote: um jogador sempre acompanha a finalização."])
+             "Risco: mais gente na área = menos gente atrás. Pelo menos um volante e dois defensores ficam atrás da "
+             "bola para o contra-ataque." if attack else "Rebote: um jogador sempre acompanha a finalização."])
 
     # 7) bola parada
     ev, st = [], 0.0
