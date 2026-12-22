@@ -235,7 +235,8 @@ def first_run_gate() -> None:
             return
         if not _BOOT["started"]:
             boot_log("abrindo o site (sem base: baixando em segundo plano)")
-        _boot_start()
+        if not (_BOOT["done"] and _BOOT["error"]):    # revisão 28v: com erro, mostra o erro; só o botão tenta de novo
+            _boot_start()                              # (antes recomeçava sozinho a cada recarga e o erro sumia)
         if _BOOT["done"] and active_db() is not None:
             boot_promote()                             # já foi promovida pela thread; só aponta o banco
             boot_log(f"base pronta ({_BOOT.get('msg') or 'baixada'})")

@@ -225,3 +225,15 @@ def test_thread_antiga_nao_marca_o_preparo_novo_como_pronto(monkeypatch):
     monkeypatch.setattr(BN, "active_db", lambda: "x.db")
     BN._boot_download(old)
     assert old["done"] is True and new["done"] is False
+
+
+def test_tela_com_erro_nao_recomeca_sozinha(boot, monkeypatch):
+    # revisão 28v: com o preparo em erro, abrir/recarregar a tela mostra o erro e NÃO dispara outro preparo
+    BN, calls = boot
+    monkeypatch.setattr(BN, "active_db", lambda: None)
+    BN._BOOT.update(started=True, done=True, error="falha ao preparar (RuntimeError)")
+    restarted = []
+    monkeypatch.setattr(BN, "_boot_start", lambda: restarted.append(1))
+    with pytest.raises(_Stop):
+        BN.first_run_gate()
+    assert "error" in calls and not restarted
