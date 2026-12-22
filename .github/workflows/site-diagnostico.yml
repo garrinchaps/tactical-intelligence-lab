@@ -1,5 +1,6 @@
 # Rodada 28l — reproduz o site (branch `site`, base real do dataset privado) e mede memória/erros tela a tela.
-# Só por disparo manual. Não publica nada; não envia artefatos (os dados do perfil privado não podem ficar públicos).
+# Só por disparo manual. Não publica nada; não envia artefatos dos dados privados. Única exceção (rodada 29):
+# vitrine=sim guarda o arquivo PÚBLICO da vitrine (só contagens + fontes abertas, já feito para ir ao repositório).
 name: Site - diagnóstico de memória (manual)
 
 on:
@@ -23,6 +24,10 @@ on:
         type: string
       validacao:
         description: "Backtest fora da amostra das notas na base real (sim/nao; só números agregados no resumo)"
+        default: "nao"
+        type: string
+      vitrine:
+        description: "Gera o arquivo público da vitrine (só contagens + fontes abertas) como artefato (sim/nao)"
         default: "nao"
         type: string
 
@@ -70,6 +75,18 @@ jobs:
         working-directory: app
         timeout-minutes: 40
         run: python ../tool/scripts/validacao_backtest.py
+      - name: Arquivo público da vitrine (rodada 29)
+        if: inputs.vitrine == 'sim'
+        working-directory: app
+        timeout-minutes: 30
+        run: python ../tool/scripts/vitrine_gerar.py
+      - name: Guardar o arquivo da vitrine
+        if: inputs.vitrine == 'sim'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitrine_publica
+          path: app/vitrine_publica.json
+          retention-days: 7
       - name: Memória de cada passo da preparação
         if: inputs.passos == 'sim'
         working-directory: app
