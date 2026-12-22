@@ -112,6 +112,12 @@ def error_state(title: str, exc: Exception, hint: str = "") -> None:
             fh.write(f"--- {title}\n" + "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-3000:] + "\n")
     except Exception:
         pass
+    try:                                                 # rodada 28v: só o nome da classe do erro (desligada por padrão)
+        from src.ui import telemetry
+
+        telemetry.client_error(exc)
+    except Exception:
+        pass
     empty_state(title, f"{type(exc).__name__}: {exc}{where}", icon="⚠️", hint=hint or
                 "O rastro completo foi salvo em data/erros_tela.log.", error=True)
 
