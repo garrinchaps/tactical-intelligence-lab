@@ -874,6 +874,7 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
     for i, x in enumerate(mu["forcar"][:6], 1):
         if x.get("defensor"):
             flags.setdefault(x["defensor"], i)
+    txt = None
     try:                                               # rodada 27o-b: o plano inteiro num texto só, em destaque
         from src.squad.game_plan import plan_text
         from src.scout import snapshot as _S
@@ -883,37 +884,11 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
             return r.get("pe") or r.get("pe_preferido")
 
         txt = plan_text(team, rival, mu, str(fm or ""), str(fr or ""), foot_of=_foot)
-        if txt:
-            st.markdown("#### 📝 Plano de jogo — leitura do cenário e o que fazer")
-            with st.container(border=True):
-                st.markdown(txt)
     except Exception as exc:                          # noqa: BLE001
         st.caption(f"Plano em texto indisponível ({type(exc).__name__}).")
-    pc, sc = st.columns([1.05, 1])
-    with pc:
-        st.markdown(MV.double_pitch(xm, xr, f"{team} ({fm})", f"{rival} ({fr})", flags), unsafe_allow_html=True)
-        st.caption("Número no círculo = qualidade (0–100, a mesma do Scout); “—” = sem avaliação no Scout (nenhum número é inventado). Anel laranja com número = defensor deles que a IA marcou "
-                   "como alvo (ver o confronto com o mesmo número ao lado). Passe o mouse para ver nome e posição.")
-    with sc:
-        st.markdown("#### ⚔️ Onde ganhar o jogo")
-        st.caption("Nossa qualidade contra o defeito deles, pelos últimos jogos: duelos 1×1, combinações (cruzamento + "
-                   "cabeceio, bola longa nas costas, pressão no pivô…) e de onde saem os gols deles. No máximo 2 dicas do "
-                   "mesmo tipo. 🔥 = escancarado (topo × fundo da base); ✅ = claro. " + mu.get("base", ""))
-        if not (mu["forcar"] or mu["estilo"]):
-            st.info("Nenhum confronto com vantagem clara nos números dos últimos jogos — veja 'Onde atacar' para as "
-                    "fragilidades gerais do rival.")
-        for i, x in enumerate(mu["forcar"][:6], 1):
-            st.markdown(MV.finding_card(i, x, "forcar"), unsafe_allow_html=True)
-            _brain_buttons("confrontos", x.get("dimensao", "duelo"), f"{w}_mu_{i}", x)
-        for x in mu["estilo"][:3]:
-            st.markdown(MV.finding_card("★", x, "estilo"), unsafe_allow_html=True)
-    if mu["proteger"] or mu["evitar"]:
-        st.markdown("#### 🛡️ Onde NÃO deixar o jogo ir (força deles × nosso ponto fraco)")
-        cols = st.columns(2)
-        for i, x in enumerate((mu["proteger"][:4] + mu["evitar"][:2]), 1):
-            with cols[(i - 1) % 2]:
-                st.markdown(MV.finding_card(i, x, "proteger" if x.get("tipo") == "duelo" else "evitar"),
-                            unsafe_allow_html=True)
+    # rodada 28v (TIL-UX-088): campo compacto + plano ao lado, cartões em grade de largura inteira (matchday_view)
+    MV.render_win_block(st, team, rival, xm, xr, fm, fr, flags, mu, txt,
+                        buttons=lambda i, x: _brain_buttons("confrontos", x.get("dimensao", "duelo"), f"{w}_mu_{i}", x))
     _structural_reading(team, rival, str(fm or ""), str(fr or ""))     # rodada 27m: desenho × desenho
     tabs = st.tabs(["🧭 Onde atacar", "👥 Escalações e porquês", "🔍 Leitura do rival", "🩹 Onde sofremos",
                     "✏️ Editar o campinho"] + (["📰 Notícias"] if pv.get("noticias") else []) + ["🧠 Modelo de jogo do rival",

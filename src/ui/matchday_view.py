@@ -13,7 +13,7 @@ import pandas as pd
 from typing import Any, Dict, List, Optional
 
 LEVEL = {"escancarado": ("#F59E0B", "🔥 ESCANCARADO"), "claro": ("#22D3EE", "✅ CLARO"),
-         "indicio": ("#94A3B8", "🔎 INDÍCIO (pouca amostra)")}
+         "indicio": ("#94A3B8", "🔎 INDÍCIO")}
 
 
 def hero(team: str, rival: str, when: str = "", comp: str = "", status: str = "", team_home: Optional[bool] = True) -> str:
@@ -123,8 +123,9 @@ def unified_quality(xi: List[Dict[str, Any]], team: str) -> List[Dict[str, Any]]
 
 
 def double_pitch(my_xi: List[Dict[str, Any]], rv_xi: List[Dict[str, Any]], team: str, rival: str,
-                 flags: Optional[Dict[str, int]] = None) -> str:
+                 flags: Optional[Dict[str, int]] = None, max_width: int = 640) -> str:
     """Campo em pé: nosso time na metade de baixo atacando para cima (azul); o rival na de cima (vermelho)."""
+    pad = 6 if max_width >= 560 else 12          # rodada 28v: no campo compacto o nome da ponta não é cortado
     flags = flags or {}
     my_xi, rv_xi = unified_quality(my_xi, team), unified_quality(rv_xi, rival)
     dots = []
@@ -132,17 +133,17 @@ def double_pitch(my_xi: List[Dict[str, Any]], rv_xi: List[Dict[str, Any]], team:
         if s.get("x") is None:
             continue
         top = 96 - float(s["x"]) / 120 * 46
-        left = 6 + float(s.get("y") or 40) / 80 * 88
+        left = pad + float(s.get("y") or 40) / 80 * (100 - 2 * pad)
         dots.append(_dot(s, top, left, "#2563EB", flags.get(str(s.get("jogador")))))
     for s in rv_xi or []:
         if s.get("x") is None:
             continue
         top = 4 + float(s["x"]) / 120 * 46
-        left = 94 - float(s.get("y") or 40) / 80 * 88
+        left = 100 - pad - float(s.get("y") or 40) / 80 * (100 - 2 * pad)
         dots.append(_dot(s, top, left, "#DC2626", flags.get(str(s.get("jogador")))))
     stripes = "repeating-linear-gradient(0deg,#0E3B26 0,#0E3B26 7%,#11472E 7%,#11472E 14%)"
     lines = ("position:absolute;border:2px solid rgba(255,255,255,.32)")
-    return (f'<div style="position:relative;width:100%;max-width:640px;margin:0 auto;aspect-ratio:68/105;background:{stripes};'
+    return (f'<div style="position:relative;width:100%;max-width:{int(max_width)}px;margin:0 auto;aspect-ratio:68/105;background:{stripes};'
             f'border:2px solid #4E7A63;border-radius:16px;overflow:hidden">'
             f'<div style="{lines};left:0;right:0;top:50%;border-width:2px 0 0 0"></div>'
             f'<div style="{lines};left:50%;top:50%;width:20%;aspect-ratio:1;border-radius:50%;transform:translate(-50%,-50%)"></div>'
@@ -155,6 +156,8 @@ def double_pitch(my_xi: List[Dict[str, Any]], rv_xi: List[Dict[str, Any]], team:
 
 def finding_card(i: int, f: Dict[str, Any], kind: str = "forcar") -> str:
     color, tag = LEVEL.get(f.get("nivel"), ("#22D3EE", f.get("nivel", "").upper()))
+    if f.get("nivel") == "indicio":                  # rodada 28v: diz POR QUE é só indício
+        tag += " (composição dos gols)" if f.get("composicao") else " (pouca amostra)" if f.get("amostra_pequena") else ""
     edge = {"forcar": "#22C55E", "proteger": "#EF4444", "estilo": "#22C55E", "evitar": "#EF4444"}.get(kind, color)
     from src.squad.game_plan import is_person   # rodada 28t (TIL-022): "nosso bloco" não é jogador
 
@@ -182,3 +185,78 @@ def finding_card(i: int, f: Dict[str, Any], kind: str = "forcar") -> str:
                f'{" · peso aprendido com seus 👍/👎: " + format(f["peso_aprendido"], ".2f") if f.get("peso_aprendido", 1) != 1 else ""}'
                f'</div>' if f.get("fuzzy") is not None else "")
             + f'<div style="font-size:.72rem;color:#7C8BA5;margin-top:3px">Base: {html.escape(f.get("base", ""))}</div></div>')
+
+
+def target_index(items: List[Dict[str, Any]], limit: int = 6) -> str:
+    """Resumo numerado dos confrontos (o número é o mesmo do anel no campo e do cartão abaixo)."""
+    li = []
+    for i, x in enumerate(items[:limit], 1):
+        color, tag = LEVEL.get(x.get("nivel"), ("#22D3EE", str(x.get("nivel") or "").upper()))
+        who = " × ".join(t for t in (str(x.get("atacante") or ""), str(x.get("defensor") or "")) if t.strip())
+        li.append(f'<div style="display:flex;gap:8px;align-items:baseline;padding:4px 0;border-bottom:1px solid #1E2A44">'
+                  f'<span style="background:#F59E0B;color:#06101F;border-radius:50%;min-width:20px;text-align:center;'
+                  f'font-size:.75rem;font-weight:800">{i}</span><span style="flex:1;color:#F5F7FB;font-size:.88rem">'
+                  f'{html.escape(str(x.get("titulo") or ""))}{" — " + html.escape(who) if who else ""}</span>'
+                  f'<span style="font-size:.7rem;color:{color};font-weight:800">{html.escape(tag)}</span></div>')
+    return "".join(li)
+
+
+def grid_rows(n: int, per_row: int = 3) -> List[List[int]]:
+    """Índices dos cartões em linhas de `per_row` (TIL-UX-088): cada linha é uma fila de colunas do Streamlit, que no
+    celular empilham em uma coluna. A altura de uma linha é a do maior cartão dela — o vazio fica limitado à linha."""
+    per_row = max(1, int(per_row))
+    return [list(range(i, min(n, i + per_row))) for i in range(0, max(0, int(n)), per_row)]
+
+
+def per_row_for(n: int) -> int:
+    """1 cartão ocupa a largura; 2 e 4 em duas colunas; 3, 5, 6+ em três."""
+    return 1 if n <= 1 else 2 if n in (2, 4) else 3
+
+
+def render_win_block(st, team: str, rival: str, xm, xr, fm: str, fr: str, flags: Dict[str, int], mu: Dict[str, Any],
+                     plan_md: Optional[str] = None, buttons=None, key: str = "") -> None:
+    """TIL-UX-088 — 'Onde ganhar o jogo' sem buraco: 1ª faixa = campo COMPACTO + plano/resumo ao lado (alturas parecidas);
+    depois os cartões em grade de largura inteira (1–3 por linha conforme a quantidade); 'Onde NÃO deixar o jogo ir'
+    no mesmo molde. `buttons(i, item)` desenha os 👍/👎 de cada cartão (vem da página)."""
+    pc, sc = st.columns([1, 1.3])
+    with pc:
+        st.markdown(double_pitch(xm, xr, f"{team} ({fm})", f"{rival} ({fr})", flags, max_width=380), unsafe_allow_html=True)
+        st.caption("Número no círculo = qualidade (0–100, a mesma do Scout); “—” = sem avaliação no Scout (nenhum número é "
+                   "inventado). Anel laranja com número = defensor deles marcado como alvo (o mesmo número do cartão "
+                   "abaixo). Passe o mouse para ver nome e posição.")
+    with sc:
+        if plan_md:
+            st.markdown("#### 📝 Plano de jogo — leitura do cenário e o que fazer")
+            with st.container(border=True):
+                st.markdown(plan_md)
+        elif mu.get("forcar"):
+            st.markdown("#### ⚔️ Resumo dos confrontos")
+            st.markdown(target_index(mu["forcar"]), unsafe_allow_html=True)
+    st.markdown("#### ⚔️ Onde ganhar o jogo")
+    st.caption("Nossa qualidade contra o defeito deles, pelos últimos jogos: duelos 1×1, combinações (cruzamento + "
+               "cabeceio, bola longa nas costas, pressão no pivô…) e de onde saem os gols deles. No máximo 2 dicas do "
+               "mesmo tipo. 🔥 = escancarado (topo × fundo da base); ✅ = claro; 🔎 = indício. São hipóteses para "
+               "testar, não certezas. " + str(mu.get("base", "")))
+    force = list(mu.get("forcar") or [])[:6]
+    style = list(mu.get("estilo") or [])[:3]
+    if not (force or style):
+        st.info("Nenhum confronto com vantagem clara nos números dos últimos jogos — veja 'Onde atacar' para as "
+                "fragilidades gerais do rival.")
+    cards = [(i, x, "forcar") for i, x in enumerate(force, 1)] + [("★", x, "estilo") for x in style]
+    _grid(st, cards, buttons)
+    prot = (list(mu.get("proteger") or [])[:4] + list(mu.get("evitar") or [])[:2])
+    if prot:
+        st.markdown("#### 🛡️ Onde NÃO deixar o jogo ir (força deles × nosso ponto fraco)")
+        _grid(st, [(i, x, "proteger" if x.get("tipo") == "duelo" else "evitar") for i, x in enumerate(prot, 1)], None)
+
+
+def _grid(st, cards, buttons=None) -> None:
+    rows = grid_rows(len(cards), per_row_for(len(cards)))
+    for row in rows:
+        cols = st.columns(per_row_for(len(cards)))
+        for c, k in zip(cols, row):
+            i, x, kind = cards[k]
+            with c:
+                st.markdown(finding_card(i, x, kind), unsafe_allow_html=True)
+                if buttons is not None and kind == "forcar":
+                    buttons(i, x)
