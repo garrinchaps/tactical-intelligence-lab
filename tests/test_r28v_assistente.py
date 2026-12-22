@@ -348,3 +348,15 @@ def test_zona_14_nao_vira_por90():
     i = t.index("14")
     assert FAM.detect(t, i, i + 2) is None
     assert FAM.detect("Finalizações 2,4 /90", 13, 16) == "por90"
+
+
+def test_ranking_pronto_por_90_vale_so_quando_a_lista_e_por_90():
+    """Ranking já calculado por 90 ('metrica': '... por 90 min') explica o '12,96 por 90'; lista de outra métrica não."""
+    from src.reports.report_builder import NumericHallucinationGuard as G
+    txt = "Quem menos contribuiu foi Mbappé, com 12,96 por 90 minutos."
+    ok = {"ranking": {"metrica": "Ações defensivas por 90 min", "lideres": [{"jogador": "Mbappé", "valor": 12.96}]}}
+    no = {"ranking": {"metrica": "Passes certos no jogo", "lideres": [{"jogador": "Mbappé", "valor": 12.96}]}}
+    c_ok = [x for x in G.classify_numbers(txt, ok) if x["numero"] == "12,96"][0]
+    c_no = [x for x in G.classify_numbers(txt, no) if x["numero"] == "12,96"][0]
+    assert c_ok["classe"] == "DERIVADO"
+    assert c_no["classe"] == "NÃO RASTREÁVEL"

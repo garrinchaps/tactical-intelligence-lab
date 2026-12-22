@@ -112,11 +112,21 @@ LABELS = {"xg": "xG", "xgot": "xGOT", "xa": "xA", "xt": "xT", "posse": "posse de
 _MIN_LEAF = re.compile(r"^(?:minutes?|minutos?|mins?|minutes_played|minutos_jogados)$", re.I)
 
 
+_LIST_ITEM = re.compile(r"\.[\w]+\[\d+\]$")
+_P90_LABEL = re.compile(r"por\s*90|/\s*90\b|\bp90\b", re.I)
+
+
 def per90_derivation(gt, mention) -> Optional[str]:
     """'5,6 por 90' = contagem × 90 ÷ minutos do MESMO objeto (jogador). Só essa conta; nada de razões soltas."""
     import numpy as np
 
     tol = 0.5 * 10 ** (-mention.decimals) + 1e-9
+    # ranking já pronto por 90: {"metrica": "Ações defensivas por 90 min", "lideres": [{"valor": 12.96}, ...]}
+    for f in gt.facts:
+        cont = _LIST_ITEM.sub("", f.parent or "")
+        if cont != (f.parent or "") and _P90_LABEL.search(gt.labels.get(cont, "")):
+            if any(abs(f.value - c) <= tol for c in mention.candidates):
+                return f"{f.value:g} da lista '{gt.labels.get(cont, '')[:60]}' ({f.path})"
     by_parent: Dict[str, list] = {}
     for f in gt.facts:
         by_parent.setdefault(f.parent, []).append(f)
