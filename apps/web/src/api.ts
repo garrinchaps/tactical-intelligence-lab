@@ -285,6 +285,10 @@ export type LabAnswer = {
   /** null = a rota não instrumentou a contagem ("não informado"); nunca mostrar como "0 fatos". */
   n_facts: number | null;
   facts: Array<{ key: string; team: string | null; player: string | null; score: number | null }>;
+  /** "nao_instrumentado" = o motor não informa quantos fatos leu. */
+  facts_status?: string;
+  /** Estado da conferência dos números (nao_aplicavel, sem_evidencia, conferido, parcial, degradado, falhou). */
+  guard_status?: string;
 };
 
 export function parseLabAnswer(raw: unknown): LabAnswer {
@@ -299,6 +303,8 @@ export function parseLabAnswer(raw: unknown): LabAnswer {
     engine: str(o, "engine", "resposta"),
     n_facts: optNum(o, "n_facts", "resposta"),
     facts,
+    facts_status: optStr(o, "facts_status", "resposta") ?? undefined,
+    guard_status: optStr(o, "guard_status", "resposta") ?? undefined,
   };
 }
 
