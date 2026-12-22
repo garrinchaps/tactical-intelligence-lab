@@ -222,14 +222,36 @@ class ScopedEvidenceBuilder:
         if sc.side:
             losses = losses[cls._zone_mask(losses, QueryScope(raw="", side=sc.side))]
         shots_after, recov_5s = 0, 0
-        for r in losses.itertuples():
-            nxt = d[(d["period"] == r.period) & (d["time_seconds"] > r.time_seconds) &
-                    (d["time_seconds"] <= r.time_seconds + 15)]
-            if ((nxt["team_name"] == opp) & (nxt["type_name"] == "Shot")).any():
-                shots_after += 1
-            n5 = nxt[nxt["time_seconds"] <= r.time_seconds + 5]
-            if ((n5["team_name"] == team) & (n5["is_ball_recovery"] == 1)).any():
-                recov_5s += 1
+        if len(losses):
+            # rodada 28v (TIL-PERF-111): antes, para CADA perda, o DataFrame inteiro era filtrado de novo (perdas × lances;
+            # 50 mil lances ≈ 1,2 s). Agora os tempos das finalizações do rival e das recuperações do time ficam
+            # ordenados por período e cada perda faz uma busca binária. Mesma definição: mesmo período, tempo em
+            # (t, t+15] para a finalização e (t, t+5] para a recuperação; tempo ou período vazio não casa com nada.
+            # Equivalência conferida em tests/test_r28v_operacao.py e scripts/bench_block_transition.py.
+            ts_all = d["time_seconds"]
+            shot_m = (d["team_name"] == opp) & (d["type_name"] == "Shot")
+            rec_m = (d["team_name"] == team) & (d["is_ball_recovery"] == 1)
+
+            def _by_period(mask: pd.Series) -> Dict[Any, np.ndarray]:
+                sub = d.loc[mask & ts_all.notna() & d["period"].notna(), ["period", "time_seconds"]]
+                return {p: np.sort(g["time_seconds"].to_numpy(dtype=float)) for p, g in sub.groupby("period", sort=False)}
+
+            shots_by, recs_by = _by_period(shot_m), _by_period(rec_m)
+
+            def _hit(arr: Optional[np.ndarray], t: float, w: float) -> bool:
+                if arr is None or not len(arr):
+                    return False
+                i = int(np.searchsorted(arr, t, side="right"))      # primeiro tempo > t
+                return i < len(arr) and arr[i] <= t + w
+
+            for p, t in zip(losses["period"].tolist(), losses["time_seconds"].tolist()):
+                if p is None or t is None or pd.isna(p) or pd.isna(t):
+                    continue
+                t = float(t)
+                if _hit(shots_by.get(p), t, 15):
+                    shots_after += 1
+                if _hit(recs_by.get(p), t, 5):
+                    recov_5s += 1
         return {
             "perdas_de_posse": int(len(losses)),
             "perdas_no_terco_defensivo": int((losses["x"] < 40).sum()),
