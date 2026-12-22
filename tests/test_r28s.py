@@ -212,3 +212,16 @@ def test_reparo_do_processo_de_fundo_espera_a_tela_parada(tmp_path, monkeypatch)
     out = W.run_repairs(DB(), path=tmp_path / "reparos.json")
     assert waits, "o reparo pesado precisa esperar a tela ficar parada antes de começar"
     assert out["espn_minutos_sumula_r28r"]["linhas"] == 3
+
+
+def test_thread_antiga_nao_marca_o_preparo_novo_como_pronto(monkeypatch):
+    # revisão 28v: uma thread de preparo que termina DEPOIS de um novo começar escrevia no estado novo ("pronto" falso)
+    from src.tools import baixar_nucleo as BN
+
+    old = {"started": True, "done": False, "progress": 0.0, "msg": None, "error": None}
+    new = {"started": True, "done": False, "progress": 0.0, "msg": None, "error": None}
+    monkeypatch.setattr(BN, "_BOOT", new)
+    monkeypatch.setattr(BN, "ensure_site", lambda **k: "ok")
+    monkeypatch.setattr(BN, "active_db", lambda: "x.db")
+    BN._boot_download(old)
+    assert old["done"] is True and new["done"] is False

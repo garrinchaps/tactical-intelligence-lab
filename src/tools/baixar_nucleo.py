@@ -154,10 +154,13 @@ _BOOT: dict = {"started": False, "done": False, "progress": 0.0, "msg": None, "e
 _BOOT_LOCK = __import__("threading").Lock()
 
 
-def _boot_download() -> None:
+def _boot_download(state: Optional[dict] = None) -> None:
     """Rodada 28s: o download da base roda numa THREAD do servidor, não dentro da tela de quem chegou primeiro.
     Antes: recarregar a página no meio interrompia o download (recomeçava do zero) e a 2ª aba encontrava a trava,
-    seguia SEM base e marcava o site como pronto — o app ficava vazio até o servidor reiniciar."""
+    seguia SEM base e marcava o site como pronto — o app ficava vazio até o servidor reiniciar.
+    Revisão 28v: a thread escreve só no estado com que nasceu (`state`) — uma thread antiga que termina depois de um
+    novo preparo não marca o novo como pronto."""
+    _BOOT = state if state is not None else globals()["_BOOT"]   # noqa: N806 — mesmo nome, estado desta execução
     try:
         for _ in range(3):                             # trava de outro preparo (refresher): espera e tenta de novo
             msg = ensure_site(progress=lambda f: _BOOT.__setitem__("progress", float(f)), force_check=True)
@@ -191,7 +194,7 @@ def _boot_start() -> None:
         _BOOT.update(started=True, done=False, progress=0.0, msg=None, error=None, incident=None)
         import threading
 
-        threading.Thread(target=_boot_download, name="til-site-base", daemon=True).start()
+        threading.Thread(target=_boot_download, args=(_BOOT,), name="til-site-base", daemon=True).start()
 
 
 # rodada 28v (TIL-OPS-088): rótulos FIXOS dos estados da base — o monitor do site (scripts/manter_site_acordado.py)
