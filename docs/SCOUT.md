@@ -25,13 +25,44 @@ O universo também pode incluir atletas que não estejam cadastrados na base de 
 
 Homônimos ambíguos são excluídos das recomendações automáticas em vez de receberem estatísticas de outro atleta.
 
-## Qualidade esportiva por posição
+## Qualidade (overall) — nota HÍBRIDA, não é desempenho puro
 
-A nota de qualidade (0–100) é calculada por percentis entre atletas da mesma função, utilizando indicadores diferentes por posição: goleiros, zagueiros, laterais, volantes, meias, pontas e centroavantes não compartilham a mesma régua. As estatísticas são normalizadas por 90 minutos quando aplicável.
+> Correção da rodada 28v (TIL-SCOUT-096): versões antigas deste documento diziam que o valor de mercado não entrava
+> na nota. **Isso não corresponde ao código.** O texto abaixo descreve o que o programa faz hoje.
 
-A nota é retraída em direção a 50 quando a amostra de minutos ou a cobertura dos indicadores é pequena. O módulo mostra a confiança separadamente. Valor de mercado não entra na nota de qualidade esportiva.
+A nota oficial do Scout (`qualidade`, mostrada como **Overall 0–100**) é feita em duas etapas:
 
-Quando há avaliação externa correspondente e não ambígua, a nota final pode combinar 82% da nota estatística com 18% da avaliação externa. A nota externa isolada recebe confiança baixa e é identificada como tal.
+1. `engine.add_quality_scores` — por função (goleiro, zagueiro, lateral, volante, meia, ponta, centroavante), cada
+   indicador por 90 minutos vira percentil entre atletas da mesma função. A média ponderada é puxada para 50 pelos
+   minutos (`min/(min+900)`) e pela cobertura dos indicadores. Esse número de **desempenho** depois é misturado com:
+   - **nível do clube/liga** — percentil do valor do elenco do clube (45%) e da mediana dos clubes da liga (55%), ou
+     seja, um nível medido por **valor de mercado** dos elencos;
+   - **reputação de mercado** — percentil do valor de mercado na função (o maior entre o valor atual e 80% do pico de
+     3 anos), com peso de 30% (45% para jovem ≤ 23 no topo do mercado), proporcional aos minutos do ano.
+2. `overall.finalize_overall` — reescala para a régua 0–100 tipo FC combinando reputação ajustada pela idade (R),
+   desempenho (P), nota média da FotMob ajustada pela liga (T) e nível da liga (L), com pesos calibrados, ajustes por
+   liga/Brasil/idade/fase/seleção, teto pelos minutos e **âncora nas notas de referência** do usuário
+   (`REFERENCE_TARGETS`, "Nome|Clube") para os jogadores listados. `python -m src.tools.por_que_nota "Nome"` mostra
+   cada pedaço.
+
+Portanto o overall é uma **nota híbrida** (desempenho + nível + mercado/reputação + referências). Isso é uma escolha de
+produto já existente; a rodada 28v **não mudou** a nota nem a ordem.
+
+### Desempenho esportivo puro (coluna separada)
+
+Desde a rodada 28v o universo do Scout tem também a coluna **`qualidade_desempenho`**: só os percentis da função
+puxados para 50 pelos minutos e pela cobertura — **sem** valor de mercado, pico de valor, reputação, nível do clube ou
+da liga. Lacuna (vazio) com 0 minuto no último ano ou menos de 90 minutos. Limitação honesta: ela **não ajusta pelo
+nível da competição** (o único nível disponível hoje é medido pelo valor dos elencos, isto é, mercado); números de
+quem domina uma liga fraca aparecem altos. Ela ainda não aparece nas telas — é base para o experimento abaixo.
+
+Experimento reproduzível (TIL-SCOUT-086): `python scripts/scout_performance_only.py --saida relatorio.md --json r.json`
+compara as duas ordens por posição (Top 5/Top 20 que continuam, correlação de Spearman com o valor de mercado, quem
+sobe e quem desce, efeito em quem não tem valor de mercado). Só lê a fotografia; fotografias antigas têm o desempenho
+refeito a partir de `_perf_raw`/`_conf`. Trocar a nota oficial pela de desempenho é **decisão do dono**.
+
+Quando há avaliação externa correspondente e não ambígua, ela pode entrar como sinal secundário; a nota externa
+isolada recebe confiança baixa e é identificada como tal.
 
 ## Diagnóstico do clube
 
@@ -46,14 +77,19 @@ Não é uma análise de vídeo nem de tracking. A identificação de fraquezas d
 
 ## Índice de Realismo da Transferência
 
-O índice é heurístico, de 0 a 100, e combina:
-- 30%: capacidade financeira proxy do comprador em relação à taxa aproximada;
-- 18%: uso/minutagem recente do candidato;
-- 16%: diferença de porte do elenco vendedor e comprador;
-- 14%: prazo de contrato;
-- 12%: afinidade linguística/cultural aproximada;
-- 10%: fator neutro de contexto, antes de penalidades;
-- penalidade adicional quando há risco de exceder a regra de estrangeiros identificada para a competição.
+O índice é heurístico, de 0 a 100 (`engine.transfer_realism`), e combina (pesos do código):
+- 22%: capacidade financeira proxy do comprador em relação à taxa aproximada;
+- 12%: uso/minutagem recente do candidato;
+- 10%: diferença de porte do elenco vendedor e comprador;
+- 10%: prazo de contrato;
+- 24%: adaptação pela nacionalidade (quão comum é na liga do clube);
+- 17%: contexto de carreira (titular no auge em clube muito maior = exceção);
+- 5% × 72: fator fixo de contexto;
+- depois: penalidade de estrangeiros, tetos (adaptação < 40 → 55; carreira < 30 → 45; patamar/fluxo de mercado),
+  desconto por rivalidade e +6 para vendedor na 2ª divisão.
+
+Quando falta dado, o fator entra com valor neutro (financeiro 48, uso 48, contrato 52, porte 58, adaptação 50) e o
+índice passa a ser **estimado**: a lista `fatores_neutros` diz quais.
 
 Contratos nos últimos seis ou doze meses podem reduzir a taxa aproximada. Jogadores com pouca utilização e qualidade elevada podem surgir como oportunidade de empréstimo. Ausência de informação sobre minutos não é interpretada como reserva.
 
@@ -71,9 +107,47 @@ A sinergia apresenta companheiros de setor e complementaridades posicionais/esta
 
 ## Ranking e feedback
 
-A IA pré-filtra candidatos por função e calcula o ranking completo apenas para os candidatos mais promissores de cada posição, reduzindo custo por atualização de tela. O resultado combina qualidade, urgência do elenco, realismo financeiro, compatibilidade, sinergia e encaixe posicional.
+A IA pré-filtra candidatos por função e calcula o ranking completo apenas para os candidatos mais promissores de cada
+posição, reduzindo custo por atualização de tela.
 
-Ao descartar um nome, o motivo e a rejeição são gravados localmente em \`scout_feedback\`. As próximas buscas usam motivos agregados e excluem jogadores anteriormente rejeitados, com uma opção para permitir que voltem ao radar. Esse feedback ajusta a priorização; ele não treina automaticamente os pesos de uma rede neural.
+### Nota da indicação (`score_scout`) — não é o overall
+
+Soma ponderada (`SCOUT_WEIGHTS`, regra do laboratório, sem validação fora da amostra): qualidade 27%, viabilidade
+32%, compatibilidade 15%, sinergia 11%, urgência 10%, encaixe na posição 5%. Qualidade ausente entra como 48 e urgência
+ausente como 50. **Urgência 0 é 0** (até a rodada 28u um zero virava 50 — TIL-SCOUT-076; os diagnósticos do clube nunca
+geram urgência 0, então nenhuma lista real mudou).
+
+Cada parte traz o **status da evidência** (`component_status`, TIL-SCOUT-077):
+- **medido** — calculado com as entradas observadas (ex.: viabilidade sem nenhum fator neutro; compatibilidade com 2+
+  números, overall conhecido e estilo do clube identificado; urgência vinda do diagnóstico do clube);
+- **estimado** — parte das entradas faltou (valor neutro dentro do cálculo), o overall é estimado (seleção de base), ou é
+  aproximação por regra (sinergia por posição; urgência padrão da tela);
+- **neutro por ausência** — nada observado, entrou o valor do meio (compatibilidade sem números, sinergia sem elenco);
+- **indisponível** — não calculado (encaixe sem posição: 0 ponto);
+- **simulado** — reservado; nenhum pedaço da nota é simulado hoje.
+
+Depois dos pesos vêm os **ajustes**, todos registrados em `score_ajustes` (regra, valor, razão) e mostrados no dossiê
+(TIL-SCOUT-078): motivo de recusa do clube (`_feedback_adjust`), −8 sem overall, −20 para estrela fora do patamar
+(teto da viabilidade ≤ 20), limite 0–100, arredondamento a 1 casa e, na tela, os votos 👍/👎 (+3 por voto líquido,
+teto ±9). Subtotal (`score_subtotal`) + ajustes = nota da indicação (a conta fecha; teste em
+`tests/test_r28v_scout.py`).
+
+**Sensibilidade dos pesos (TIL-SCOUT-079): não há painel na tela.** `engine.final_weight_sensitivity` refaz a nota
+FINAL (pesos alternados + os mesmos ajustes + limite/arredondamento + votos) no mesmo conjunto de candidatos que o
+`recommend` devolveu e diz quantos do Top 5 de cada posição continuam. É ferramenta de análise (código/script), mede a
+sensibilidade da regra, não valida estatisticamente nada. A antiga `weight_sensitivity` só olha o subtotal.
+
+Ao descartar um nome, o motivo e a rejeição são gravados localmente em `scout_feedback`. As próximas buscas usam
+motivos agregados e excluem jogadores anteriormente rejeitados, com uma opção para permitir que voltem ao radar. Esse
+feedback ajusta a priorização; ele não treina automaticamente os pesos de uma rede neural.
+
+### Características (`traits.py`)
+
+As características medidas (artilheiro, maestro, xerife…) vêm de percentis contra a mesma função com 600+ minutos.
+**"Seleção de base" é contagem de jogos, não percentil** (TIL-SCOUT-097): o item leva `contagem` e percentil vazio.
+"Grande promessa" pela base exige 3+ jogos e idade **conhecida** ≤ 21 (idade ausente ou estimada pela categoria não
+basta); a "Grande promessa" pela precocidade (valor e minutos contra a mesma idade) é percentil de verdade e também
+exige idade conhecida.
 
 ## Simulação, planejamento e exportação
 
@@ -83,7 +157,7 @@ O plano permite marcar jogadores como ficam, saem ou são emprestados; as vendas
 
 ## Leituras importantes
 
-- “Qualidade” significa desempenho estatístico relativo à posição, não reputação ou valor de mercado.
+- “Qualidade”/overall é nota híbrida (desempenho + nível + reputação de mercado + referências); o desempenho puro está em `qualidade_desempenho`.
 - “Realismo” é uma estimativa explicável, não probabilidade contratual calibrada com histórico de negociações.
 - “Compatibilidade” e “sinergia” são indicadores de triagem enquanto não houver tracking e eventos posicionais para todos os atletas.
 - Camisas/ uniformes de temporada não são atualizados por este módulo; o repositório não dispõe de uma fonte consolidada de kits licenciados.
