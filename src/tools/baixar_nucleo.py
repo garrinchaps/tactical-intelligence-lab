@@ -168,7 +168,12 @@ def _boot_download() -> None:
         else:
             _BOOT["error"] = "a base não ficou pronta (outro preparo em andamento ou download incompleto)"
     except Exception as exc:                           # noqa: BLE001 — a tela mostra e oferece tentar de novo
-        _BOOT["error"] = f"{type(exc).__name__}: {exc}"
+        # rodada 28v (TIL-OPS-088): o visitante vê só o tipo do erro e um CÓDIGO de incidente; a mensagem completa
+        # (que pode ter caminho local ou endereço) vai só para o registro do servidor, com o mesmo código.
+        inc = __import__("uuid").uuid4().hex[:8]
+        boot_log(f"falha no preparo da base [incidente {inc}]: {type(exc).__name__}: {exc}")
+        _BOOT["error"] = f"falha ao preparar ({type(exc).__name__})"
+        _BOOT["incident"] = inc
     finally:
         _BOOT["done"] = True
 
@@ -179,10 +184,25 @@ def _boot_start() -> None:
             return
         if _BOOT["started"] and _BOOT["done"] and not _BOOT["error"]:
             return
-        _BOOT.update(started=True, done=False, progress=0.0, msg=None, error=None)
+        _BOOT.update(started=True, done=False, progress=0.0, msg=None, error=None, incident=None)
         import threading
 
         threading.Thread(target=_boot_download, name="til-site-base", daemon=True).start()
+
+
+# rodada 28v (TIL-OPS-088): rótulos FIXOS dos estados da base — o monitor do site (scripts/manter_site_acordado.py)
+# reconhece a tela por eles, e o visitante nunca vê uma página quebrada sem explicação.
+BASE_PREPARING = "⏳ Base em preparação"
+BASE_UNAVAILABLE = "⚠️ Base indisponível no momento"
+
+
+def boot_error_text() -> str:
+    """Texto da tela quando o preparo falhou: estado claro, tipo do erro e código do incidente (o mesmo do registro
+    do servidor). Sem caminho, endereço ou segredo."""
+    inc = _BOOT.get("incident")
+    tail = f" Código do incidente: {inc} (o mesmo aparece no registro do servidor)." if inc else ""
+    return (f"{BASE_UNAVAILABLE}: não consegui preparar a base do laboratório — {_BOOT.get('error') or 'motivo desconhecido'}."
+            f"{tail} Tente de novo em alguns minutos.")
 
 
 def first_run_gate() -> None:
@@ -217,13 +237,13 @@ def first_run_gate() -> None:
             start_refresher()
             st.rerun()
         if _BOOT["done"] and _BOOT["error"]:
-            st.error(f"Não consegui preparar a base do laboratório: {_BOOT['error']}")
+            st.error(boot_error_text())
             if st.button("Tentar de novo", key="til_boot_retry"):
                 _boot_start()
                 st.rerun()
             st.stop()
-        st.info("Preparando a base de dados do laboratório (só na primeira abertura do servidor, 1–3 min). "
-                "Pode deixar esta aba aberta — recarregar ou abrir outra aba não atrapalha.")
+        st.info(f"{BASE_PREPARING}: preparando a base de dados do laboratório (só na primeira abertura do servidor, "
+                "1–3 min). Pode deixar esta aba aberta — recarregar ou abrir outra aba não atrapalha.")
         st.progress(min(1.0, max(0.0, float(_BOOT.get("progress") or 0.0))))
         time.sleep(1.5)
         st.rerun()
@@ -232,7 +252,7 @@ def first_run_gate() -> None:
         return
     import streamlit as st
 
-    st.info("Preparando a base de dados do laboratório (só na primeira abertura do servidor)…")
+    st.info(f"{BASE_PREPARING}: preparando a base de dados do laboratório (só na primeira abertura do servidor)…")
     bar = st.progress(0.0)
     msg = ensure_database(progress=lambda f: bar.progress(min(1.0, f)))
     if msg:
