@@ -110,3 +110,6 @@ data/erros_tela.log
 # rodada 28t (TIL-011): medições de velocidade do próprio PC — versionadas, faziam o git pull abortar
 data/perf.jsonl
 data/processed/cobertura_local.md
+
+# rodada 29: registro e estado dos atuadores (gerados, nunca versionados)
+data/ops/

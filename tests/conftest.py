@@ -35,3 +35,10 @@ def _sem_catalogo_em_disco(monkeypatch):
     DataHubDB._CAT.clear()
     yield
     DataHubDB._CAT.clear()
+
+
+@pytest.fixture(autouse=True)
+def _ops_isolado(monkeypatch, tmp_path):
+    """Rodada 29: disjuntores/registro dos atuadores (src/ops) num diretório só do teste — nunca data/ops do repositório."""
+    monkeypatch.setenv("TIL_OPS_DIR", str(tmp_path / "ops"))
+    yield

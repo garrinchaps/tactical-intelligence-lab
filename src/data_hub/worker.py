@@ -279,6 +279,22 @@ REPAIRS_PATH = Path("data/processed/reparos_feitos.json")
 REPAIRS = ("espn_unidades_r28i", "espn_tiro_de_meta_r28o", "espn_minutos_sumula_r28r")
 
 
+def _ops_loop(db) -> None:
+    """Rodada 29: verificações dos atuadores (frescor, duplicadas, telas lentas, erros, drift do Scout) a cada 6 h,
+    com a tela parada. Só níveis 1–3 (alerta, diagnóstico, correção reversível) — src/ops/actuators.py."""
+    time.sleep(300)
+    while True:
+        try:
+            from src.data_hub import activity
+            from src.ops import actuators as OPS
+
+            activity.wait_idle({}, "fase")
+            OPS.run_checks(db)
+        except Exception:                                # noqa: BLE001 — nunca derruba o processo de fundo
+            pass
+        time.sleep(6 * 3600)
+
+
 def run_repairs(db, path: Path = REPAIRS_PATH) -> Dict[str, Any]:
     """Reparos de dados que rodam UMA vez, sozinhos, no processo de fundo (o usuário não precisa rodar nada).
     Cada reparo é idempotente; falha (banco ocupado) fica para a próxima abertura."""
@@ -364,6 +380,7 @@ def main(argv=None) -> int:
     threading.Thread(target=_scheduled_sync_loop, args=(db,), daemon=True, name="til-autosync").start()
     threading.Thread(target=_scout_snapshot_loop, args=(db,), daemon=True, name="til-scout").start()
     threading.Thread(target=_baselines_loop, args=(db,), daemon=True, name="til-referencia").start()
+    threading.Thread(target=_ops_loop, args=(db,), daemon=True, name="til-ops").start()
     beats = 0
     try:
         while True:
