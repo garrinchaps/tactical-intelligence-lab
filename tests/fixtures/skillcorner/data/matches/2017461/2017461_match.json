@@ -1,0 +1,321 @@
+{
+ "id": 2017461,
+ "home_team_score": 0,
+ "away_team_score": 1,
+ "date_time": "2025-05-17T09:35:00Z",
+ "stadium": {
+  "id": 1480,
+  "name": "Melbourne Rectangular Stadium",
+  "city": "Melbourne",
+  "capacity": 30050
+ },
+ "home_team": {
+  "id": 868,
+  "name": "Melbourne Victory Football Club",
+  "short_name": "Melbourne V FC",
+  "acronym": "MEL"
+ },
+ "away_team": {
+  "id": 4177,
+  "name": "Auckland FC",
+  "short_name": "Auckland FC",
+  "acronym": "AUC"
+ },
+ "home_team_coach": null,
+ "away_team_coach": null,
+ "competition_edition": {
+  "id": 870,
+  "competition": {
+   "id": 61,
+   "area": "AUS",
+   "name": "A-League",
+   "gender": "male",
+   "age_group": "adult"
+  },
+  "season": {
+   "id": 95,
+   "start_year": 2024,
+   "end_year": 2025,
+   "name": "2024/2025"
+  },
+  "name": "AUS - A-League - 2024/2025"
+ },
+ "match_periods": [
+  {
+   "period": 1,
+   "name": "period_1",
+   "start_frame": 2510,
+   "end_frame": 30210,
+   "duration_frames": 27700,
+   "duration_minutes": 46.17
+  },
+  {
+   "period": 2,
+   "name": "period_2",
+   "start_frame": 39670,
+   "end_frame": 70420,
+   "duration_frames": 30750,
+   "duration_minutes": 51.25
+  }
+ ],
+ "competition_round": {
+  "id": 606,
+  "name": "Round 1",
+  "round_number": 1,
+  "potential_overtime": false
+ },
+ "referees": [],
+ "players": [
+  {
+   "player_role": {
+    "id": 12,
+    "position_group": "Wide Attacker",
+    "name": "Left Winger",
+    "acronym": "LW"
+   },
+   "start_time": "00:00:00",
+   "end_time": "01:23:12",
+   "number": 17,
+   "yellow_card": 0,
+   "red_card": 0,
+   "injured": false,
+   "goal": 0,
+   "own_goal": 0,
+   "playing_time": {
+    "total": {
+     "minutes_tip": 24.97,
+     "minutes_otip": 15.65,
+     "start_frame": 2510,
+     "end_frame": 62589,
+     "minutes_played": 84.36,
+     "minutes_played_regular_time": 84.36
+    },
+    "by_period": [
+     {
+      "name": "period_1",
+      "minutes_tip": 13.93,
+      "minutes_otip": 10.18,
+      "start_frame": 2510,
+      "end_frame": 30210,
+      "minutes_played": 46.17
+     },
+     {
+      "name": "period_2",
+      "minutes_tip": 11.04,
+      "minutes_otip": 5.47,
+      "start_frame": 39670,
+      "end_frame": 62589,
+      "minutes_played": 38.2
+     }
+    ]
+   },
+   "team_player_id": 72948,
+   "team_id": 868,
+   "id": 50955,
+   "first_name": "Nishan",
+   "last_name": "Velupillay",
+   "short_name": "N. Velupillay",
+   "birthday": "2001-05-07",
+   "trackable_object": 52081,
+   "gender": "male"
+  },
+  {
+   "player_role": {
+    "id": 11,
+    "position_group": "Midfield",
+    "name": "Attacking Midfield",
+    "acronym": "AM"
+   },
+   "start_time": "00:00:00",
+   "end_time": "01:23:12",
+   "number": 8,
+   "yellow_card": 0,
+   "red_card": 0,
+   "injured": false,
+   "goal": 0,
+   "own_goal": 0,
+   "playing_time": {
+    "total": {
+     "minutes_tip": 24.97,
+     "minutes_otip": 15.65,
+     "start_frame": 2510,
+     "end_frame": 62589,
+     "minutes_played": 84.36,
+     "minutes_played_regular_time": 84.36
+    },
+    "by_period": [
+     {
+      "name": "period_1",
+      "minutes_tip": 13.93,
+      "minutes_otip": 10.18,
+      "start_frame": 2510,
+      "end_frame": 30210,
+      "minutes_played": 46.17
+     },
+     {
+      "name": "period_2",
+      "minutes_tip": 11.04,
+      "minutes_otip": 5.47,
+      "start_frame": 39670,
+      "end_frame": 62589,
+      "minutes_played": 38.2
+     }
+    ]
+   },
+   "team_player_id": 1204867,
+   "team_id": 868,
+   "id": 11117,
+   "first_name": "Zinédine",
+   "last_name": "Machach",
+   "short_name": "Z. Machach",
+   "birthday": "1996-01-05",
+   "trackable_object": 11127,
+   "gender": "male"
+  },
+  {
+   "player_role": {
+    "id": 9,
+    "position_group": "Midfield",
+    "name": "Left Midfield",
+    "acronym": "LM"
+   },
+   "start_time": "00:00:00",
+   "end_time": "01:19:39",
+   "number": 28,
+   "yellow_card": 0,
+   "red_card": 0,
+   "injured": false,
+   "goal": 0,
+   "own_goal": 0,
+   "playing_time": {
+    "total": {
+     "minutes_tip": 15.27,
+     "minutes_otip": 23.28,
+     "start_frame": 2510,
+     "end_frame": 60459,
+     "minutes_played": 80.82,
+     "minutes_played_regular_time": 80.82
+    },
+    "by_period": [
+     {
+      "name": "period_1",
+      "minutes_tip": 10.18,
+      "minutes_otip": 13.93,
+      "start_frame": 2510,
+      "end_frame": 30210,
+      "minutes_played": 46.17
+     },
+     {
+      "name": "period_2",
+      "minutes_tip": 5.09,
+      "minutes_otip": 9.35,
+      "start_frame": 39670,
+      "end_frame": 60459,
+      "minutes_played": 34.65
+     }
+    ]
+   },
+   "team_player_id": 1507957,
+   "team_id": 4177,
+   "id": 23418,
+   "first_name": "Luis Felipe",
+   "last_name": "Gallegos Leiva",
+   "short_name": "F. Gallegos",
+   "birthday": "1991-12-03",
+   "trackable_object": 24342,
+   "gender": "male"
+  },
+  {
+   "player_role": {
+    "id": 19,
+    "position_group": "Full Back",
+    "name": "Left Back",
+    "acronym": "LB"
+   },
+   "start_time": "00:00:00",
+   "end_time": "01:19:39",
+   "number": 15,
+   "yellow_card": 0,
+   "red_card": 0,
+   "injured": false,
+   "goal": 0,
+   "own_goal": 0,
+   "playing_time": {
+    "total": {
+     "minutes_tip": 15.27,
+     "minutes_otip": 23.28,
+     "start_frame": 2510,
+     "end_frame": 60459,
+     "minutes_played": 80.82,
+     "minutes_played_regular_time": 80.82
+    },
+    "by_period": [
+     {
+      "name": "period_1",
+      "minutes_tip": 10.18,
+      "minutes_otip": 13.93,
+      "start_frame": 2510,
+      "end_frame": 30210,
+      "minutes_played": 46.17
+     },
+     {
+      "name": "period_2",
+      "minutes_tip": 5.09,
+      "minutes_otip": 9.35,
+      "start_frame": 39670,
+      "end_frame": 60459,
+      "minutes_played": 34.65
+     }
+    ]
+   },
+   "team_player_id": 1507956,
+   "team_id": 4177,
+   "id": 133498,
+   "first_name": "Francis",
+   "last_name": "De Vries",
+   "short_name": "F. De Vries",
+   "birthday": "1994-11-28",
+   "trackable_object": 135053,
+   "gender": "male"
+  },
+  {
+   "player_role": {
+    "id": 17,
+    "position_group": "Other",
+    "name": "Substitute",
+    "acronym": "SUB"
+   },
+   "start_time": null,
+   "end_time": null,
+   "number": 38,
+   "yellow_card": 0,
+   "red_card": 0,
+   "injured": false,
+   "goal": 0,
+   "own_goal": 0,
+   "playing_time": {
+    "total": null,
+    "by_period": []
+   },
+   "team_player_id": 1574774,
+   "team_id": 868,
+   "id": 1008911,
+   "first_name": "Luka",
+   "last_name": "Didulica",
+   "short_name": "L. Didulica",
+   "birthday": "2007-09-18",
+   "trackable_object": 1010474,
+   "gender": "male"
+  }
+ ],
+ "status": "closed",
+ "home_team_side": [
+  "left_to_right",
+  "right_to_left"
+ ],
+ "ball": {
+  "trackable_object": 55
+ },
+ "pitch_length": 105,
+ "pitch_width": 68
+}

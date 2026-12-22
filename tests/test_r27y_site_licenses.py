@@ -139,5 +139,6 @@ def test_license_registry_covers_every_policy_source():
     names = {r["fonte"] for r in lic.REGISTRY}
     assert set(lic.POLICY) <= names
     pub = {r["fonte"] for r in lic.registry_rows("A") if r["no_site"] == "sim"}
-    assert pub == set(lic.public_sources()) == {"openfootball", "intl", "wyscout"}
+    # rodada 29: skillcorner (MIT, com crédito) entrou como ALLOW_WITH_ATTRIBUTION
+    assert pub == set(lic.public_sources()) == {"openfootball", "intl", "wyscout", "skillcorner"}
     assert all(r["no_site"] == "sim" for r in lic.registry_rows("B"))

@@ -171,6 +171,15 @@ SOURCES: Dict[str, SourceInfo] = {
         "são os da FotMob (modelo próprio/Opta); distância e sprints só onde a liga mede.",
         "https://www.fotmob.com/", needs_key="ENABLE_FOTMOB", connector="FotmobProvider", raw_tier="DERIVED",
     ),
+    # rodada 29: tracking aberto (posição de todos os jogadores e da bola, 10 quadros/s). Licença MIT
+    # (Copyright (c) 2020 SkillCorner) + pedido de crédito no README. 10 jogos da A-League 2024/25.
+    "skillcorner": SourceInfo(
+        "skillcorner", "SkillCorner Open Data (tracking por transmissão, MIT)", DataLevel.RESULT,
+        13_000_000_000, True,
+        "MIT (Copyright (c) 2020 SkillCorner) — manter o aviso de licença e creditar a SkillCorner. Tracking por "
+        "transmissão (posições extrapoladas fora da imagem); ~97% das identidades corretas segundo a própria fonte.",
+        "https://github.com/SkillCorner/opendata", connector="SkillCornerProvider", raw_tier="OFFICIAL",
+    ),
 }
 
 SIMULATED_ID_RANGES = ((880_000, 889_999), (900_000, 989_999))
@@ -188,7 +197,7 @@ def source_from_internal_id(match_id: int) -> str:
             return "simulated"
     if mid == UPLOAD_ID:
         return "upload"
-    for key in ("fotmob", "openplay", "cbf", "open_matchday", "brasileirao", "understat", "intl", "openfootball", "fdcouk", "espn",
+    for key in ("skillcorner", "fotmob", "openplay", "cbf", "open_matchday", "brasileirao", "understat", "intl", "openfootball", "fdcouk", "espn",
                 "football_data", "api_football", "wyscout"):
         off = SOURCES[key].id_offset
         if mid >= off:

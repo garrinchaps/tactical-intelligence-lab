@@ -255,6 +255,12 @@ def render(ctx: MatchContext) -> None:
             only = st.radio("Mostrar", [ctx.target_team, "Ambas as equipes"] if ctx.target_team in teams else ["Ambas as equipes"],
                             horizontal=True, key=f"ps_team_{ctx.match_id}")
             comparison_table(player_stats_table(ps, None if only == "Ambas as equipes" else only))
+            from src.data_hub import provenance as _pv
+
+            st.caption(_pv.caption(ctx.bundle.source, data_level=ctx.bundle.level))
+            if _pv.has_tracking_physical(ps):
+                st.caption(_pv.caption(ctx.bundle.source, method="tracking_fisico")
+                           + " (distância, sprints e velocidade máxima)")
             provenance_panel(ctx.registry)
         else:
             source_gap("estatísticas individuais de atletas", ctx.bundle.source,
