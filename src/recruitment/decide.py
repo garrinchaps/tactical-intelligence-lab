@@ -157,7 +157,8 @@ def candidate_pool(universe: pd.DataFrame, profile: SearchProfile, buyer: Option
     from src.data_lake.ids import team_core
     from src.squad.formations import fit as pos_fit
 
-    stats = {"universo": 0, "posicao": 0, "proprio_clube": 0, "idade": 0, "verba_grosseira": 0, "duplicados": 0}
+    stats = {"universo": 0, "posicao": 0, "proprio_clube": 0, "idade": 0, "verba_grosseira": 0, "duplicados": 0,
+             "fora_pre_selecao": 0}
     if universe is None or universe.empty or "papel" not in universe:
         return pd.DataFrame(), stats
     u = universe
@@ -190,6 +191,9 @@ def candidate_pool(universe: pd.DataFrame, profile: SearchProfile, buyer: Option
     q = pd.to_numeric(u["qualidade"], errors="coerce") if "qualidade" in u else pd.Series(np.nan, index=u.index)
     p = pd.to_numeric(u["potencial"], errors="coerce") if "potencial" in u else pd.Series(np.nan, index=u.index)
     key = q.fillna(0) if profile.objetivo == "agora" else pd.concat([q, p], axis=1).max(axis=1).fillna(0)
+    # auditoria r29: o corte da pré-seleção é por overall/potencial, ANTES do encaixe na função — quem encaixa bem mas
+    # tem overall menor pode ficar de fora; a contagem é dita na tela (nunca um corte calado)
+    stats["fora_pre_selecao"] = max(0, len(u) - int(limit))
     u = u.assign(_pre=key.values).sort_values("_pre", ascending=False).head(limit).drop(columns=["_pre"])
     return u, stats
 

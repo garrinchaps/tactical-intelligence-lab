@@ -155,7 +155,8 @@ def _ranking_block(res: Dict[str, Any], key: str) -> Optional[Dict[str, Any]]:
     f = res["filtros"]
     st.caption(f"Universo {f.get('universo', 0)} · fora pela posição {f.get('posicao', 0)} · do próprio clube "
                f"{f.get('proprio_clube', 0)} · idade {f.get('idade', 0)} · verba {f.get('verba_grosseira', 0)} · "
-               f"duplicados juntados {f.get('duplicados', 0)}.")
+               f"duplicados juntados {f.get('duplicados', 0)} · fora da pré-seleção por overall/potencial (antes do "
+               f"encaixe na função) {f.get('fora_pre_selecao', 0)}.")
     for name, df, col in (("Fora do perfil", res["fora_do_perfil"], "motivo_fora"),
                           ("Sem base para recomendar", res["sem_base"], "motivo_sem_base")):
         if df is not None and not df.empty:

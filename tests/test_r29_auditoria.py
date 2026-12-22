@@ -175,3 +175,11 @@ def test_reacao_do_rival_ignora_partidas_simuladas(tmp_path):
     c.close()
     r = OP.behind_from_db(_DB(), ["Rival"], 20)
     assert r["jogos"] == 1 and r["ficou_atras"] == 1 and r["perdeu"] == 0
+
+
+def test_corte_da_pre_selecao_e_contado():
+    from src.recruitment.profile import SearchProfile
+
+    u = _universe()
+    pool, stats = Dc.candidate_pool(u, SearchProfile(clube="Comprador FC", posicao="ST"), limit=10)
+    assert len(pool) == 10 and stats["fora_pre_selecao"] > 0
