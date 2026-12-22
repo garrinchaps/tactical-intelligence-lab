@@ -9,7 +9,7 @@ from src.ui import nav
 from src.ui.components import source_gap
 from src.ui.names import pt
 
-SECTIONS = ["📊 Resumo", "🕸️ Redes & xT", "👤 Jogadores", "⚖️ Fortes e fracos", "⚔️ Duas equipes", "🧩 Padrões e histórico"]
+SECTIONS = ["📊 Resumo", "🕸️ Redes & xT", "👤 Jogadores", "⚖️ Fortes e fracos", "⚔️ Duas equipes", "🧩 Padrões e histórico", "📋 Pós-jogo"]
 BOTH = "⚖️ Os dois times"
 
 
@@ -131,6 +131,10 @@ def render(current_context, match_bar=None) -> None:
 
             for team, c in sides:
                 lab_report.render(c, team)
+    elif sec == SECTIONS[6]:                      # rodada 29: pós-jogo num lugar só
+        from src.ui.pages import postmatch_view
+
+        each(lambda team, c, i: postmatch_view.render(c, team))
     elif sec == SECTIONS[1]:
         if ctx.has_events:
             networks.render(ctx)
