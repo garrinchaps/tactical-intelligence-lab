@@ -129,10 +129,17 @@ def behind_from_db(db, names: Sequence[str], n: int = 20) -> Dict[str, Any]:
     except Exception:                                   # noqa: BLE001
         gsql = ""
     with db.connect() as conn:
+        # auditoria r29: partidas de exemplo (SIMULATED) e enviadas à mão (UPLOAD) não descrevem o rival real
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(matches)")}
+        real = ""
+        if "data_level" in cols:
+            real += " AND COALESCE(m.data_level, '') NOT IN ('SIMULATED', 'UPLOAD')"
+        if "data_source" in cols:
+            real += " AND LOWER(COALESCE(m.data_source, '')) NOT IN ('simulated', 'upload')"
         m = pd.read_sql_query(
             f"SELECT m.match_id, m.match_date AS data, m.home_team_name AS home, m.away_team_name AS away, "
             f"m.home_score, m.away_score, m.competition_name AS competition FROM matches m WHERE "
-            f"(m.home_team_name IN ({ph}) OR m.away_team_name IN ({ph})) AND m.home_score IS NOT NULL{gsql} "
+            f"(m.home_team_name IN ({ph}) OR m.away_team_name IN ({ph})) AND m.home_score IS NOT NULL{gsql}{real} "
             f"ORDER BY m.match_date DESC LIMIT {int(n) * 4}", conn, params=names + names)
         if m.empty:
             return behind_reaction(pd.DataFrame(), None, names)

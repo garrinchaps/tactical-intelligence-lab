@@ -146,3 +146,32 @@ def test_vitrine_nao_conta_exemplos_simulados_como_base_real(tmp_path):
     assert all(r["fonte"] not in ("simulated", "upload") for r in pub["cobertura"]["por_fonte"])
     assert pub["cobertura"]["total_registros"] == sum(pub["cobertura"][k] for k in ("com_lances", "com_estatisticas",
                                                                                    "so_placar"))
+
+
+# ───────────────────────────── perfil do rival ─────────────────────────────
+def test_reacao_do_rival_ignora_partidas_simuladas(tmp_path):
+    """Antes: 'como reage quando sai atrás' contava partidas de exemplo (SIMULATED) como jogos reais do rival."""
+    import sqlite3
+
+    from src.analytics import opponent_profile as OP
+
+    class _DB:
+        def connect(self):
+            return sqlite3.connect(p)
+
+    p = tmp_path / "r.db"
+    c = sqlite3.connect(p)
+    c.execute("CREATE TABLE matches (match_id INT, match_date TEXT, home_team_name TEXT, away_team_name TEXT, "
+              "home_score INT, away_score INT, competition_name TEXT, data_level TEXT, data_source TEXT)")
+    c.execute("CREATE TABLE match_timeline (match_id INT, minute INT, extra_minute INT, team_name TEXT, "
+              "player_name TEXT, related_player TEXT, event_type TEXT, detail TEXT)")
+    c.executemany("INSERT INTO matches VALUES (?,?,?,?,?,?,?,?,?)", [
+        (1, "2026-12-10", "Rival", "A", 2, 1, "Liga", "BOXSCORE", "espn"),
+        (2, "2026-12-03", "Rival", "B", 0, 1, "Liga", "SIMULATED", "simulated")])
+    c.executemany("INSERT INTO match_timeline VALUES (?,?,?,?,?,?,?,?)", [
+        (1, 20, None, "A", "x", None, "Goal", "Normal Goal"), (1, 60, None, "Rival", "y", None, "Goal", ""),
+        (1, 85, None, "Rival", "z", None, "Goal", ""), (2, 70, None, "B", "w", None, "Goal", "Normal Goal")])
+    c.commit()
+    c.close()
+    r = OP.behind_from_db(_DB(), ["Rival"], 20)
+    assert r["jogos"] == 1 and r["ficou_atras"] == 1 and r["perdeu"] == 0
