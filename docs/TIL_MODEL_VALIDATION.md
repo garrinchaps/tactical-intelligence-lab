@@ -102,51 +102,65 @@ Na base real (GitHub Actions): Actions → **Site - diagnóstico de memória (ma
 
 ## 6. Resultados
 
-### 6.1 Primeira execução na base REAL (22/12/2026, GitHub Actions run 51034223310)
+### 6.1 Execução na base REAL depois das correções da auditoria (22/12/2026, run 51042274938)
 
-- **Base:** a base cheia do robô diário (`trabalho.db`, 4,9 GB aberta, jogos de 07/12/2023 a 21/12/2026). A
-  primeira tentativa, com a base reduzida do site, deu "inconclusivo" por falta de histórico (run 51033532045).
+- **Base:** a base cheia do robô diário (`trabalho.db`, 4,9 GB aberta, jogos de 07/12/2023 a 21/12/2026). A base
+  reduzida do site deu "inconclusivo" por falta de histórico (run 51033532045).
 - **Desenho:** um corte em 01/07/2025, 365 dias antes e 365 depois, bootstrap 300× reamostrando JOGADORES
-  (semente 29). Ao todo 10.619 jogadores; 1.316.902 atuações lidas.
+  (semente 29). Ao todo 10.619 jogadores.
+- **Correções aplicadas:** homônimos decididos SÓ pela janela antes do corte (1.241 fora). Quem ficou ambíguo só
+  depois (549) saiu por "alvo não medível". Quem sumiu porque o time saiu da cobertura (279) ficou desconhecido,
+  nunca 0 min.
+- **Estabilidade:** a 1ª execução, antes das correções (run 51034223310), deu os mesmos ρ na 3ª casa. O resultado é
+  estável.
+
+Diferenças (modelo − baseline) são PAREADAS, nas mesmas linhas, com IC 95% por bootstrap.
 
 **Alvo 1: nota média FotMob/ESPN no ano seguinte** (jogos ≥ 20 min)
 
-| previsor | ρ de Spearman [IC 95%] | n |
-|---|---|---|
-| nota do laboratório (só jogos antes do corte) | **0,288 [0,261; 0,312]** | 4.632 |
-| só minutos antes | 0,175 [0,154; 0,196] | 7.094 |
-| só a nota FotMob/ESPN do ano anterior | **0,447 [0,427; 0,468]** | 7.073 |
-| só valor de mercado | indisponível (o pacote não leva `tm_valores`) | 0 |
+| previsor | ρ de Spearman [IC 95%] | n | modelo − baseline (pareado) |
+|---|---|---|---|
+| nota do laboratório (só jogos antes do corte) | **0,288 [0,265; 0,313]** | 4.632 | — |
+| só minutos antes | 0,175 [0,155; 0,198] | 7.094 | **+0,112 [0,086; 0,140]** modelo melhor |
+| só a nota FotMob/ESPN do ano anterior | 0,447 [0,427; 0,467] | 7.073 | **−0,162 [−0,190; −0,137]** baseline melhor |
+| só valor de mercado | indisponível (o pacote não leva `tm_valores`) | 0 | — |
 
 **Alvo 2: produção por 90 na função no ano seguinte**
 
-| previsor | ρ [IC 95%] | n |
-|---|---|---|
-| nota do laboratório | **0,332 [0,307; 0,360]** | 4.260 |
-| só minutos antes | 0,067 [0,036; 0,094] | 5.036 |
-| só a nota do ano anterior | 0,282 [0,254; 0,309] | 4.933 |
+| previsor | ρ [IC 95%] | n | modelo − baseline (pareado) |
+|---|---|---|---|
+| nota do laboratório | **0,332 [0,302; 0,360]** | 4.258 | — |
+| só minutos antes | 0,066 [0,037; 0,093] | 5.034 | **+0,273 [0,244; 0,303]** modelo melhor |
+| só a nota do ano anterior | 0,282 [0,258; 0,309] | 4.931 | **+0,041 [0,012; 0,065]** modelo melhor |
 
-**Contratações** (mudança de clube detectada pelas escalações; o Transfermarkt não estava no pacote):
-- 17.410 candidatas e 5.254 medidas. As exclusões estão contadas: 10.706 censuradas (janela além do fim da base),
-  1.015 homônimos, 362 sem cobertura, 45 sem estado antes e 28 com identidade não confirmada.
-- 57,8% viraram jogador no clube novo (900+ min); a mediana foi de 1.121 min. **Isto é um TETO, não a taxa real**: detectadas pelos jogos, as transferências só incluem quem entrou em campo pelo clube novo (viés de sobrevivência — auditoria r29; o relatório agora diz isso na `regra`).
-- Erro de colocação da previsão: 28,7 pontos percentuais. O acaso daria 33,3.
+**Contratações** (mudança de clube detectada pelas escalações; o Transfermarkt não estava no pacote)
+- 17.410 candidatas e 5.443 medidas.
+- Exclusões contadas: 10.706 censuradas, 557 com alvo ambíguo depois, 378 sem cobertura, 252 homônimos antes,
+  46 sem estado antes e 28 com identidade não confirmada.
+- 58,1% "viraram jogador" (900+ min no clube novo). **É um TETO**, por viés de sobrevivência: pelos jogos só
+  aparece quem entrou em campo.
 
-**Leitura honesta:**
-1. A nota do laboratório **antecipa** o futuro, com o IC 95% acima de zero nos dois alvos e em quase todas as
-   ligas. Ela também parece **melhor que só minutos**, mas os ρ da tabela vêm de amostras diferentes (4.632 × 7.094);
-   a afirmação só vale pela diferença PAREADA (`modelo_menos_baseline` no relatório), que não foi transcrita aqui
-   (auditoria r29). Atenção: a nota do laboratório é a parte medida pelos jogos, NÃO o overall do Scout.
-2. Para prever a **nota futura**, a própria **nota FotMob/ESPN do ano anterior é MELHOR** (diferença −0,16, com
-   IC abaixo de zero). Isso é esperado, porque o alvo é medido na mesma régua. Mesmo assim, é um resultado
-   negativo que precisa ficar registrado.
-3. Para prever a **produção na função**, a nota do laboratório ganha por pouco (+0,04, IC [0,007; 0,069]).
-4. Algumas ligas ficam com IC que inclui zero na nota: Bélgica, Suécia, Série B, Eredivisie e Noruega.
-   Nelas a nota não está provada.
-5. **Próximo passo, já indicado:** testar uma combinação (nota do laboratório + nota externa do ano anterior),
-   validada no mesmo protocolo, antes de mexer no overall. Até lá o overall não muda.
-6. Auditoria r29: a correlação "com os minutos depois, todos incluídos" contava como 0 min quem sumiu da base porque
-   o TIME dele saiu da cobertura; agora esses ficam desconhecidos (`sem_cobertura_depois`). Os números desta seção
-   são de antes da correção e precisam ser refeitos.
-7. Também faltam: o baseline de valor de mercado (levar `tm_valores` ao pacote do robô), mais de um corte
-   (01/01/2025 e 01/01/2026) e o drift entre fotografias, que pede duas fotografias guardadas.
+| previsor | AUC "virou titular" (900+ min) [IC] | ρ minutos no clube novo | ρ nota no clube novo |
+|---|---|---|---|
+| nota do laboratório | 0,594 [0,575; 0,615] | 0,219 | 0,225 |
+| só minutos antes | **0,639 [0,624; 0,653]** | **0,286** | 0,163 |
+| só a nota do ano anterior | 0,591 [0,575; 0,607] | 0,210 | **0,299** |
+
+Erro de colocação da previsão no clube novo: 28,7 pontos percentuais. O acaso daria 33,3.
+
+**Leitura honesta**
+1. A nota do laboratório **antecipa** o futuro: IC 95% acima de zero nos dois alvos e na maioria das ligas. Ela é
+   a parte medida pelos jogos, NÃO o overall do Scout.
+2. Ganha de "só minutos" com folga, e ganha por pouco da nota do ano anterior para prever a **produção na função**.
+3. **Resultado negativo 1:** para prever a **nota futura**, a nota FotMob/ESPN do ano anterior é melhor. Isso é
+   esperado, porque o alvo é medido na mesma régua, mas fica registrado.
+4. **Resultado negativo 2:** para prever se o contratado **vira titular** no clube novo, os **minutos de antes**
+   acertam mais (AUC 0,64) que a nota (0,59). Para o motor de contratações, isso pede que o hábito de ser titular
+   entre como sinal próprio na viabilidade/risco. Fica na fila de calibração (roteiro mestre, item 1).
+5. Em algumas ligas o IC da nota inclui zero: Bélgica, Suécia, Série B, Eredivisie e Noruega. Nelas a nota não
+   está provada.
+6. **Próximos passos:**
+   - combinação nota do laboratório + nota externa do ano anterior, no mesmo protocolo (o overall não muda antes);
+   - baseline de valor de mercado (levar `tm_valores` ao pacote do robô);
+   - mais cortes (01/01/2025, 01/01/2026);
+   - drift entre fotografias (pede duas fotografias guardadas).
