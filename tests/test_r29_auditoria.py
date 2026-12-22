@@ -80,3 +80,38 @@ def test_alternativa_mais_barata_so_entre_recomendaveis():
     rk.loc[1, "indice"] = 72.0
     mb = Al.alternatives(rk, "a")["mais_barato"]
     assert mb and "MAIOR" in mb["porque"]
+
+
+# ───────────────────────────── backtest ─────────────────────────────
+def test_backtest_minutos_depois_desconhecidos_quando_o_time_sai_da_base():
+    """Antes: quem sumia da base depois do corte virava 0 min ('não jogou'), mesmo quando o TIME dele também sumiu
+    (liga fora da cobertura) — ausência de dado virava zero na métrica 'sem sobrevivência'."""
+    from src.validation import backtest as B
+
+    cut = "2024-07-01"
+    st = pd.DataFrame({"core": ["a", "b"], "player_name": ["A", "B"], "comp": ["L", "L"], "family": ["ST", "ST"],
+                       "team_name": ["Time Coberto", "Time Sumido"], "ultimo_time": ["Time Coberto", "Time Sumido"],
+                       "modelo": [60.0, 50.0], "desempenho_90": [60.0, 50.0], "minutos": [2000, 2000], "jogos": [25, 25],
+                       "nota_anterior": [7.0, 6.8]})
+    games = pd.DataFrame({"core": ["a", "b"], "day": ["2024-01-10", "2024-01-10"], "team_name": ["Time Coberto",
+                          "Time Sumido"], "minutes": [90, 90], "player_name": ["A", "B"], "match_id": [1, 2]})
+    matches = pd.DataFrame({"day": ["2024-01-10", "2024-01-10", "2024-09-01"], "comp": ["L", "L", "L"],
+                            "home_team_name": ["Time Coberto", "Time Sumido", "Time Coberto"],
+                            "away_team_name": ["X", "Y", "Z"]})
+    out = B.cutoff_rows(games, matches, cut, B.config(), state=st)
+    df = out["linhas"].set_index("core")
+    assert df.loc["a", "minutos_depois"] == 0            # o time jogou e ele não: 0 é fato
+    assert pd.isna(df.loc["b", "minutos_depois"])        # o time sumiu da base: desconhecido, nunca zero
+    assert out["contagens"]["sem_cobertura_depois"] == 1
+
+
+def test_backtest_contratacoes_pelos_jogos_declaram_vies_de_sobrevivencia():
+    from src.validation import backtest as B
+
+    g = pd.DataFrame({"core": ["a"] * 6, "player_name": ["A"] * 6, "team_name": ["T1"] * 3 + ["T2"] * 3,
+                      "day": ["2024-01-01", "2024-01-08", "2024-01-15", "2024-02-01", "2024-02-08", "2024-02-15"],
+                      "minutes": [90] * 6, "rating": [7.0] * 6, "match_id": range(6)})
+    m = pd.DataFrame({"day": g["day"], "comp": "L", "home_team_name": g["team_name"], "away_team_name": "X"})
+    res = B.transfers_backtest(g, m, B.config(), transfers=pd.DataFrame(), n_boot=10,
+                               span={"inicio": "2020-01-01", "fim": "2030-01-01"})
+    assert "SOBREVIVÊNCIA" in res["regra"] and "inclui quem jogou pouco ou nada" not in res["regra"]

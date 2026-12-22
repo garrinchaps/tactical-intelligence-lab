@@ -129,12 +129,14 @@ Na base real (GitHub Actions): Actions → **Site - diagnóstico de memória (ma
 **Contratações** (mudança de clube detectada pelas escalações; o Transfermarkt não estava no pacote):
 - 17.410 candidatas e 5.254 medidas. As exclusões estão contadas: 10.706 censuradas (janela além do fim da base),
   1.015 homônimos, 362 sem cobertura, 45 sem estado antes e 28 com identidade não confirmada.
-- 57,8% viraram jogador no clube novo (900+ min); a mediana foi de 1.121 min.
+- 57,8% viraram jogador no clube novo (900+ min); a mediana foi de 1.121 min. **Isto é um TETO, não a taxa real**: detectadas pelos jogos, as transferências só incluem quem entrou em campo pelo clube novo (viés de sobrevivência — auditoria r29; o relatório agora diz isso na `regra`).
 - Erro de colocação da previsão: 28,7 pontos percentuais. O acaso daria 33,3.
 
 **Leitura honesta:**
 1. A nota do laboratório **antecipa** o futuro, com o IC 95% acima de zero nos dois alvos e em quase todas as
-   ligas. Ela também é **melhor que só minutos**.
+   ligas. Ela também parece **melhor que só minutos**, mas os ρ da tabela vêm de amostras diferentes (4.632 × 7.094);
+   a afirmação só vale pela diferença PAREADA (`modelo_menos_baseline` no relatório), que não foi transcrita aqui
+   (auditoria r29). Atenção: a nota do laboratório é a parte medida pelos jogos, NÃO o overall do Scout.
 2. Para prever a **nota futura**, a própria **nota FotMob/ESPN do ano anterior é MELHOR** (diferença −0,16, com
    IC abaixo de zero). Isso é esperado, porque o alvo é medido na mesma régua. Mesmo assim, é um resultado
    negativo que precisa ficar registrado.
@@ -143,5 +145,8 @@ Na base real (GitHub Actions): Actions → **Site - diagnóstico de memória (ma
    Nelas a nota não está provada.
 5. **Próximo passo, já indicado:** testar uma combinação (nota do laboratório + nota externa do ano anterior),
    validada no mesmo protocolo, antes de mexer no overall. Até lá o overall não muda.
-6. Também faltam: o baseline de valor de mercado (levar `tm_valores` ao pacote do robô), mais de um corte
+6. Auditoria r29: a correlação "com os minutos depois, todos incluídos" contava como 0 min quem sumiu da base porque
+   o TIME dele saiu da cobertura; agora esses ficam desconhecidos (`sem_cobertura_depois`). Os números desta seção
+   são de antes da correção e precisam ser refeitos.
+7. Também faltam: o baseline de valor de mercado (levar `tm_valores` ao pacote do robô), mais de um corte
    (01/01/2025 e 01/01/2026) e o drift entre fotografias, que pede duas fotografias guardadas.

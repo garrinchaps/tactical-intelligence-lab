@@ -418,6 +418,16 @@ def auto_cutoffs(span: Dict[str, Optional[str]], lookback: int = LOOKBACK_DAYS, 
     return out
 
 
+def covered_teams(matches: pd.DataFrame, start: str, end: str) -> set:
+    """Núcleos dos times com partida na base em [start, end)."""
+    from src.data_lake.ids import team_core
+
+    m = _window(matches, start, end)
+    if m is None or m.empty:
+        return set()
+    return {team_core(str(t)) for t in pd.concat([m["home_team_name"], m["away_team_name"]]).dropna().unique()}
+
+
 def cutoff_rows(games: pd.DataFrame, matches: pd.DataFrame, cutoff: str, cfg: Dict[str, Any],
                 values: Optional[Dict[str, float]] = None, state: Optional[pd.DataFrame] = None) -> Dict[str, Any]:
     """Linhas (jogador × corte) com previsores (só passado) e alvos (só futuro) + contagem de cada filtro."""
@@ -430,10 +440,20 @@ def cutoff_rows(games: pd.DataFrame, matches: pd.DataFrame, cutoff: str, cfg: Di
     S = S[~S["core"].isin(amb)]
     counts["homonimos_fora"] = counts["com_minutos_antes"] - int(len(S))
     df = S.merge(O, on="core", how="left")
-    df["minutos_depois"] = pd.to_numeric(df["minutos_depois"], errors="coerce").fillna(0)   # não jogou = 0 min (fato)
+    # auditoria r29: "não jogou = 0 min" só vale quando o ÚLTIMO time dele aparece na base depois do corte (o time
+    # jogou e ele não). Time que some da base (liga fora da cobertura, rebaixado para série não coberta) = minutos
+    # DESCONHECIDOS (NaN, contados), nunca zero.
+    mins_after = pd.to_numeric(df["minutos_depois"], errors="coerce")
+    covered = covered_teams(matches, cutoff, _shift(cutoff, cfg["horizonte"]))
+    from src.data_lake.ids import team_core
+
+    team_ok = df["ultimo_time"].map(lambda t: team_core(str(t or "")) in covered)
+    unknown = mins_after.isna() & ~team_ok
+    df["minutos_depois"] = mins_after.where(mins_after.notna() | unknown, 0.0)    # não jogou com o time em campo = 0
+    counts["sem_cobertura_depois"] = int(unknown.sum())
     enough = df["minutos_depois"] >= cfg["min_depois"]
     counts["com_minutos_depois"] = int(enough.sum())
-    counts["menos_minutos_depois"] = int((~enough).sum())
+    counts["menos_minutos_depois"] = int((~enough & df["minutos_depois"].notna()).sum())
     for t in TARGETS:
         df.loc[~enough, t] = np.nan                         # desempenho só se jogou o bastante para medir
     df["valor"] = df["core"].map(values or {})
@@ -529,10 +549,16 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
     tm = transfers_from_tm(transfers)
     T = tm if not tm.empty else detect_transfers(games, horizon=cfg["horizonte"])
     fonte = "Transfermarkt (tm_transferencias)" if not tm.empty else "jogos (mudança de clube nas escalações)"
-    res: Dict[str, Any] = {"fonte": fonte, "regra": (
-        "inclui quem jogou pouco ou nada no clube novo (minutos baixos = resultado). Fora só: janela depois do fim da "
-        "base (censurado), clube novo sem jogos na base no período (sem cobertura), jogador sem jogos pelo clube antigo "
-        "antes da data (identidade não confirmada) e nomes com dois clubes ao mesmo tempo (homônimos).")}
+    regra = ("inclui quem jogou pouco ou nada no clube novo (minutos baixos = resultado). Fora só: janela depois do fim "
+             "da base (censurado), clube novo sem jogos na base no período (sem cobertura), jogador sem jogos pelo clube "
+             "antigo antes da data (identidade não confirmada) e nomes com dois clubes ao mesmo tempo (homônimos).")
+    if tm.empty:
+        # auditoria r29: pelos jogos, só aparece quem ENTROU EM CAMPO no clube novo — ninguém tem 0 min; a frase
+        # "inclui quem não jogou" seria falsa aqui e a % que "virou jogador" fica inflada.
+        regra = ("VIÉS DE SOBREVIVÊNCIA: transferências detectadas pelos jogos só incluem quem entrou em campo pelo "
+                 "clube novo (ninguém com 0 min); a % que 'virou jogador' é um teto, não a taxa real. " + regra.split(
+                     ". ", 1)[1])
+    res: Dict[str, Any] = {"fonte": fonte, "regra": regra}
     if T.empty:
         res.update(n=0, status="inconclusivo (nenhuma transferência encontrada)")
         return res
