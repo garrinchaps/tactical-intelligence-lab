@@ -500,7 +500,10 @@ def _traits_table(items: List[Dict[str, Any]], better_word: str) -> pd.DataFrame
 # ------------------------------------------------------------------------------------------------ próximo jogo
 @_perf_timed("squad._matchday")
 @st.cache_data(show_spinner=False, max_entries=48, persist="disk")  # rodada 14: sobrevive ao fechar o app
-def _matchday(team: str, version: str, n: int, target_competition: Optional[str] = None) -> Dict[str, Any]:
+def _matchday(team: str, version: str, n: int, target_competition: Optional[str] = None,
+              ref_day: Optional[str] = None) -> Dict[str, Any]:
+    """`ref_day` = kickoff do jogo analisado (r28v, TIL-FUT-066): a carga é a da véspera do jogo, não a de hoje. Faz
+    parte da chave do cache — trocar de jogo recalcula a carga."""
     from src.squad import matchday as M
     from src.ui.context import get_service
     from src.ui.pages.clubs import same_team_names
@@ -524,7 +527,7 @@ def _matchday(team: str, version: str, n: int, target_competition: Optional[str]
             bg_fetch.schedule("teams:" + "|".join(sorted(names)), lambda: svc_.fotmob.ensure_teams(list(names), n=12))
     except Exception:
         pass
-    info = M.player_table(db, names, n=n, tm_values=tm, target_competition=target_competition)
+    info = M.player_table(db, names, n=n, tm_values=tm, target_competition=target_competition, ref_day=ref_day)
     return {"info": info, "names": names}
 
 
@@ -634,12 +637,14 @@ def _xi_names(xi) -> list:
         return []
 
 
-def _load_panel(mine, theirs, team, rival, xm, xr) -> None:
-    """Rodada 28u (TIL-FUT-049): carga e recuperação de quem deve começar, lado a lado — camada à parte."""
+def _load_panel(mine, theirs, team, rival, xm, xr, ref: Optional[Dict[str, Any]] = None) -> None:
+    """Rodada 28u (TIL-FUT-049): carga e recuperação de quem deve começar, lado a lado — camada à parte.
+    r28v (TIL-FUT-066/067/068): data de referência (véspera do kickoff × até hoje), cobertura e escopo declarados."""
     from src.squad import load as L
 
     with st.expander("🔋 Carga e recuperação (minutos e descanso)", expanded=False):
-        st.caption(L.LIMITS)
+        st.markdown("**Referência:** " + ((ref or {}).get("texto") or "carga até hoje — sem data de jogo"))
+        st.caption(L.LIMITS + " ❔ inconclusivo = há jogo na janela sem minutos na fonte: o número mostrado é o PISO.")
         c1, c2 = st.columns(2)
         for col, df, name, xi in ((c1, mine, team, xm), (c2, theirs, rival, xr)):
             with col:
@@ -663,16 +668,41 @@ def _grouped(rows, field: str) -> str:
 
 
 @st.cache_data(show_spinner=False, max_entries=64, persist="disk")
-def _predict_cached(home, away, home_names, away_names, comp, kickoff, kind, version, neutral=False):
+def _predict_cached(home, away, home_names, away_names, comp, kickoff, kind, version, neutral=False, manual_leg=None,
+                    fixture_items=None):
     from src.analytics import score_probs as SP
     from src.ui.context import get_service
 
     return SP.predict(get_service().db, home, away, list(home_names), list(away_names), comp, kickoff, kind,
-                      neutral=bool(neutral))
+                      neutral=bool(neutral), fixture=dict(fixture_items or ()) or None,
+                      first_leg_manual=tuple(manual_leg) if manual_leg else None)
+
+
+@st.cache_data(show_spinner=False, max_entries=64, ttl=3600)
+def _venue_cached(fixture_items, home_names, version):
+    from src.analytics import score_probs as SP
+    from src.ui.context import get_service
+
+    return SP.venue_state(get_service().db, dict(fixture_items or ()) or None, list(home_names))
+
+
+def _fx_items(f) -> tuple:
+    """Campos do jogo que importam para fase e mando, num formato que o cache aceita."""
+    if f is None:
+        return ()
+    keep = ("competition", "kickoff", "home", "away", "venue", "stage", "round", "leg", "notes", "neutral", "neutralSite")
+    return tuple((k, str(f.get(k))) for k in keep if k in f and f.get(k) is not None and str(f.get(k)) not in ("nan", "None", ""))
+
+
+def _fmt_day(x) -> str:
+    d = pd.to_datetime(x, errors="coerce")
+    return "—" if pd.isna(d) else d.strftime("%d/%m/%Y")
 
 
 def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
-    """Rodada 25b: placares mais prováveis (estilo Sofascore), vitória/empate/derrota e classificação/título."""
+    """Rodada 25b: placares mais prováveis (estilo Sofascore), vitória/empate/derrota e classificação/título.
+    r28v: fase com método e confiança (TIL-FUT-070), ida não verificada sem classificação e ida informada à mão
+    (071), mapa 0–7 inteiro (073), mando em três estados (074) e data de corte de cada time (075)."""
     import plotly.graph_objects as go
 
     from src.analytics import score_probs as SP
@@ -682,16 +712,34 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
     hn, an = (my_names, rv_names) if home_is_me else (rv_names, my_names)
     comp = str(f["competition"]) if f is not None else ""
     kick = str(f["kickoff"]) if f is not None else ""
-    kinds = {"auto": "Detectar sozinho", "pontos": "Campeonato (pontos)", "unico": "Mata-mata (jogo único)",
+    fxi = _fx_items(f)
+    kinds = {"auto": "Detectar sozinho", "pontos": "Campeonato / fase de liga ou de grupos (pontos)",
+             "ida": "Mata-mata (jogo de ida)", "unico": "Mata-mata (jogo único)",
              "volta": "Mata-mata (jogo de volta)", "final": "Final"}
     with st.expander("🎲 Probabilidades do jogo — placares, resultado e classificação", expanded=True):
         kind = st.selectbox("Tipo de jogo", list(kinds), format_func=kinds.get, key=f"{w}_kind_{team}",
                             help="Em mata-mata o empate vai para prorrogação/pênaltis; no jogo de volta o placar da ida "
-                                 "(achado na base) entra na conta; na final a classificação é o título.")
-        neutral = st.checkbox("Campo neutro (sem vantagem de mando)", value=kind == "final", key=f"{w}_neutral_{team}_{kind}",
-                              help="Finais em jogo único e jogos em outro país normalmente não têm mandante de verdade. "
-                                   "A base não diz se o estádio é neutro: confira e marque aqui.")
-        r = _predict_cached(home, away, tuple(hn), tuple(an), comp, kick, kind, f"{version}|r28u", neutral)
+                                 "(achado na base ou informado por você) entra na conta; na final a classificação é o "
+                                 "título. 'Detectar sozinho' usa a fase da fonte, a ida achada na base e, por último, o "
+                                 "nome da competição — e diz qual foi.")
+        # TIL-FUT-074: mando em três estados, nunca "neutro" só porque é final
+        vs = _venue_cached(fxi, tuple(hn), version) if f is not None else \
+            {"estado": "nao_identificado", "metodo": "jogo hipotético: sem estádio"}
+        vs_txt = {"casa_confirmada": f"{home} em casa (confirmado)", "neutro_confirmado": "campo neutro (confirmado)",
+                  "nao_identificado": "não identificado"}[vs["estado"]]
+        mando = {"auto": f"Pela fonte/estádio — {vs_txt}", "casa": f"{home} em casa", "neutro": "Campo neutro"}
+        mch = st.radio("Mando de campo", list(mando), format_func=mando.get, horizontal=True, key=f"{w}_mando_{team}",
+                       help="A ESPN informa o estádio, não se o campo é neutro. 'Pela fonte' compara o estádio com a casa "
+                            "habitual do mandante na base; a sua escolha manual fica registrada na legenda.")
+        if mch == "auto":
+            neutral, mando_unknown = vs["estado"] == "neutro_confirmado", vs["estado"] == "nao_identificado"
+        else:
+            neutral, mando_unknown = mch == "neutro", False
+        manual = None
+        mk = f"{w}_ida_manual_{team}_{rival}"
+        if st.session_state.get(mk + "_on"):
+            manual = (int(st.session_state.get(mk + "_h", 0)), int(st.session_state.get(mk + "_a", 0)))
+        r = _predict_cached(home, away, tuple(hn), tuple(an), comp, kick, kind, f"{version}|r28v", neutral, manual, fxi)
         if not r.get("ok"):
             st.caption(f"Sem probabilidades: {r.get('motivo')}.")
             return
@@ -707,27 +755,75 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
         c[0].metric(f"Vitória {home}", f"{ph}%")
         c[1].metric("Empate", f"{pe}%")
         c[2].metric(f"Vitória {away}", f"{pa}%")
+        bs = r.get("base") or {}
+        cut = " · ".join(f"{k}: último jogo usado {_fmt_day(v.get('ultimo_jogo'))}" for k, v in bs.items())  # TIL-FUT-075
+        if mch != "auto":
+            mando_txt = ("campo neutro, escolhido por você (sem vantagem de mando)." if neutral
+                         else f"{home} com o mando (+10%), escolhido por você.")
+        elif vs["estado"] == "neutro_confirmado":
+            mando_txt = f"campo neutro ({vs['metodo']})."
+        elif vs["estado"] == "casa_confirmada":
+            mando_txt = f"{home} com o mando (+10%) — {vs['metodo']}."
+        else:
+            mando_txt = f"{home} com o mando (+10%) como está no calendário — mando NÃO confirmado ({vs['metodo']})."
         st.caption("**Previsão-base** (sem desfalques nem escalação do dia) · resultado nos 90 minutos, sem prorrogação · "
-                   f"{r.get('modelo', SP.MODEL_VERSION)} · dados até hoje · "
-                   + ("campo neutro (sem vantagem de mando)." if r.get("neutro") else f"{home} com o mando (+10%)."))
+                   f"{r.get('modelo', SP.MODEL_VERSION)} · dados até: {cut or '—'} · " + mando_txt)
+        if mando_unknown and not neutral:          # duas hipóteses quando o mando não foi confirmado
+            alt = _predict_cached(home, away, tuple(hn), tuple(an), comp, kick, kind, f"{version}|r28v", True, manual, fxi)
+            sh2 = _shares_100([(alt.get("resultado") or {}).get(x) for x in ("mandante", "empate", "visitante")]) \
+                if alt.get("ok") else None
+            if sh2:
+                st.caption(f"Hipótese de campo neutro: {home} {sh2[0]}% · empate {sh2[1]}% · {away} {sh2[2]}%. "
+                           "Confirme o mando acima para fixar uma das duas.")
+        fase = r.get("fase") or {}
+        st.caption(f"Tipo do jogo: **{kinds.get(r.get('tipo'), 'fase não identificada')}** · como foi definido: "
+                   f"{fase.get('metodo', '—')} · confiança {fase.get('confianca', '—')}.")      # TIL-FUT-070/085
+        if r.get("tipo") == "indefinido":
+            st.info("Fase da competição não identificada (a fonte não informa se é fase de liga/grupos ou mata-mata). "
+                    "Mostramos só o resultado dos 90 minutos — escolha o tipo do jogo acima para ver a classificação.")
+        if r.get("tipo") == "volta" and not r.get("classificacao"):           # TIL-FUT-071: nada de 0 x 0 presumido
+            ida = r.get("ida") or {}
+            extra = (f" As fontes discordam do placar da ida de {ida.get('data')}: "
+                     + ", ".join(f"{b} x {a}" for a, b in ida.get("placares") or []) + ".") if ida.get("divergente") else ""
+            st.warning(f"Jogo de ida não verificado ({r.get('ida_status')}): sem chance de classificação — o placar da "
+                       f"ida NÃO é suposto 0 x 0.{extra} Se você sabe o placar, informe abaixo.")
+        if r.get("tipo") == "volta" and r.get("ida_status") != "achada na base":
+            with st.form(f"{mk}_form", border=False):
+                c1, c2, c3 = st.columns([1, 1, 2])
+                c1.number_input(f"Gols de {home} na ida", 0, 20, int(st.session_state.get(mk + "_h", 0)), key=mk + "_h_in")
+                c2.number_input(f"Gols de {away} na ida", 0, 20, int(st.session_state.get(mk + "_a", 0)), key=mk + "_a_in")
+                use = c3.checkbox("Usar o placar da ida que informei", value=bool(st.session_state.get(mk + "_on")),
+                                  key=mk + "_on_in")
+                if st.form_submit_button("Aplicar placar da ida"):
+                    st.session_state[mk + "_h"] = int(st.session_state.get(mk + "_h_in", 0))
+                    st.session_state[mk + "_a"] = int(st.session_state.get(mk + "_a_in", 0))
+                    st.session_state[mk + "_on"] = bool(use)
+                    st.rerun()
         if r.get("classificacao"):
             cl = r["classificacao"]
             word = "título" if r.get("titulo") else "classificação"
-            ida = r.get("ida")
+            ida = r.get("ida") if r.get("tipo") == "volta" else None
+            if ida and ida.get("origem") == "informado pelo usuário":
+                ida_txt = (f" · ida (informado pelo usuário): {home} {ida['gols_mandante_hoje']} x "
+                           f"{ida['gols_visitante_hoje']} {away}")
+            elif ida:
+                ida_txt = (f" · ida em {_fmt_day(ida.get('data'))} (achada na base, {ida.get('fontes', 1)} fonte(s)): "
+                           f"{home} {ida['gols_mandante_hoje']} x {ida['gols_visitante_hoje']} {away}")
+            else:
+                ida_txt = ""
             st.markdown(f"**Chance de {word}:** {home} **{100 * cl['mandante']:.0f}%** × {away} "
                         f"**{100 * cl['visitante']:.0f}%** — {100 * cl['prorrogacao_ou_penaltis']:.0f}% de ir para "
-                        "prorrogação/pênaltis" + (f" · ida em {ida['data']}: {home} {ida['gols_mandante_hoje']} x "
-                                                   f"{ida['gols_visitante_hoje']} {away}" if ida else ""))
+                        "prorrogação/pênaltis" + ida_txt)
             st.caption("Empate no fim vai para a prorrogação (1/3 dos gols esperados) e os pênaltis entram como 50% × 50% — "
-                       "isso é PREMISSA, não medida (a base não tem cobradores e goleiros de pênalti)."
-                       + ("" if ida or r.get("tipo") != "volta" else " Jogo de ida não encontrado na base: conta como 0 x 0."))
-        m = np.array(r["matriz"])[:6, :6]
-        fig = go.Figure(go.Heatmap(z=100 * m, x=[str(j) for j in range(6)], y=[str(i) for i in range(6)],
+                       "isso é PREMISSA, não medida (a base não tem cobradores e goleiros de pênalti).")
+        m = np.array(r["matriz"])                          # TIL-FUT-073: a matriz INTEIRA (0–7 gols de cada lado)
+        fig = go.Figure(go.Heatmap(z=100 * m, x=[str(j) for j in range(m.shape[1])], y=[str(i) for i in range(m.shape[0])],
                                    colorscale=[[0, "#0B1120"], [.5, "#1D4ED8"], [1, "#22D3EE"]], showscale=False,
                                    text=[[f"{100 * v:.1f}%" for v in row] for row in m], texttemplate="%{text}",
                                    hovertemplate=f"{home} %{{y}} x %{{x}} {away}: %{{text}}<extra></extra>"))
-        fig.update_layout(height=330, paper_bgcolor="#090D16", plot_bgcolor="#090D16", font=dict(color="#F5F7FB"),
-                          margin=dict(l=50, r=10, t=30, b=40), title=dict(text="Probabilidade de cada placar", font=dict(size=13)),
+        fig.update_layout(height=380, paper_bgcolor="#090D16", plot_bgcolor="#090D16", font=dict(color="#F5F7FB"),
+                          margin=dict(l=50, r=10, t=30, b=40), title=dict(text="Probabilidade de cada placar (0 a 7 gols)",
+                                                                          font=dict(size=13)),
                           xaxis=dict(title=f"gols {away}"), yaxis=dict(title=f"gols {home}", autorange="reversed"))
         a, b = st.columns([1.5, 1])
         a.plotly_chart(fig, width="stretch", key=f"{w}_probmap_{team}")
@@ -736,14 +832,15 @@ def _probabilities(team, rival, my_names, rv_names, f, version, w) -> None:
                               f"**{100 * p['prob']:.1f}%**" for p in r["placares"][:6]))
         b.caption(f"Gols esperados: {home} {xg['mandante']:.2f} × {xg['visitante']:.2f} {away} · mais de 2,5 gols "
                   f"{100 * r['over_2_5']:.0f}% · ambos marcam {100 * r['ambos_marcam']:.0f}%")
-        if (r.get("massa_fora") or 0) > .005:
-            st.caption(f"Placares com 8+ gols de um lado (≈{100 * r['massa_fora']:.1f}%) ficam fora da matriz 0–7 e foram "
-                       "redistribuídos entre os placares mostrados.")
-        bs = r.get("base") or {}
+        st.caption(f"O mapa mostra a matriz inteira do modelo (0 a 7 gols de cada lado). Placares com 8+ gols de um lado "
+                   f"(≈{100 * (r.get('massa_fora') or 0):.2f}%) ficam fora dela e foram redistribuídos proporcionalmente "
+                   "entre os placares mostrados.")
         st.caption("ESTIMATIVA: força de cada time nos últimos 40 jogos com estatísticas, os mais recentes pesando mais (o 12º vale metade) — 70% gols esperados + 30% gols, "
                    "puxada para a média com poucos jogos), mando de campo ±10%, placares por Poisson com correção de "
                    "Dixon-Coles para placares baixos. Base: " + " · ".join(
-                       f"{k}: {v.get('jogos', 0)} jogos, ≈{v.get('jogos_efetivos', v.get('jogos', 0))} efetivos ({v.get('com_xg', 0)} com xG)" for k, v in bs.items()) +
+                       f"{k}: {v.get('jogos', 0)} jogos de {_fmt_day(v.get('primeiro_jogo'))} a "
+                       f"{_fmt_day(v.get('ultimo_jogo'))}, ≈{v.get('jogos_efetivos', v.get('jogos', 0))} efetivos "
+                       f"({v.get('com_xg', 0)} com xG)" for k, v in bs.items()) +
                    ". Não considera desfalques nem a escalação do dia.")
         if xg.get("entre_niveis"):
             st.caption("⚠️ Os dois times não têm competição em comum nos jogos da base: a força de cada um foi medida "
@@ -808,9 +905,11 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
     rv = _matchday(rival, version, n)
     # Recalcula a disponibilidade com o torneio do próximo jogo; amarelos/vermelhos de outra competição não contaminam o XI.
     target_comp = str(f["competition"]) if f is not None and f.get("competition") else None
-    if target_comp:
-        me = _matchday(team, version, n, target_comp)
-        rv = _matchday(rival, version, n, target_comp)
+    # r28v (TIL-FUT-066): a carga é medida até a VÉSPERA do kickoff; jogo hipotético (sem data) = carga até hoje
+    kick_ref = str(f["kickoff"]) if f is not None and f.get("kickoff") and str(f.get("kickoff")) not in ("nan", "None") else None
+    if target_comp or kick_ref:
+        me = _matchday(team, version, n, target_comp, ref_day=kick_ref)
+        rv = _matchday(rival, version, n, target_comp, ref_day=kick_ref)
     a, b = me["info"], rv["info"]
     if (a["jogadores"] is None or a["jogadores"].empty) or (b["jogadores"] is None or b["jogadores"].empty):
         note("Faltam escalações recentes", "Baixe os resumos dos jogos (estatísticas + escalações): "
@@ -971,7 +1070,7 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
                     st.markdown(f"**Dúvidas ({len(dv)}):** " + _grouped(dv.itertuples(), "duvida"))
                 st.markdown("**Por que cada jogador do rival deve começar**")
                 _xi_cards(xr, "#EF4444", rival)
-            _load_panel(a["jogadores"], b["jogadores"], team, rival, xm, xr)
+            _load_panel(a["jogadores"], b["jogadores"], team, rival, xm, xr, ref=a.get("carga_referencia"))
     with tabs[2]:
         if tabs[2].open is not False:          # rodada 27e: só a aba aberta é montada
             k1, k2 = st.columns(2)
