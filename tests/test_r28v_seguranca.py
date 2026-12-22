@@ -226,7 +226,7 @@ def _public_snapshot(c):
         out[f"lvl:{lvl}"] = c.get("/api/v1/matches", params={"data_level": lvl}).json()
     out["sources"] = c.get("/api/v1/sources").json()
     for mid in (1, 2, 3, 4, 5, 999):
-        r = c.get(f"/api/v1/matches/{mid}/report")
+        r = c.get(f"/api/v1/matches/{mid}/report", headers={"X-Request-ID": "fixo"})
         out[f"report{mid}"] = (r.status_code, r.json())
     return out
 
@@ -338,12 +338,34 @@ def test_api109_filtro_de_texto_por_time_e_competicao(tmp_path):
 def test_api109_envelope_de_erro_em_404_e_422(tmp_path):
     c = TestClient(create_app(_db(tmp_path / "a.sqlite", PUBLIC_ROWS)))
     r = c.get("/api/v1/matches/999/report")
-    assert r.status_code == 404 and r.json()["error"] == {"status": 404, "code": "nao_encontrado",
-                                                          "message": "Partida não encontrada."}
+    err = dict(r.json()["error"])
+    assert err.pop("request_id") == r.headers["x-request-id"]
+    assert r.status_code == 404 and err == {"status": 404, "code": "nao_encontrado", "message": "Partida não encontrada."}
     assert r.json()["detail"] == "Partida não encontrada."                   # compatível com quem lia 'detail'
     r = c.get("/api/v1/matches", params={"limit": 0})
     assert r.status_code == 422 and r.json()["error"]["code"] == "entrada_invalida"
     assert isinstance(r.json()["detail"], list)
+
+
+def test_api109_busca_volta_na_resposta_como_o_cliente_react_espera(tmp_path):
+    c = TestClient(create_app(_db(tmp_path / "a.sqlite", PUBLIC_ROWS)))
+    r = c.get("/api/v1/matches", params={"q": "São Paulo", "limit": 1}).json()
+    assert r["q"] == "São Paulo" and isinstance(r["has_more"], bool) and "next_cursor" in r
+    assert c.get("/api/v1/matches").json()["q"] is None
+
+
+def test_api109_x_request_id_no_registro_no_cabecalho_e_no_erro(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="til.api")
+    c = TestClient(create_app(_db(tmp_path / "a.sqlite", PUBLIC_ROWS)))
+    r = c.get("/api/v1/matches/999/report", headers={"X-Request-ID": "web-abc_123"})
+    assert r.headers["x-request-id"] == "web-abc_123" and r.json()["error"]["request_id"] == "web-abc_123"
+    assert "id=web-abc_123" in caplog.text and "status=404" in caplog.text
+    r = c.get("/api/v1/matches", params={"limit": 0}, headers={"X-Request-ID": "x" * 65})   # inválido = id novo
+    rid = r.headers["x-request-id"]
+    assert rid != "x" * 65 and r.json()["error"]["request_id"] == rid
+    r = c.get("/api/v1/matches", params={"q": "segredo"}, headers={"X-Request-ID": "<script>"})
+    assert r.status_code == 200 and r.headers["x-request-id"] != "<script>"
+    assert "segredo" not in caplog.text and "<script>" not in caplog.text
 
 
 # ============================================================== TIL-REACT-104 (parte servidor): /readyz com estados

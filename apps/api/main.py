@@ -311,10 +311,50 @@ class ApiError(HTTPException):
         self.code = code
 
 
-def _error_body(status: int, detail: Any, code: str | None = None) -> dict[str, Any]:
+def _error_body(status: int, detail: Any, code: str | None = None, request_id: str | None = None) -> dict[str, Any]:
     message = detail if isinstance(detail, str) else ERROR_CODES.get(status, "erro")
-    return {"detail": detail, "error": {"status": status, "code": code or ERROR_CODES.get(status, "erro"),
-                                         "message": message}}
+    err = {"status": status, "code": code or ERROR_CODES.get(status, "erro"), "message": message}
+    if request_id:
+        err["request_id"] = request_id
+    return {"detail": detail, "error": err}
+
+
+REQUEST_ID_RX = __import__("re").compile(r"^[A-Za-z0-9._:-]{1,64}$")
+API_LOG = __import__("logging").getLogger("til.api")
+
+
+class RequestIdMiddleware:
+    """Rodada 28v (combinado com o cliente React): `X-Request-ID` do cliente (só letras, números, . _ : -, até 64)
+    ou um novo; vai para o registro do servidor, para o cabeçalho da resposta e para `error.request_id`.
+    O registro leva só id, método, rota e status — nunca a consulta, o corpo ou o token."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        import uuid
+
+        raw = dict(scope.get("headers") or []).get(b"x-request-id", b"").decode("latin-1").strip()
+        rid = raw if REQUEST_ID_RX.match(raw) else uuid.uuid4().hex
+        scope.setdefault("state", {})["request_id"] = rid
+        status = {"v": None}
+
+        async def send_with_id(message):
+            if message.get("type") == "http.response.start":
+                status["v"] = message.get("status")
+                message = dict(message)
+                message["headers"] = list(message.get("headers") or []) + [(b"x-request-id", rid.encode("ascii"))]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_id)
+        finally:
+            route = scope.get("route")
+            API_LOG.info("requisicao id=%s metodo=%s rota=%s status=%s", rid, scope.get("method"),
+                         getattr(route, "path", None) or "?", status["v"])
 
 
 def _fold(value: Any) -> str:
@@ -399,15 +439,17 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     from starlette.exceptions import HTTPException as StarletteHTTPException
 
     @app.exception_handler(StarletteHTTPException)
-    async def _http_error(_request: Request, exc: StarletteHTTPException):
-        return JSONResponse(_error_body(exc.status_code, exc.detail, getattr(exc, "code", None)),
+    async def _http_error(request: Request, exc: StarletteHTTPException):
+        rid = getattr(request.state, "request_id", None)
+        return JSONResponse(_error_body(exc.status_code, exc.detail, getattr(exc, "code", None), rid),
                             status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
     @app.exception_handler(RequestValidationError)
-    async def _validation_error(_request: Request, exc: RequestValidationError):
+    async def _validation_error(request: Request, exc: RequestValidationError):
         from fastapi.encoders import jsonable_encoder
 
-        return JSONResponse(_error_body(422, jsonable_encoder(exc.errors())), status_code=422)
+        rid = getattr(request.state, "request_id", None)
+        return JSONResponse(_error_body(422, jsonable_encoder(exc.errors()), None, rid), status_code=422)
     allowed_origins = [
         origin.strip()
         for origin in os.getenv(
@@ -428,6 +470,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     app.state.limiter, app.state.busy = limiter, busy
 
     app.add_middleware(BodyLimitMiddleware)   # depois do CORS = camada de fora: corta antes de qualquer rota
+    app.add_middleware(RequestIdMiddleware)   # a mais de fora: até o 413 do limite de corpo leva o X-Request-ID
 
     def _limit(request: Request):
         # rodada 27x: com TIL_API_PRIVADA=1 as rotas pesadas exigem login. Rodada 28v: essa decisão saiu daqui e
@@ -473,7 +516,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         return "pronta", (int(row[0]) if row and row[0] is not None else None)
 
     @app.get("/readyz")
-    def readyz():
+    def readyz(request: Request):
         """Rodada 28v (parte servidor do TIL-REACT-104): processo × base × configuração, sem caminho nem segredo.
         200 só com base pronta e configuração segura; o resto = 503 com o estado (o painel mostra o motivo)."""
         from fastapi.responses import JSONResponse
@@ -486,7 +529,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         body = {"status": "ready" if ready else "not_ready", "processo": "vivo", "base": base,
                 "configuracao": config, "versao_esquema": version}
         if not ready:
-            body.update(_error_body(503, detail))
+            body.update(_error_body(503, detail, None, getattr(request.state, "request_id", None)))
         return JSONResponse(body, status_code=200 if ready else 503)
 
     @app.get("/api/v1/matches")
@@ -561,8 +604,9 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
             if note:
                 it["attribution"] = note
         nxt = encode_cursor(items[-1]["match_date"], items[-1]["match_id"]) if has_more and items else None
+        # rodada 28v: os filtros de texto voltam na resposta (o cliente só dá a busca por aplicada se `q` voltar igual)
         return {"items": items, "limit": limit, "offset": offset, "license_mode": lic.mode(),
-                "next_cursor": nxt, "has_more": has_more}
+                "next_cursor": nxt, "has_more": has_more, "q": q, "team": team, "competition": competition}
 
     @app.get("/api/v1/sources")
     def sources() -> dict[str, list[dict[str, Any]]]:

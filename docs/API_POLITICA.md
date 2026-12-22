@@ -59,11 +59,15 @@ duas bases.
   diz se há próxima página. `limit` + `offset` continuam aceitos (compatibilidade); `cursor` com `offset` = 400.
 * Filtros: `q` (time ou competição), `team`, `competition` — sem acento e sem caixa ("sao paulo" acha "São Paulo");
   `%` e `_` são texto, não curinga. Até 80 caracteres. `data_level`, `data_source` como antes.
+* A resposta devolve `q`, `team` e `competition` como recebidos (o cliente React só considera a busca aplicada quando
+  o `q` volta igual) e `next_cursor` (texto ou `null`) + `has_more` (verdadeiro/falso).
 * Sem contagem total (de propósito: contar 400 mil+ linhas a cada página é caro).
 
 ## Erros
 
-Todo erro tem `detail` (como antes) e `error: {status, code, message}`. Códigos estáveis: `pedido_invalido`,
+Todo erro tem `detail` (como antes) e `error: {status, code, message, request_id}`. `X-Request-ID` do cliente (letras,
+números, `. _ : -`, até 64) é aceito — senão o servidor cria um —, volta no cabeçalho da resposta e vai para o
+registro `til.api` (só id, método, rota e status; nunca consulta, corpo ou token). Códigos estáveis: `pedido_invalido`,
 `cursor_invalido`, `cursor_com_offset` (400) · `nao_autenticado` (401) · `sem_permissao`, `papel_sem_acesso`,
 `rota_sem_politica` (403) · `nao_encontrado` (404) · `entrada_invalida` (422, `detail` é a lista de campos) ·
 `muitas_chamadas` (429) · `indisponivel`, `base_indisponivel`, `configuracao_insegura` (503). O 413 do limite de corpo
