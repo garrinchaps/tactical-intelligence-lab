@@ -240,3 +240,85 @@ def test_lab_rating_dois_homonimos_no_elenco_nao_recebem_a_mesma_nota_pelo_nucle
     assert pd.isna(r.loc["Gabriél", "nota"])                           # núcleo igual, mas há dois no elenco
 
 
+# ------------------------------------------------------------------ TIL-DATA-102
+def _pair(db, espn_value, primary_value=15, comp_espn="Brasileirão Série A", score_espn=(2, 1)):
+    def m(mid, src, comp, sc):
+        return {"match_id": mid, "home_team_name": "Flamengo", "away_team_name": "Palmeiras", "match_date": "2024-06-15",
+                "home_score": sc[0], "away_score": sc[1], "competition_name": comp, "season_name": "2024", "status": "FT",
+                "data_source": src, "data_level": DataLevel.BOXSCORE}
+    db.upsert_matches([m(7_000_008_500, "brasileirao", "Brasileirão Série A", (2, 1)),
+                       m(500_000_123, "espn", comp_espn, score_espn)])
+    s = lambda v: {"team_name": "Flamengo", "stat_key": "shots_total", "stat_label": "Finalizações", "value": v}
+    db.save_boxscore(7_000_008_500, {"team_stats": [s(primary_value)], "lineups": [], "timeline": []})
+    db.save_boxscore(500_000_123, {"team_stats": [s(espn_value)], "lineups": [], "timeline": []})
+
+
+def _div_rows(db):
+    with db.connect() as c:
+        return c.execute("SELECT stat_key, side, estado, valor, outras, resolvido_em FROM source_divergences").fetchall()
+
+
+def test_divergencia_corrigida_fica_resolvida_com_data_e_historico(tmp_path):
+    from src.data_hub.consolidate import divergence_history, record_divergences
+
+    db = DataHubDB(tmp_path / "t.db")
+    _pair(db, 19)
+    assert record_divergences(db, 7_000_008_500, now="2024-06-16 10:00:00") == 1
+    assert _div_rows(db)[0][2] == "atual"
+    _pair(db, 15)                                                     # a ESPN corrigiu 19 → 15
+    assert record_divergences(db, 7_000_008_500, now="2024-06-17 10:00:00") == 0
+    row = _div_rows(db)[0]
+    assert row[2] == "resolvida" and row[5] == "2024-06-17 10:00:00"
+    assert row[3] == 15 and "espn 19" in row[4]                       # o registro antigo não foi apagado
+    h = divergence_history(db, 7_000_008_500)
+    assert h["evento"].tolist() == ["aberta", "resolvida"] and "espn 15" in h.iloc[-1]["outras"]
+    _pair(db, 21)                                                     # voltou a divergir
+    assert record_divergences(db, 7_000_008_500, now="2024-06-18 10:00:00") == 1
+    assert _div_rows(db)[0][2] == "atual" and _div_rows(db)[0][5] is None
+    assert divergence_history(db, 7_000_008_500)["evento"].tolist() == ["aberta", "resolvida", "reaberta"]
+
+
+def test_sem_comparacao_nao_e_resolvida(tmp_path):
+    from src.data_hub.consolidate import record_divergences
+
+    db = DataHubDB(tmp_path / "t.db")
+    _pair(db, 19)
+    record_divergences(db, 7_000_008_500)
+    record_divergences(db, 7_000_008_500, table=pd.DataFrame())       # a outra fonte sumiu
+    assert _div_rows(db)[0][2] == "nao_comparavel"
+
+
+def test_migracao_aditiva_de_tabela_antiga(tmp_path):
+    from src.data_hub.consolidate import record_divergences
+
+    db = DataHubDB(tmp_path / "t.db")
+    with db.connect() as c:                                           # formato da rodada B7 (sem estado)
+        c.execute("CREATE TABLE source_divergences (match_id INTEGER, stat_key TEXT, side TEXT, fonte_primaria TEXT, "
+                  "valor REAL, outras TEXT, registrado_em TEXT DEFAULT (datetime('now')), "
+                  "PRIMARY KEY (match_id, stat_key, side))")
+        c.execute("INSERT INTO source_divergences (match_id, stat_key, side, fonte_primaria, valor, outras) "
+                  "VALUES (1, 'corners', 'home', 'espn', 5, 'fdcouk 6')")
+    _pair(db, 15)
+    record_divergences(db, 7_000_008_500)
+    with db.connect() as c:
+        old = c.execute("SELECT estado, valor FROM source_divergences WHERE match_id = 1").fetchone()
+    assert old == ("atual", 5)                                        # linha antiga preservada e marcada
+
+
+def test_irmas_respeitam_placar_e_competicao(tmp_path):
+    from src.data_hub.consolidate import siblings
+
+    db = DataHubDB(tmp_path / "a.db")
+    _pair(db, 19, comp_espn="Brazil Serie A")                         # mesmo jogo, nome da ESPN
+    assert len(siblings(db, 7_000_008_500)) == 2
+    db2 = DataHubDB(tmp_path / "b.db")
+    _pair(db2, 19, comp_espn="Copa do Brasil")                        # outro confronto, outra competição
+    assert len(siblings(db2, 7_000_008_500)) == 1
+    db3 = DataHubDB(tmp_path / "c.db")
+    _pair(db3, 19, score_espn=(0, 0))                                 # placar diferente = outra partida
+    assert len(siblings(db3, 7_000_008_500)) == 1
+    db4 = DataHubDB(tmp_path / "d.db")
+    _pair(db4, 19, comp_espn="Brasileirão Sub-20")                    # base × principal
+    assert len(siblings(db4, 7_000_008_500)) == 1
+
+
