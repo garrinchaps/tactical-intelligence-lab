@@ -3,6 +3,9 @@
 Ramo do worktree: `worktree-agent-a73d872bd2a1aa434`, avançado por *fast-forward* até `claude/r28v-integracao` (9e6e200),
 porque o worktree tinha nascido na `main` (b022336), sem `score_parts`. Toda evidência "antes" abaixo é do 9e6e200.
 Testes novos: `tests/test_r28v_scout.py` (35 casos). Antes da correção, 25 falhavam. Depois, todos passam.
+Suíte inteira (`python -m pytest -q -p no:cacheprovider -x -W error::pandas.errors.Pandas4Warning`, ea136f5 + 405037c):
+**1.156 passed**, 0 falhas, 54 min, com a máquina carregada por outras suítes. Área: 38 passed (r28v + r28u_pesos),
+107 passed (engine/votos/integridade/afinidade/completude) e 281 passed (20 arquivos de Scout/traits/nota).
 
 ## TIL-SCOUT-076 — urgência zero virava 50 — **CONFIRMADA** (defeito latente)
 
