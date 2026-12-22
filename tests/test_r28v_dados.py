@@ -322,3 +322,51 @@ def test_irmas_respeitam_placar_e_competicao(tmp_path):
     assert len(siblings(db4, 7_000_008_500)) == 1
 
 
+# ------------------------------------------------------------------ TIL-DATA-080/081
+def _catalog():
+    return pd.DataFrame({
+        "match_id": [1, 2, 3, 4, 5, 6],
+        "home_team_name": ["Brasil", "Brazil", "Cruzeiro", "Cruzeiro", "Cruzeiro", "Atlético-MG"],
+        "away_team_name": ["Argentina", "Argentina", "Atlético-MG", "Atlético-MG", "Atlético-MG", "Cruzeiro"],
+        "match_date": ["2026-06-10", "2026-06-11", "2026-03-01", "2026-03-01", "2026-03-20", "data quebrada"],
+        "data_level": [DataLevel.RESULT, DataLevel.EVENTS, DataLevel.BOXSCORE, DataLevel.RESULT, DataLevel.BOXSCORE,
+                       DataLevel.RESULT],
+        "last_synced": ["2026-12-21T09:30:00+00:00", None, "2026-12-20 08:00:00", "lixo", None, None],
+    })
+
+
+def test_registros_x_partidas_unicas():
+    from src.ui.pages.catalog import overview_kpis, unique_fixtures
+
+    cat = _catalog()
+    # Brasil×Argentina em 2 fontes (±1 dia, nome traduzido) = 1; clássico de 01/03 em 2 fontes = 1; o de 20/03 é
+    # outra partida; a linha sem data válida não é juntada
+    assert unique_fixtures(cat) == 4
+    v = {r.key: r for _, _, r in overview_kpis(cat, with_events=0)}
+    assert v["db_partidas"].value == 6 and v["db_partidas_unicas"].value == 4
+
+
+def test_tres_datas_separadas_e_licenca_combinada():
+    from src.ui.pages.catalog import overview_kpis
+
+    k = overview_kpis(_catalog(), with_events=1, calculated_at="2026-12-22 03:00 UTC", backend="nucleo.db")
+    v = {r.key: (shown, r) for label, shown, r in k}
+    assert v["db_ultimo_jogo"][0] == "2026-06-11"                       # "data quebrada" descartada, não vira data
+    assert v["db_ultima_ingestao"][0] == "2026-12-21 09:30 UTC"         # "lixo" descartado
+    r = v["db_partidas"][1]
+    assert r.ingestion_timestamp == "última gravação no banco 2026-12-21 09:30 UTC"   # não é a hora do cálculo
+    assert "calculado em 2026-12-22 03:00 UTC" in r.method
+    assert "fontes combinadas" in r.license and "LICENCAS" in r.license
+    assert "nucleo.db" in r.source
+    labels = [label for label, _, _ in k]
+    assert "com eventos oficiais" not in labels and "fonte publica lances (nível EVENTS)" in labels
+    assert "partidas com lances gravados" in labels
+
+
+def test_catalogo_sem_gravacao_nao_inventa_ingestao():
+    from src.ui.pages.catalog import overview_kpis
+
+    cat = _catalog().drop(columns=["last_synced"])
+    v = {r.key: (shown, r) for _, shown, r in overview_kpis(cat, with_events=0)}
+    assert v["db_ultima_ingestao"][0] == "—" and v["db_ultima_ingestao"][1].value is None
+    assert v["db_partidas"][1].ingestion_timestamp.startswith("desconhecida")
