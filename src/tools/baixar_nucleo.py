@@ -664,8 +664,8 @@ def start_refresher() -> None:
 
 
 def prefetch() -> None:
-    """Rodada 28s: começa a baixar a base assim que o servidor acorda (antes do login). Só baixa para o servidor —
-    nada é mostrado a quem não entrou; quem entra encontra a base pronta ou quase."""
+    """Rodada 28s: começa a baixar a base na thread do servidor. Rodada 28u (TIL-SEC-044, PR #44): só é chamada DEPOIS
+    da senha — visita sem login (nem o robô que mantém o site acordado) não dispara download nem preparo da base."""
     try:
         if site_repo() and not _GATE.get("done") and active_db() is None:
             _boot_start()
