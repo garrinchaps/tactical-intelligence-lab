@@ -183,3 +183,31 @@ def test_corte_da_pre_selecao_e_contado():
     u = _universe()
     pool, stats = Dc.candidate_pool(u, SearchProfile(clube="Comprador FC", posicao="ST"), limit=10)
     assert len(pool) == 10 and stats["fora_pre_selecao"] > 0
+
+
+def test_backtest_homonimo_decidido_so_pelo_passado(monkeypatch):
+    """Falha aberta da auditoria r29: homônimos eram decididos com jogos DEPOIS do corte (seleção com o futuro).
+    Agora: ambíguo antes do corte = homônimo (fora); ambíguo só depois = 'alvo_ambiguo_depois' (contado à parte)."""
+    from src.validation import backtest as B
+
+    cut = "2024-07-01"
+    st = pd.DataFrame({"core": ["p", "f", "ok"], "player_name": ["P", "F", "OK"], "comp": ["L"] * 3,
+                       "family": ["ST"] * 3, "team_name": ["Alfa", "Beta", "Gama"],
+                       "ultimo_time": ["Alfa", "Beta", "Gama"], "modelo": [60.0, 55.0, 50.0],
+                       "desempenho_90": [60.0, 55.0, 50.0], "minutos": [2000] * 3, "jogos": [25] * 3,
+                       "nota_anterior": [7.0, 6.9, 6.8]})
+    games = pd.DataFrame({
+        "core": ["p", "p", "f", "f", "f", "ok", "ok"],
+        "day": ["2024-01-10", "2024-01-11", "2024-01-10", "2024-09-01", "2024-09-02", "2024-01-10", "2024-09-01"],
+        "team_name": ["Alfa", "Delta", "Beta", "Beta", "Epsilon", "Gama", "Gama"],
+        "minutes": [90] * 7, "player_name": ["P", "P", "F", "F", "F", "OK", "OK"], "match_id": list(range(7)),
+        "comp": ["L"] * 7, "family": ["ST"] * 7})
+    matches = pd.DataFrame({"day": ["2024-01-10", "2024-09-01"], "comp": ["L", "L"],
+                            "home_team_name": ["Alfa", "Beta"], "away_team_name": ["Gama", "Gama"],
+                            "home_score": [1, 0], "away_score": [0, 0], "match_id": [100, 101]})
+    monkeypatch.setattr(B, "outcome_after", lambda *a, **k: pd.DataFrame({"core": ["ok"], "minutos_depois": [900]}))
+    out = B.cutoff_rows(games, matches, cut, B.config(), state=st)
+    c = out["contagens"]
+    assert c["homonimos_fora"] == 1                       # 'p': ambíguo ANTES do corte
+    assert c["alvo_ambiguo_depois"] == 1                  # 'f': ambíguo só depois — motivo próprio, contado
+    assert set(out["linhas"]["core"]) == {"ok"}

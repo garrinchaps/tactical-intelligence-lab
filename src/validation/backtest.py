@@ -433,12 +433,19 @@ def cutoff_rows(games: pd.DataFrame, matches: pd.DataFrame, cutoff: str, cfg: Di
     """Linhas (jogador × corte) com previsores (só passado) e alvos (só futuro) + contagem de cada filtro."""
     S = state if state is not None else state_at(games, matches, cutoff, cfg["janela"])
     O = outcome_after(games, matches, cutoff, cfg["horizonte"])
-    amb = ambiguous_cores(_window(games, _shift(cutoff, -cfg["janela"]), _shift(cutoff, cfg["horizonte"])))
+    # auditoria r29 (falha aberta → corrigida): homônimo é decidido SÓ com o passado (janela antes do corte). Quem
+    # vira ambíguo apenas DEPOIS do corte sai por outro motivo, contado à parte: o ALVO não pode ser medido (dois
+    # atletas somados no futuro) — isso não usa o previsor e vale igual para todos os previsores.
+    amb_past = ambiguous_cores(_window(games, _shift(cutoff, -cfg["janela"]), cutoff))
+    amb_future = ambiguous_cores(_window(games, cutoff, _shift(cutoff, cfg["horizonte"]))) - set(amb_past)
     counts = {"com_jogos_antes": int(len(S))}
     S = S[pd.to_numeric(S["minutos"], errors="coerce") >= cfg["min_antes"]]
     counts["com_minutos_antes"] = int(len(S))
-    S = S[~S["core"].isin(amb)]
+    S = S[~S["core"].isin(amb_past)]
     counts["homonimos_fora"] = counts["com_minutos_antes"] - int(len(S))
+    n0 = int(len(S))
+    S = S[~S["core"].isin(amb_future)]
+    counts["alvo_ambiguo_depois"] = n0 - int(len(S))
     df = S.merge(O, on="core", how="left")
     # auditoria r29: "não jogou = 0 min" só vale quando o ÚLTIMO time dele aparece na base depois do corte (o time
     # jogou e ele não). Time que some da base (liga fora da cobertura, rebaixado para série não coberta) = minutos
@@ -564,8 +571,9 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
         return res
     span = span or {"inicio": games["day"].min(), "fim": games["day"].max()}
     state_cache = state_cache if state_cache is not None else {}
-    amb = ambiguous_cores(games)
-    excl = {"censurado": 0, "sem_cobertura": 0, "identidade_nao_confirmada": 0, "homonimos": 0, "sem_estado_antes": 0}
+    # auditoria r29: homônimo decidido pela janela ANTES da transferência; ambíguo só depois = alvo não medível
+    excl = {"censurado": 0, "sem_cobertura": 0, "identidade_nao_confirmada": 0, "homonimos": 0,
+            "alvo_ambiguo_depois": 0, "sem_estado_antes": 0}
     rows = []
     teams_by_day = pd.concat([matches[["day", "home_team_name"]].rename(columns={"home_team_name": "t"}),
                               matches[["day", "away_team_name"]].rename(columns={"away_team_name": "t"})])
@@ -575,10 +583,13 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
         if _shift(t, -cfg["janela"]) < str(span["inicio"]) or _shift(t, cfg["horizonte"]) > _shift(str(span["fim"]), 1):
             excl["censurado"] += 1
             continue
-        if tr.core in amb:
+        g = by_core.get(tr.core)
+        if g is not None and tr.core in ambiguous_cores(_window(g, _shift(t, -cfg["janela"]), t)):
             excl["homonimos"] += 1
             continue
-        g = by_core.get(tr.core)
+        if g is not None and tr.core in ambiguous_cores(_window(g, t, _shift(t, cfg["horizonte"]))):
+            excl["alvo_ambiguo_depois"] += 1
+            continue
         before = _window(g, _shift(t, -cfg["janela"]), t) if g is not None else None
         if before is None or before.empty or (tr.de_clube and not before["team_name"].map(
                 lambda x: club_like(x, tr.de_clube)).astype(bool).any()):
