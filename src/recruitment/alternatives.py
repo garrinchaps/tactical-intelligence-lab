@@ -71,14 +71,17 @@ def alternatives(ranked: pd.DataFrame, target: str, n: int = 5) -> Dict[str, Any
     cheap = None
     pt = _price_mi(tgt)
     if pt is not None:
+        # auditoria r29: só quem está na faixa "recomendável" (antes um nome de baixa confiança podia ser a
+        # "alternativa mais barata com quase o mesmo benefício")
         pool = [r for r in others if _price_mi(r) is not None and _price_mi(r) <= pt * CHEAPER
-                and float(r.get("indice") or 0) >= ti - NEAR]
+                and float(r.get("indice") or 0) >= ti - NEAR and r.get("faixa") == "recomendavel"]
         pool.sort(key=lambda r: -(opportunity(r) or 0))
         if pool:
             r = pool[0]
             cheap = {"nome": r.get("nome"), "pessoa": r.get("pessoa"), "indice": r.get("indice"),
                      "oportunidade": opportunity(r), "risco": r.get("risco"),
-                     "porque": (f"quase o mesmo benefício (índice {float(r['indice']):.1f} × {ti:.1f}) por "
+                     "porque": (("benefício igual ou MAIOR" if float(r["indice"]) >= ti else "quase o mesmo benefício")
+                                + f" (índice {float(r['indice']):.1f} × {ti:.1f}) por "
                                 f"€ {_price_mi(r):.1f} mi contra € {pt:.1f} mi (preços ESTIMADOS); risco "
                                 f"{r.get('risco')}")}
     return {"alvo": tgt.get("nome"), "alternativas": alts, "mais_barato": cheap}

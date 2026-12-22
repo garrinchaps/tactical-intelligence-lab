@@ -102,8 +102,11 @@ def quality(c: Dict[str, Any], refs: Dict[str, Dict[str, np.ndarray]], role: Opt
         pct, cov, used = measured_percentile(c, refs, role)
         if pct is not None:
             shrink = (m or 0) / ((m or 0) + QUALITY_MIN_SHRINK)
-            perf = 50 + (pct - 50) * shrink
-            perf_label = f"percentil medido na posição ({', '.join(used[:4])}), puxado para 50 pela minutagem"
+            # auditoria r29: encolhimento ASSIMÉTRICO — pouca amostra tira crédito de quem vai bem, mas nunca tira
+            # o débito de quem vai mal (antes, menos minutos puxavam um percentil 10 para ~50 e o índice SUBIA).
+            perf = min(pct, 50 + (pct - 50) * shrink)
+            perf_label = (f"percentil medido na posição ({', '.join(used[:4])}), puxado para 50 pela minutagem "
+                          "só quando está acima da média")
     ind.append(("Desempenho medido", None if perf is None else round(perf, 1)))
     value = q if perf is None else (1 - QUALITY_PERF_SHARE) * q + QUALITY_PERF_SHARE * perf
     cp = _num(c.get("confianca_pct"))
@@ -121,6 +124,19 @@ def quality(c: Dict[str, Any], refs: Dict[str, Dict[str, np.ndarray]], role: Opt
 
 
 # ---------------------------------------------------------------------------------------------- B — tática
+def _conservative_fit(f: Dict[str, Any], c: Dict[str, Any], ref: Dict[str, np.ndarray], role: str,
+                      natural: bool) -> Dict[str, Any]:
+    """Auditoria r29: o encaixe de `roles.fit` é puxado para 50 com pouca minutagem — para quem encaixa MAL isso é
+    um prêmio por ter jogado pouco. Aqui vale o menor entre o encaixe encolhido e o encaixe sem encolhimento: menos
+    minutos nunca melhoram o encaixe (só tiram crédito de quem encaixa bem)."""
+    if not ref or f.get("encaixe") is None:
+        return f
+    full = R.fit(R.metrics_from_row(c), ref, role, 1e9, natural=natural)
+    if full.get("encaixe") is not None and full["encaixe"] < f["encaixe"]:
+        f = {**f, "encaixe": full["encaixe"]}
+    return f
+
+
 def tactical(c: Dict[str, Any], refs: Dict[str, Dict[str, np.ndarray]], position: str,
              role: Optional[str] = None) -> Dict[str, Any]:
     from src.squad.formations import fit as pos_fit
@@ -132,8 +148,10 @@ def tactical(c: Dict[str, Any], refs: Dict[str, Dict[str, np.ndarray]], position
     if role and role in R.ROLES:
         spec = R.ROLES[role]
         ref = refs.get(spec["familia"]) or {}
-        f = R.fit(R.metrics_from_row(c), ref, role, m or 1.0, natural=R.family(papel) == spec["familia"]) if ref else \
+        nat = R.family(papel) == spec["familia"]
+        f = R.fit(R.metrics_from_row(c), ref, role, m or 1.0, natural=nat) if ref else \
             {"encaixe": None, "cobertura": 0.0}
+        f = _conservative_fit(f, c, ref, role, nat)
         ind.append((f"Encaixe na função {spec['nome']}", f.get("encaixe")))
         if f.get("encaixe") is None:
             return _dim(None, 0, "sem dado", ind,
@@ -151,7 +169,8 @@ def tactical(c: Dict[str, Any], refs: Dict[str, Dict[str, np.ndarray]], position
     if pf is None:
         return _dim(None, 0, "sem dado", ind, "Posição alvo não informada.")
     if best:
-        b = best[0]
+        b = _conservative_fit(best[0], c, refs.get(best[0].get("familia") or R.family(papel)) or {}, best[0]["funcao"],
+                              best[0].get("natural", True))
         ind.append((f"Melhor função: {b['nome']}", b["encaixe"]))
         value = .5 * b["encaixe"] + .5 * 100 * pf
         conf = b["cobertura"] * (m / (m + 900))
@@ -177,7 +196,8 @@ def potential(c: Dict[str, Any]) -> Dict[str, Any]:
         evidence = max(evidence, .40)              # seleção de base é evidência observada (contagem de jogos)
     if age is not None and age >= 28:
         cur = q if q is not None else pot
-        return _dim(cur, min(1.0, .3 + evidence), "estimado", ind,
+        # auditoria r29: a confiança também depende da minutagem (antes 150 min davam confiança 100% aqui)
+        return _dim(cur, min(1.0, .3 + evidence) * (m / (m + QUALITY_CONF_MIN)), "estimado", ind,
                     "No auge ou depois dele: o potencial é o nível de hoje.", intervalo=(cur, cur))
     lo = q if q is not None else max(35.0, pot - 20)
     gain = max(0.0, pot - lo)

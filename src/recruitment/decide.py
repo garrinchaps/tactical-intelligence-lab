@@ -79,10 +79,23 @@ def person_key(row: Dict[str, Any]) -> str:
     """Mesma pessoa = mesmo pid (ou id da FotMob); sem id, nome normalizado + idade arredondada."""
     from src.data_lake.ids import player_core
 
-    for c in ("pid", "fotmob_id"):
-        v = row.get(c)
-        if v is not None and not (isinstance(v, float) and np.isnan(v)) and str(v).strip() not in ("", "nan", "None"):
-            return f"{c}:{v}"
+    def _ok(v):
+        return v is not None and not (isinstance(v, float) and np.isnan(v)) and str(v).strip() not in ("", "nan", "None")
+
+    # auditoria r29: o id da FotMob vem ANTES do pid (duas linhas da mesma pessoa com pid diferente — "fm999" ×
+    # "tm:5" — e o mesmo id da FotMob apareciam duas vezes); pid "fm<id>" é o mesmo id da FotMob.
+    fid = row.get("fotmob_id")
+    if _ok(fid):
+        try:
+            return f"fotmob:{int(float(fid))}"
+        except (TypeError, ValueError):
+            return f"fotmob:{str(fid).strip()}"
+    pid = row.get("pid")
+    if _ok(pid):
+        s = str(pid).strip()
+        if s.startswith("fm") and s[2:].isdigit():
+            return f"fotmob:{int(s[2:])}"
+        return f"pid:{s}"
     age = Dm._num(row.get("idade"))
     core = row.get("_core") or player_core(row.get("nome"))
     return f"nome:{core}|{'' if age is None else round(age)}"
@@ -240,6 +253,9 @@ def evaluate(universe: pd.DataFrame, profile: SearchProfile, buyer: Optional[Dic
             why_out.append(f"preço-base estimado {ratio:.0%} da verba (acima de {Dm.BUDGET_HARD_CAP:.0%})")
         if "fim de contrato não confirmado" in (base["preco"].get("avisos") or []):
             why_out.append("fim de contrato não confirmado")
+        if (profile.idade_min is not None or profile.idade_max is not None) and Dm._num(c.get("idade")) is None:
+            # auditoria r29: idade desconhecida passa pelo filtro (não vira exclusão), mas nunca calada
+            base["avisos"].append("idade desconhecida: o filtro de idade não pôde ser conferido")
         t_out, t_unk = _traits_check(c, refs, profile.obrigatorias, profile.proibidas)
         why_out += t_out
         if t_unk:

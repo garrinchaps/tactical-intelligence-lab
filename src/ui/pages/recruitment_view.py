@@ -146,7 +146,8 @@ def _ranking_block(res: Dict[str, Any], key: str) -> Optional[Dict[str, Any]]:
         "#": rk["posicao_ranking"], "Jogador": rk["nome"], "Clube": rk["clube"], "Idade": rk["idade"],
         "Qualidade": rk["dim_A"], "Tática": rk["dim_B"], "Potencial": rk["dim_C"], "Viabilidade": rk["dim_D"],
         "Índice": rk["indice"], "Confiança": (100 * rk["confianca"]).round(0),
-        "Lacuna": ["⚠️ " + ", ".join(x) if x else "" for x in rk["lacunas"]],
+        "Lacuna": ["⚠️ " + ", ".join(list(x) + list(a or [])) if (x or a) else ""
+                   for x, a in zip(rk["lacunas"], rk["avisos"])],
         "Faixa": rk["faixa"].map(Dc.TIER_LABEL),
         "Preço estimado": [_money((p or {}).get("preco_base_eur")) for p in rk["preco"]],
         "Nota humana": rk["nota_humana"]}).head(40)

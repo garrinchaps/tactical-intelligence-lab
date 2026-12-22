@@ -1,0 +1,82 @@
+"""Rodada 29 — AUDITORIA ADVERSARIAL (Agente 13). Cada teste reproduz uma falha real achada na integração da rodada
+29 e falha no código anterior à correção. Dados sintéticos."""
+import numpy as np
+import pandas as pd
+
+from src.recruitment import alternatives as Al
+from src.recruitment import decide as Dc
+from tests.test_r29_recrutamento import METRIC_COLS, _eval, _profile, _universe
+
+
+def _bad_striker(u):
+    i = u.index[u["papel"] == "ST"][3]
+    for m in METRIC_COLS:                     # números ruins em tudo
+        u.loc[i, m] = 0.01 if not m.startswith(("dribbled", "dispossessed", "errors")) else 5.0
+    u.loc[i, ["nome", "pid", "qualidade", "valor_mercado_eur"]] = ["Ruim", "ruim", 75.0, 3e6]
+    return i
+
+
+def _row(u, mins, **kw):
+    i = u.index[u["nome"] == "Ruim"][0]
+    u.loc[i, "minutos_12m"] = float(mins)
+    rk = _eval(u, _profile(**kw))["ranking"]
+    return rk[rk["nome"] == "Ruim"].iloc[0]
+
+
+def test_menos_minutos_nao_melhoram_qualidade_nem_encaixe_de_quem_vai_mal():
+    """Antes: com números ruins, 3.000 → 150 min levava Qualidade 56 → 66 e Tática 50 → 70 (encolhimento para 50
+    premiava quem jogou pouco) e o índice subia de 59 para 72."""
+    u = _universe()
+    _bad_striker(u)
+    for obj in ("agora", "desenvolvimento"):
+        a = [_row(u, m, objetivo=obj) for m in (3000, 900, 300, 150)]
+        dim_a = [r["dim_A"] for r in a]
+        dim_b = [r["dim_B"] for r in a]
+        assert all(x >= y - 1e-9 for x, y in zip(dim_a, dim_a[1:])), dim_a
+        assert all(x >= y - 1e-9 for x, y in zip(dim_b, dim_b[1:])), dim_b
+
+
+def test_veterano_com_150_minutos_nao_e_recomendavel_por_confianca_do_potencial():
+    """Antes: no objetivo desenvolvimento o potencial de quem tem 28+ anos tinha confiança 100% sem olhar minutos —
+    150 min ficavam na faixa 'recomendável'."""
+    u = _universe()
+    i = _bad_striker(u)
+    u.loc[i, "idade"] = 30.0
+    r = _row(u, 150, objetivo="desenvolvimento")
+    assert r["faixa"] != "recomendavel"
+    assert r["conf_C"] < .5
+
+
+def test_idade_desconhecida_com_filtro_de_idade_gera_aviso():
+    u = _universe()
+    j = u.index[u["papel"] == "ST"][4]
+    u.loc[j, ["idade", "nome", "pid", "qualidade"]] = [np.nan, "SemIdade", "si", 85.0]
+    rk = _eval(u, _profile(idade_max=23.0, objetivo="desenvolvimento"))["ranking"]
+    row = rk[rk["nome"] == "SemIdade"].iloc[0]
+    assert any("idade desconhecida" in a for a in row["avisos"])
+
+
+def test_mesma_pessoa_com_pid_diferente_e_mesmo_id_fotmob_aparece_uma_vez():
+    u = _universe()
+    k = u.index[u["papel"] == "ST"][5]
+    u["fotmob_id"] = np.nan
+    u.loc[k, ["fotmob_id", "qualidade"]] = [999.0, 88.0]
+    dup = u.loc[[k]].copy()
+    dup["pid"] = "tm:5"
+    u = pd.concat([u, dup], ignore_index=True)
+    rk = _eval(u, _profile())["ranking"]
+    assert (rk["nome"] == u.loc[k, "nome"]).sum() == 1
+    assert Dc.person_key({"pid": "fm999"}) == Dc.person_key({"fotmob_id": 999.0, "pid": "x"})
+
+
+def test_alternativa_mais_barata_so_entre_recomendaveis():
+    base = {"pontos": {}, "dim_A": 70, "dim_B": 70, "dim_C": 70, "dim_D": 70}
+    rk = pd.DataFrame([
+        {**base, "nome": "Alvo", "pessoa": "a", "indice": 70.0, "faixa": "recomendavel", "preco": {"preco_base_eur": 1e7}},
+        {**base, "nome": "Fraco", "pessoa": "b", "indice": 69.0, "faixa": "baixa_confianca", "preco": {"preco_base_eur": 1e6}},
+    ])
+    assert Al.alternatives(rk, "a")["mais_barato"] is None
+    rk.loc[1, "faixa"] = "recomendavel"
+    rk.loc[1, "indice"] = 72.0
+    mb = Al.alternatives(rk, "a")["mais_barato"]
+    assert mb and "MAIOR" in mb["porque"]
