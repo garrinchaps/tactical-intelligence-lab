@@ -2764,10 +2764,10 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
             chemistry_score = chemistry(c, roster)
             quality = _num(c.get("qualidade"))
             sample_conf = _num(c.get("confianca_pct")) or 0
-            sporting = quality if quality is not None else 48
-            need_score = float(need.get("urgencia") or 50)
-            score = (.27 * sporting + .32 * realism["score"] + .15 * tactical["score"] +
-                     .11 * chemistry_score["score"] + .10 * need_score + .05 * (role_fit * 100))
+            parts, imputed = score_parts(quality, realism["score"], tactical["score"], chemistry_score["score"],
+                                         need.get("urgencia"), role_fit)
+            need_score = parts["urgencia"]["valor"]
+            score = sum(v["contribuicao"] for v in parts.values())
             score += _feedback_adjust(feedback_reason, realism, c)
             if quality is None:
                 score -= 8
@@ -2778,6 +2778,7 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
                 "urgencia": need_score, "encaixe_posicao": round(role_fit * 100),
                 "realismo": realism, "compatibilidade": tactical, "sinergia": chemistry_score,
                 "score_scout": round(float(np.clip(score, 0, 100)), 1),
+                "score_partes": parts, "score_imputados": imputed,
                 "qualidade_dados_pct": round(sample_conf),
                 "potencial_revenda": _num(c.get("potencial_revenda")),
                 "projecao_valorizacao_24m_pct": _num(c.get("projecao_valorizacao_24m_pct")),
@@ -2791,6 +2792,52 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
     out["_realismo_score"] = [float((r or {}).get("score") or 0) if isinstance(r, dict) else 0.0 for r in out["realismo"]]
     out = out.sort_values(["score_scout", "_realismo_score"], ascending=False).drop(columns=["_realismo_score"])
     return out.drop_duplicates("_core", keep="first").reset_index(drop=True)
+
+
+# Rodada 28u (TIL-SCOUT-058): pesos da nota da INDICAÇÃO (não é o overall do jogador). Regra de negócio calibrada à
+# mão nas rodadas do Scout — NÃO foi validada fora da amostra. Qualidade ausente entra como 48 e urgência ausente
+# como 50 (valores neutros) e isso fica marcado; a qualidade ausente ainda perde 8 pontos depois.
+SCOUT_WEIGHTS = {"qualidade": .27, "viabilidade": .32, "compatibilidade": .15, "sinergia": .11, "urgencia": .10,
+                 "encaixe_posicao": .05}
+SCOUT_NEUTRAL = {"qualidade": 48.0, "urgencia": 50.0}
+SCOUT_LABELS = {"qualidade": "Qualidade esportiva (overall)", "viabilidade": "Viabilidade da transferência",
+                "compatibilidade": "Compatibilidade tática", "sinergia": "Encaixe com o elenco",
+                "urgencia": "Urgência da posição", "encaixe_posicao": "Encaixe na posição"}
+
+
+def score_parts(quality, realism, tactical, chemistry_score, urgency, role_fit):
+    """Cada pedaço da nota da indicação: valor 0–100, peso e contribuição; devolve também o que foi imputado."""
+    raw = {"qualidade": _num(quality), "viabilidade": _num(realism), "compatibilidade": _num(tactical),
+           "sinergia": _num(chemistry_score), "urgencia": _num(urgency) or None,
+           "encaixe_posicao": None if role_fit is None else 100 * float(role_fit)}
+    parts, imputed = {}, []
+    for k, w in SCOUT_WEIGHTS.items():
+        v = raw[k]
+        if v is None:
+            v = SCOUT_NEUTRAL.get(k, 0.0)
+            imputed.append(k)
+        parts[k] = {"valor": float(v), "peso": w, "contribuicao": w * float(v), "imputado": k in imputed}
+    return parts, imputed
+
+
+def weight_sensitivity(parts_list, delta: float = .05, top: int = 5):
+    """Rodada 28u: tira `delta` de um peso e põe nos outros (proporcional); quantos dos `top` primeiros continuam.
+    `parts_list`: lista de `score_parts(...)[0]`. Devolve {parte: fração mantida no top}."""
+    def order(weights):
+        sc = [sum(weights[k] * p[k]["valor"] for k in weights) for p in parts_list]
+        return set(np.argsort(sc)[::-1][:top].tolist())
+    base = order(SCOUT_WEIGHTS)
+    out = {}
+    for k in SCOUT_WEIGHTS:
+        w = dict(SCOUT_WEIGHTS)
+        cut = min(delta, w[k])
+        w[k] -= cut
+        rest = sum(v for kk, v in w.items() if kk != k)
+        for kk in w:
+            if kk != k:
+                w[kk] += cut * w[kk] / rest
+        out[k] = len(base & order(w)) / max(1, min(top, len(parts_list)))
+    return out
 
 
 def shortlist_by_position(ranked: pd.DataFrame, role: str, limit: int = 3) -> pd.DataFrame:
