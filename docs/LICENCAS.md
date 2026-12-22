@@ -19,6 +19,12 @@ ela só garante que o uso continua pessoal.
 - não há atualização diária pela FotMob/ESPN;
 - um site configurado como público recusa instalar um pacote do perfil privado.
 
+**Regra 3 (rodada 29, vitrine).** Com `TIL_VITRINE=1` o site B pode ficar aberto no Streamlit, mas só as páginas
+públicas abrem sem login (Início, Academia, Cobertura, Demonstração). Elas não leem a base privada: leem
+`public/vitrine_publica.json`, que leva CONTAGENS agregadas (fatos sobre a base, sem dado das partidas) e resultados
+apenas de fontes ALLOW/ATTRIB. O arquivo é saneado ao gerar e ao ler (`src/tools/vitrine_publica.py`). Todo o resto
+continua atrás da senha/contas. Valor inválido ou ausente de `TIL_VITRINE` = vitrine desligada.
+
 ## Tabela das fontes (`src/data_hub/license_policy.py`)
 
 | Fonte | Licença | Nível | Site público? |
