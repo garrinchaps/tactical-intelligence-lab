@@ -69,8 +69,11 @@ def is_person(v: Any) -> bool:
 
 def plan_text(team: str, rival: str, mu: Dict[str, Any], fm: str = "", fr: str = "",
               foot_of: Optional[Callable[[str], Optional[str]]] = None) -> Optional[str]:
-    att = [x for x in (mu.get("forcar") or []) if is_person(x.get("atacante"))]
-    sty = list(mu.get("estilo") or []) + [x for x in (mu.get("forcar") or []) if not is_person(x.get("atacante"))]
+    # rodada 28v (TIL-MODEL-098): composição dos gols e indícios de pouca amostra não viram ordem no plano
+    usable = [x for x in (mu.get("forcar") or []) if not x.get("composicao")]
+    att = [x for x in usable if is_person(x.get("atacante"))]
+    sty = [x for x in (mu.get("estilo") or []) if not x.get("composicao")] + \
+        [x for x in usable if not is_person(x.get("atacante"))]
     # rodada 27r: "proteger" = atacante DELES × nosso defensor; "evitar" = NOSSO atacante × defensor forte deles — antes
     # os dois iam juntos para "Sem a bola" e aparecia o nosso centroavante como ameaça ("Gabriel Barbosa em cima de ****")
     prot = list(mu.get("proteger") or [])
@@ -165,7 +168,22 @@ def plan_text(team: str, rival: str, mu: Dict[str, Any], fm: str = "", fr: str =
         orders.append("atacar na transição, logo depois de recuperar a bola" if "TRANSI" in mom.upper() else
                       mom.split(":")[0].split(",")[0].lower())
     if orders:
-        out.append("**📌 Em 3 ordens para o vestiário:** " + " · ".join(f"{i}) {o}" for i, o in enumerate(orders, 1)) + ".")
-    out.append("_Cada frase vem de um confronto medido nos últimos jogos (cartões abaixo, com os números). Velocidade e "
-               "movimento sem bola não são medidos pelas fontes abertas._")
+        out.append("**📌 Em 3 ideias para o vestiário (a testar):** "
+                   + " · ".join(f"{i}) {o}" for i, o in enumerate(orders, 1)) + ".")
+    # ---------------------------------------------------------------- rodada 28v (TIL-PLAN-099): condição, risco, vídeo
+    chk = []
+    if att:
+        who = att[0]["atacante"]
+        tgt = _name(att[0].get("defensor"))
+        chk.append(f"**Condição:** a jogada principal vale se **{who}** começar"
+                   + (f" e **{tgt}** for o marcador daquele lado" if tgt else "")
+                   + " — se um dos dois não estiver na escalação, esta parte do plano cai.")
+        chk.append("**Risco:** insistir no mesmo lado deixa o time desequilibrado na perda da bola; manter a cobertura atrás.")
+    if att or prot:
+        chk.append("**Conferir no vídeo antes de passar ao time:** se o duelo marcado acontece mesmo naquele corredor, se o "
+                   "rival recebe ajuda ali e como eles reagem quando perdem a bola.")
+    if chk:
+        out.append("**🔍 Antes de seguir o plano.** " + " ".join(chk))
+    out.append("_Cada frase vem de um confronto medido nos últimos jogos (cartões abaixo, com os números): são hipóteses "
+               "para testar, não certezas. Velocidade e movimento sem bola não são medidos pelas fontes abertas._")
     return "\n\n".join(out)
