@@ -400,6 +400,35 @@ def site_requires_lock() -> bool:
         return False
 
 
+def authenticated() -> bool:
+    """Rodada 29 (vitrine): a sessão JÁ passou (ou vai passar sem formulário) pelo gate? Só LÊ — não grava cookie
+    nem mexe na sessão. No PC (não visitante) é sempre True. Na dúvida (erro), False: a vitrine trata como anônimo e
+    as telas privadas continuam pedindo login no `require()`."""
+    try:
+        if not is_visitor():
+            return True
+        import streamlit as st
+
+        ss = st.session_state
+        if accounts_mode():
+            if ss.get("_til_user"):
+                return True
+            from src.ui import accounts as A
+
+            try:                                          # volta do Google com login feito: o gate precisa registrar
+                if A.google_ready() and st.user.is_logged_in:
+                    return True
+            except Exception:                             # noqa: BLE001
+                pass
+            email = A.read_token(st.context.cookies.get(A.COOKIE) or "")
+            return bool(email and A.is_active(email))
+        if ss.get("_gate_ok"):
+            return True
+        return password_defined() and cookie_ok(_cookie_value())
+    except Exception:                                     # noqa: BLE001
+        return False
+
+
 def require() -> None:
     """Chamado no topo do app. Visitante sem senha certa não passa daqui."""
     import streamlit as st
