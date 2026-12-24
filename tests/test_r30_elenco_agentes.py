@@ -370,3 +370,10 @@ def test_melhor_que_os_atuais_e_contra_a_mediana_das_opcoes():
                {"fica": False, "dimensoes": {"desarme": 99, "aereo": 99}}]          # quem sai não conta
     prof = SI.current_profile(players)
     assert prof == {"desarme": 50.0, "aereo": 50.0}
+
+
+def test_contrato_vencido_nao_vira_meses_negativos():
+    from src.intelligence.agents.team import contract_text
+
+    assert "vencido" in contract_text(-1) and "-1" not in contract_text(-1)
+    assert contract_text(None) == "" and contract_text(18) == " · contrato: 18 meses"

@@ -30,6 +30,15 @@ from src.recruitment import opportunities as OP
 from src.recruitment import squad_intel as SI
 from src.scout import roles as R
 
+def contract_text(months) -> str:
+    """Meses de contrato pelo cadastro; data já vencida não vira "-1 meses" (o cadastro pode estar atrasado)."""
+    if months is None or pd.isna(months):
+        return ""
+    if months <= 0:
+        return " · contrato: vencido no cadastro (confira se renovou)"
+    return f" · contrato: {months:.0f} meses"
+
+
 AGENTS = {
     "Coordenador": "recebe o pedido, distribui as tarefas, junta e entrega a conclusão com as divergências",
     "Elenco": "raio-X por posição: quem fica, quem sai, profundidade, situação A/B/C/D e o alvo do reforço",
@@ -355,7 +364,7 @@ class Coordenador:
                              f"{OP.BAND_LABEL.get(c['faixa'], c['faixa'])}")
                 lines.append(f"   - {'; '.join(c['porque']) or 'sem porquê medido'}")
                 lines.append(f"   - Custo: {c['preco']}"
-                             + ("" if c.get("meses_contrato") is None else f" · contrato: {c['meses_contrato']:.0f} meses"))
+                             + contract_text(c.get("meses_contrato")))
                 if c.get("melhor_em"):
                     lines.append("   - Melhor que os atuais em: " + ", ".join(R.DIMS[d][0].lower() for d in c["melhor_em"]))
                 for a in dict.fromkeys(c.get("alertas", [])):
