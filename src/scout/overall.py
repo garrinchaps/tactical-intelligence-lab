@@ -293,25 +293,43 @@ def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFram
 
     club_core = d["clube"].fillna("").astype(str).map(lambda x: _tc(x) if x.strip() else "") if "clube" in d \
         else pd.Series("", index=d.index)
+    # rodada 34 (L4): índice por clube montado UMA vez. Antes cada referência "Nome|Clube" (centenas) percorria o
+    # elenco inteiro três vezes — 9,8 s por elenco na base real. Mesma ordem das linhas, mesmo resultado.
+    by_club: Dict[str, list] = {}
+    for i, k_ in zip(d.index, club_core.reindex(d.index).fillna("").tolist()):
+        by_club.setdefault(k_, []).append(i)
+    core_d = dict(zip(core.index, core.tolist()))
+    alias_d = dict(zip(d.index, d["apelidos_core"].tolist())) if "apelidos_core" in d else {}
+    by_core: Dict[str, list] = {}
+    for i, c_ in core_d.items():
+        by_core.setdefault(c_, []).append(i)
+    _memo: Dict[str, list] = {}
 
     def rows_for(name: str):
+        # rodada 34 (L4): o mesmo nome era resolvido 4× (auditoria, nota, teto, potencial) — resolve 1× só
+        if name not in _memo:
+            _memo[name] = _rows_for(name)
+        return list(_memo[name])
+
+    def _rows_for(name: str):
         # rodada 27n: "Nome|Clube" — nome de uma palavra só (Otávio) com o clube não confunde homônimo
         if "|" in name:
             nm, cl = name.split("|", 1)
             c, k = player_core(nm), _tc(cl)
-            in_club = [i for i in d.index if club_core.get(i, "") == k]
-            hit = [i for i in in_club if core.get(i) == c]
-            if "apelidos_core" in d:
-                hit += [i for i in in_club if c in str(d.at[i, "apelidos_core"] or "").split("|")]
+            in_club = by_club.get(k, [])
+            hit = [i for i in in_club if core_d.get(i) == c]
+            if alias_d:
+                hit += [i for i in in_club if c in str(alias_d.get(i) or "").split("|")]
             # rodada 27o-b: "Otávio" também é o "Otavio Costa" do mesmo clube (nome contido); vale a linha que JOGA
-            hit += [i for i in in_club if set(c.split()) <= set(str(core.get(i, "")).split())]
+            cs = set(c.split())
+            hit += [i for i in in_club if cs <= set(str(core_d.get(i, "")).split())]
             hit = list(dict.fromkeys(hit))
             hit = _same_club_only(d, hit, cl)          # rodada 27x: "Nome|Barcelona" nunca cai no Barcelona SC
             if not hit:
                 return []
             return [max(hit, key=lambda i: m12[i])]
         c = player_core(name)
-        hit = core.index[core == c]
+        hit = by_core.get(c, [])
         if len(hit) == 0:
             return []
         if len(c.split()) < 2 and counts.get(c, 0) > 1:
@@ -330,7 +348,7 @@ def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFram
             got = rows_for(name)
             if got:
                 st["resolvidas"] += 1
-            elif (core == player_core(name.split("|", 1)[0])).any():
+            elif player_core(name.split("|", 1)[0]) in by_core:
                 st["sem_ligacao_clube_ou_ambiguas"] += 1
                 if len(st["exemplos_sem_ligacao"]) < 15:
                     st["exemplos_sem_ligacao"].append(name)
