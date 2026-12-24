@@ -124,6 +124,7 @@ def main() -> int:
             idx: dict = {}
             res = Coordenador().run(f"Qual {label} o {club} deveria contratar?", prov)
             a = [str(c["nome"]) for c in res.get("recomendados") or []]
+            a_club = {str(c["nome"]): str(c.get("clube") or "?") for c in res.get("recomendados") or []}
             try:
                 rb = E.recommend(pool, [{"papel": role, "urgencia": 60, "motivo": "bateria r34"}], buyer, country, comp,
                                  roster=roster)
@@ -168,7 +169,8 @@ def main() -> int:
             ia, ib, ic = set(a), set(b), set(c)
             summary.append(f"| {club_q} | {label} | {len(a)} | {len(b)} | {len(c)} | {len(d)} | {len(ia & ib)} | "
                            f"{len(ia & ic)} | {len(ib & ic)} | {len(barred)} | {dt:.1f} |")
-            detail.append(f"\n### {label}\n- **A Raio-X:** {', '.join(a) or '—'}\n- **B Top 5:** {', '.join(b) or '—'}"
+            a_txt = ", ".join("%s (%s)" % (n, a_club.get(n)) for n in a) or "—"
+            detail.append(f"\n### {label}\n- **A Raio-X:** {a_txt}\n- **B Top 5:** {', '.join(b) or '—'}"
                           f"\n- **C Recrutamento:** {', '.join(c) or '—'}\n- **D Joias:** {', '.join(d) or '—'}")
             for engine, n, why in barred:
                 detail.append(f"  - {engine} sugere **{n}**, o Raio-X barra: {why[:220]}")
