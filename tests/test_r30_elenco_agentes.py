@@ -316,3 +316,48 @@ def test_relatorio_do_olheiro_le_evolucao():
                                             {"temporada": "2025", "minutos": 2400, "rating_media": 7.2, **high}])
     ev = PR.report(row, u)["evolucao"]
     assert ev["medido"] and ev["leitura"] == "evoluindo" and "6.60 → 7.20" in ev["texto"]
+
+
+# ───────────────────────── correções da validação na base real ─────────────────────────
+def test_clube_certo_no_homonimo():
+    from src.intelligence.agents.provider import rank_clubs
+
+    u = pd.DataFrame([{"clube": "Barcelona SC", "qualidade": 60.0}] * 12 + [{"clube": "FC Barcelona", "qualidade": 85.0}] * 12)
+    order = rank_clubs(u, {"Barcelona SC", "FC Barcelona"})
+    assert order[0] == "FC Barcelona"
+    assert Q.find_club("Que lateral o Barcelona deveria contratar?", order) == "FC Barcelona"
+    assert Q.find_club("Que lateral o Barcelona deveria contratar?", ["Barcelona SC", "Barcelona"]) == "Barcelona"
+    assert Q.find_club("E o Barcelona SC, precisa de zagueiro?", order) == "Barcelona SC"
+
+
+def test_titular_jovem_que_joga_esta_pronto_e_nota_zero_e_lacuna():
+    gk = [{"nome": "Goleiro Jovem", "pid": "gj", "papel": "GK", "idade": 21.0, "qualidade": 72.0, "potencial": 84.0,
+           "minutos_12m": 3000.0},
+          {"nome": "Sem Nota", "pid": "sn", "papel": "GK", "idade": 30.0, "qualidade": 0.0, "potencial": 0.0,
+           "minutos_12m": 0.0}]
+    base = _roster()
+    base = base[base["papel"] != "GK"]
+    g = _group(SI.xray(pd.concat([pd.DataFrame(gk), base]), _market(), [], club="C", today=TODAY), "GK")
+    gj = next(p for p in g["jogadores"] if p["nome"] == "Goleiro Jovem")
+    sn = next(p for p in g["jogadores"] if p["nome"] == "Sem Nota")
+    assert gj["papel_no_elenco"] == "titular" and not gj["jovem"] and g["prontos"] >= 1
+    assert sn["qualidade"] is None and "sem nota" in sn["marcas"]
+
+
+def test_clube_brasileiro_nao_recebe_europeu_de_liga_de_elite():
+    u = _market()
+    rb = u.index[u["papel"] == "RB"]
+    u.loc[rb[0], ["nome", "clube", "clube_liga", "nacionalidade", "idade", "qualidade"]] = \
+        ["Europeu Elite", "Lyon", "Ligue 1", "France", 22.0, 80.0]
+    u.loc[rb[1], ["nome", "clube", "clube_liga", "nacionalidade", "idade", "qualidade"]] = \
+        ["Uruguaio Daqui", "Peñarol", "Primera División Uruguay", "Uruguay", 23.0, 79.0]
+    own = pd.DataFrame([{"nome": f"Atleta {i}", "clube": "Cruzeiro", "clube_liga": "Brasileirão Série A", "papel": "CM",
+                         "qualidade": 70.0, "pid": f"cz{i}"} for i in range(10)])
+    u = pd.concat([u, own], ignore_index=True)
+    x = SI.xray(_roster(), u, [], club="Cruzeiro", today=TODAY)
+    r = OP.scan(u, _group(x, "RB"), "Cruzeiro", MI.club_finance("Cruzeiro", {"orcamento_proxy_eur": 2e7}, []), [],
+                today=TODAY)
+    names = {c["nome"] for v in r["faixas"].values() for c in v}
+    assert "Europeu Elite" not in names
+    assert any(o["nome"] == "Europeu Elite" and "realidade do mercado" in o["motivo"] for o in r["fora"])
+    assert "Uruguaio Daqui" in names

@@ -50,6 +50,7 @@ GROUPS = [  # (chave, rótulo, posições naturais, vizinhas para improviso, dim
 ]
 GROUP_LABEL = {g[0]: g[1] for g in GROUPS}
 YOUNG = 21
+STARTER_MINUTES = 1350
 QUALITY_GAP = 6.0
 NO_LEVEL_GAP = 8.0
 BIG_GAMES_DROP = .4
@@ -146,19 +147,23 @@ def xray(roster: pd.DataFrame, universe: Optional[pd.DataFrame] = None, all_note
         g = r[r["papel"].isin(natural)].copy()
         if g.empty and used and not (set(natural) & used):
             continue                                   # o time nem usa essa posição (ex.: sem pontas no 3-5-2)
-        g["_q"] = pd.to_numeric(g.get("qualidade"), errors="coerce")
+        g["_q"] = pd.to_numeric(g.get("qualidade"), errors="coerce").where(lambda x: x > 0)
         g["_m"] = pd.to_numeric(g.get("minutos_12m"), errors="coerce").fillna(0)
         g = g.sort_values(["_q", "_m"], ascending=[False, False], na_position="last")
         players = []
         for i, row in enumerate(g.to_dict("records")):
             q, age, pot = _n(row.get("qualidade")), _n(row.get("idade")), _n(row.get("potencial"))
+            q = None if q is not None and q <= 0 else q          # nota 0 = sem nota (desconhecido não vira zero)
+            pot = None if pot is not None and pot <= 0 else pot
+            mins = _n(row.get("minutos_12m"))
             contract = MI.contract_status(row, all_notes, club or row.get("clube"), today=today)
             bg = big_games(evaluations, row.get("nome"), aliases)
             tags = []
             leaving = contract["situacao"] == "sai" or (contract["situacao"] == "incerto"
                                                          and contract.get("meses") is not None
                                                          and contract["meses"] <= 7)
-            young = age is not None and age <= YOUNG and pot is not None and q is not None and pot >= q + 5
+            young = (age is not None and age <= YOUNG and pot is not None and q is not None and pot >= q + 5
+                     and not (i == 0 and (mins or 0) >= STARTER_MINUTES))      # titular que joga muito já está pronto
             no_level = (ref_q is not None and q is not None and age is not None and age >= 24
                         and q <= ref_q - NO_LEVEL_GAP)
             role = "titular" if i == 0 else "reserva" if i == 1 else "3ª opção" if i == 2 else "opção de elenco"

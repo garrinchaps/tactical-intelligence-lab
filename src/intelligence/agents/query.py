@@ -114,11 +114,14 @@ def find_club(q: str, clubs: Iterable[str]) -> Optional[str]:
         from src.data_lake.ids import team_core
     except Exception:                                    # pragma: no cover
         team_core = fold
-    best, best_len = None, 0
+    # nome EXATO vence o núcleo ("Barcelona" × "Barcelona SC"); depois o trecho mais longo; no empate, o primeiro da
+    # lista (o provedor ordena do clube mais forte para o mais fraco)
+    best, best_key = None, (0, 0)
     for c in clubs:
-        for fc in {fold(c), fold(team_core(str(c)))}:
-            if len(fc) >= 3 and len(fc) > best_len and re.search(r"[^a-z0-9]" + re.escape(fc) + r"[^a-z0-9]", f):
-                best, best_len = c, len(fc)
+        for exact, fc in ((1, fold(c)), (0, fold(team_core(str(c))))):
+            key = (len(fc), exact)
+            if len(fc) >= 3 and key > best_key and re.search(r"[^a-z0-9]" + re.escape(fc) + r"[^a-z0-9]", f):
+                best, best_key = c, key
     return best
 
 

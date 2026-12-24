@@ -36,6 +36,18 @@ class FrameProvider:
         return self._e
 
 
+def rank_clubs(u: pd.DataFrame, names) -> List[str]:
+    """Clubes do mais forte para o mais fraco (mediana da qualidade dos 11 melhores): no empate de nome
+    ("Barcelona" × "Barcelona SC"), `find_club` fica com o primeiro — o clube maior — e o nome exato vence."""
+    names = set(names)
+    if u is None or u.empty or "clube" not in u or "qualidade" not in u:
+        return sorted(names)
+    q = pd.to_numeric(u["qualidade"], errors="coerce")
+    sub = u.assign(_q=q)[u["clube"].astype(str).isin(names)]
+    strength = sub.groupby(sub["clube"].astype(str))["_q"].apply(lambda s: s.nlargest(11).median())
+    return sorted(names, key=lambda c: (-(strength.get(c) if pd.notna(strength.get(c)) else -1), c))
+
+
 class AppProvider:
     """Usa as mesmas funções da tela do Scout (mesmo elenco, mesma qualidade, mesma verba)."""
 
@@ -56,7 +68,7 @@ class AppProvider:
             if u is not None and not u.empty and "clube" in u:
                 vc = u["clube"].dropna().astype(str).value_counts()
                 names = set(vc[vc >= 8].index)               # clube com elenco de verdade no mercado
-            self._cache["clubs"] = sorted(names, key=len, reverse=True)
+            self._cache["clubs"] = rank_clubs(u, names)
         return self._cache["clubs"]
 
     def universe(self) -> pd.DataFrame:

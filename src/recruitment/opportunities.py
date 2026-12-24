@@ -72,6 +72,37 @@ def _friction(row, club) -> Dict[str, Any]:
         return {"friccao": None, "fatores": []}
 
 
+FLOW_BLOCK = 25          # teto de viabilidade do `engine.market_flow` a partir do qual o nome sai da lista
+
+
+def buyer_country(universe: pd.DataFrame, own: set) -> str:
+    """País da liga do comprador pela liga mais comum dos atletas dele no mercado ('' se não der para saber)."""
+    try:
+        from src.data_hub.gender import comp_country
+        from src.data_lake.ids import team_core
+
+        if universe is None or "clube_liga" not in universe or "clube" not in universe:
+            return ""
+        mine = universe[universe["clube"].map(lambda c: team_core(str(c)) in own)]
+        lg = mine["clube_liga"].dropna().astype(str)
+        return comp_country(lg.mode().iloc[0]) or "" if len(lg) else ""
+    except Exception:                                    # noqa: BLE001
+        return ""
+
+
+def _flow(row: Dict[str, Any], country: str):
+    """Fluxo real do mercado (rodada 27t): para clube brasileiro, europeu em liga de elite/clube vendedor praticamente
+    não vem. Devolve (teto, porquê) ou (None, '')."""
+    if country not in ("br", "brazil", "brasil"):
+        return None, ""
+    try:
+        from src.scout.engine import market_flow
+
+        return market_flow(row, "brazil")
+    except Exception:                                    # noqa: BLE001
+        return None, ""
+
+
 def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict[str, Any],
          all_notes: Optional[List[Dict]] = None, club_aliases: Optional[List[str]] = None,
          refs: Optional[Dict] = None, today: Optional[_dt.date] = None, per_band: int = PER_BAND,
@@ -88,6 +119,7 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
         return {"faixas": {}, "fora": [], "avisos": ["mercado vazio"], "posicao": group["rotulo"]}
     pool = universe[universe["papel"].isin(natural)].copy()
     own = {team_core(a) for a in aliases if a}
+    country = buyer_country(universe, own)
     if "clube" in pool:
         pool = pool[~pool["clube"].map(lambda c: team_core(str(c)) in own)]
     if "pid" in pool:
@@ -135,6 +167,10 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
         if fr.get("friccao") is not None and fr["friccao"] >= RIVAL_BLOCK:
             out_list.append({"nome": name, "clube": row.get("clube"),
                              "motivo": "rivalidade: " + "; ".join(fr.get("fatores") or [])})
+            continue
+        flow_cap, flow_why = _flow(row, country)
+        if flow_cap is not None and flow_cap <= FLOW_BLOCK:
+            out_list.append({"nome": name, "clube": row.get("clube"), "motivo": "fora da realidade do mercado: " + flow_why})
             continue
         months = _months_left(row, today)
         free = (months is not None and 0 < months <= FREE_MONTHS) or any(
