@@ -1148,6 +1148,45 @@ def _apply_ai_filters(df: pd.DataFrame, f: Dict[str, Any]) -> pd.DataFrame:
     return out
 
 
+def _nucleo_set(team, pool, roster, aliases, financial, db) -> None:
+    """Rodada 34 (experimental): monta o núcleo canônico do clube uma vez por sessão e clube. Desligado por padrão."""
+    from src.recruitment import core as _C
+
+    if not _C.enabled():
+        st.session_state.pop("_scout_nucleo", None)
+        return
+    key = (team, len(pool) if pool is not None else 0, len(roster) if roster is not None else 0)
+    cur = st.session_state.get("_scout_nucleo")
+    if cur is not None and cur[0] == key:
+        return
+    try:
+        from src.ui.pages import squad_xray_view as _XV
+
+        n = _C.Nucleo(team, pool, roster, aliases=aliases, buyer=financial, notes=_XV._notes(db),
+                      evaluations=_XV._evaluations(), used_roles=E.roles_used(db, aliases))
+        st.session_state["_scout_nucleo"] = (key, n)
+    except Exception as exc:  # noqa: BLE001 — experimental: nunca derruba o Scout
+        st.session_state["_scout_nucleo"] = (key, None)
+        st.caption(f"Régua comum do elenco indisponível ({type(exc).__name__}).")
+
+
+def _nucleo() -> Any:
+    cur = st.session_state.get("_scout_nucleo")
+    return cur[1] if cur else None
+
+
+def _nucleo_verdict(player: Dict[str, Any]) -> str:
+    n = _nucleo()
+    if n is None:
+        return ""
+    from src.recruitment import core as _C
+
+    role = player.get("papel_alvo") or player.get("papel")
+    if isinstance(role, float):
+        role = None
+    return "Régua do elenco (experimental): " + _C.badge(n.verdict(str(player.get("nome")), role))
+
+
 def _player_card(player, roster, team, idx, plan_key, rejected_key):
     name = _display_text(player.get("nome"), "Jogador")
     r = _d(player.get("realismo"))
@@ -1198,6 +1237,9 @@ def _player_card(player, roster, team, idx, plan_key, rejected_key):
         f'<div class="scout-value">{_money(player.get("valor_mercado_eur"))}<small>valor de referência</small></div></div>'
     )
     st.markdown(player_html, unsafe_allow_html=True)
+    nv = _nucleo_verdict(player)                       # rodada 34: régua comum do elenco (só com TIL_SCOUT_NUCLEO=1)
+    if nv:
+        st.caption(nv)
     _card_actions(player, plan_key, team, name, idx, rejected_key)
     _vote_box(team, name, idx, player.get("votos_scout"),
               _display_text(player.get("papel_alvo"), _display_text(player.get("papel"), "sugestao")))
@@ -1536,6 +1578,7 @@ def render(_ctx=None):
         pb.button("Ver planejamento →", key="scout_go_plan", width="stretch",
                   on_click=lambda: st.session_state.__setitem__("scout_tabs", "Planejamento"))
     tabs = st.tabs(tab_names, key="scout_tabs", default="🩻 Raio-X e reforços", on_change="rerun")
+    _nucleo_set(team, pool, roster, aliases, {**financial, "liga": competition}, service.db)
     with tabs[0]:
         if tabs[0].open is not False:          # rodada 30: raio-X + reforços conferidos pela equipe de agentes
             from src.ui.pages import squad_xray_view as XV
@@ -1978,6 +2021,8 @@ def render(_ctx=None):
                 table=table[keep].copy()
                 if "Posição" in table: table["Posição"]=table["Posição"].map(E.ROLE_LABELS).fillna(table["Posição"])
                 if "Valor (€)" in table: table["Valor (€)"]=table["Valor (€)"].map(_money)
+                if _nucleo() is not None:          # rodada 34 (experimental): a mesma régua do Raio-X
+                    table["Régua do elenco"]=[_nucleo_verdict(r).split(": ",1)[-1] for r in gems.to_dict("records")]
                 styled_dataframe(table,width="stretch",hide_index=True)
                 name=st.selectbox("Escolher joia",gems["nome"].astype(str).tolist(),key="scout_gem_pick")
                 if st.button("Adicionar joia ao plano",key="scout_gem_add"):

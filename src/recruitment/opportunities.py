@@ -301,9 +301,12 @@ def explain(universe: pd.DataFrame, name: str, group: Dict[str, Any], club: str,
             all_notes: Optional[List[Dict]] = None, club_aliases: Optional[List[str]] = None,
             refs: Optional[Dict] = None, today: Optional[_dt.date] = None, age_max: Optional[float] = None,
             price_max: Optional[float] = None, realista: bool = False,
-            min_traits: Optional[int] = None, trait_dims: Optional[List[str]] = None) -> Dict[str, Any]:
+            min_traits: Optional[int] = None, trait_dims: Optional[List[str]] = None,
+            row_index: Any = None) -> Dict[str, Any]:
     """"E o fulano?" — a MESMA régua do `scan` aplicada a UM nome, dizendo a primeira regra que o barra (ou a faixa em
-    que ele entra). Nunca inventa: nome fora do mercado do Scout = "não está no mercado"."""
+    que ele entra). Nunca inventa: nome fora do mercado do Scout = "não está no mercado".
+    `row_index` (rodada 34): linha exata do mercado (quem vem de outra aba já sabe qual é) — sem procurar pelo nome,
+    sem ambiguidade de homônimo."""
     from src.data_lake.ids import team_core
 
     today = today or _dt.date.today()
@@ -312,7 +315,7 @@ def explain(universe: pd.DataFrame, name: str, group: Dict[str, Any], club: str,
     if universe is None or universe.empty or "nome" not in universe:
         return {"status": "sem_mercado", "texto": "o mercado do Scout está vazio"}
     natural0 = next((g[2] for g in SI.GROUPS if g[0] == group["chave"]), [group["chave"]])
-    hit = find_named(universe, name, roles=natural0, noted={str(n.get("nome")) for n in all_notes
+    hit = row_index if row_index is not None and row_index in universe.index else find_named(universe, name, roles=natural0, noted={str(n.get("nome")) for n in all_notes
                                                            if n.get("alvo") == "jogador" and n.get("nome")})
     if hit is None:
         return {"status": "nao_encontrado", "texto": f"**{name}** não está no mercado do Scout (sem jogos com números "

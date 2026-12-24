@@ -67,6 +67,17 @@ def _joias(pool: pd.DataFrame, role: str, financial: dict, own: set) -> list:
     return _names(g.sort_values("_rank", ascending=False).head(TOP))
 
 
+def _idx(frame: pd.DataFrame, u: pd.DataFrame) -> dict:
+    """Nome → linha do mercado, só quando a linha confere (mesmo índice e mesmo nome)."""
+    out = {}
+    if frame is None or frame.empty or "nome" not in frame:
+        return out
+    for i, n in zip(frame.index, frame["nome"].astype(str)):
+        if i in u.index and str(u.at[i, "nome"]) == n:
+            out[n] = i
+    return out
+
+
 def main() -> int:
     logging.disable(logging.WARNING)
     from raio_x_clubes import _base                 # mesma preparação: base cheia + fotografia do Scout no lugar
@@ -76,8 +87,8 @@ def main() -> int:
     from src.intelligence.agents import query as Q
     from src.intelligence.agents.provider import AppProvider
     from src.intelligence.agents.team import Coordenador
+    from src.recruitment import core as C
     from src.recruitment import decide as Dc
-    from src.recruitment import opportunities as OP
     from src.recruitment import profile as PR
     from src.scout import engine as E
 
@@ -105,9 +116,12 @@ def main() -> int:
         country, comp = str(info.get("pais") or ""), str(info.get("liga") or "")
         own = {team_core(a) for a in (aliases or [club])}
         pool = u[u["papel"].isin(E.ROLE_LABELS)] if "papel" in u else u
+        nucleo = C.Nucleo(club, u, roster, aliases=aliases, buyer=buyer, notes=prov.notes(),
+                          evaluations=prov.evaluations(), used_roles=used)
         detail.append(f"\n\n## {club} (pedido: {club_q}) — elenco {len(roster)} · liga {comp or 'n/d'}")
         for role, label in ROLES.items():
             t0 = time.time()
+            idx: dict = {}
             res = Coordenador().run(f"Qual {label} o {club} deveria contratar?", prov)
             a = [str(c["nome"]) for c in res.get("recomendados") or []]
             try:
@@ -116,6 +130,7 @@ def main() -> int:
                 if "papel_alvo" in rb:
                     rb = rb[rb["papel_alvo"] == role]
                 b = _names(rb.head(TOP))
+                idx.update(_idx(rb.head(TOP), u))
             except Exception as exc:                    # noqa: BLE001
                 b = [f"(erro {type(exc).__name__})"]
             try:
@@ -123,10 +138,12 @@ def main() -> int:
                 rc = Dc.evaluate(u, prof, buyer=buyer, buyer_country=country, roster=roster, competition=comp,
                                  buyer_league=str(buyer.get("liga") or comp))
                 c = _names(rc.get("ranking", pd.DataFrame()).head(TOP))
+                idx.update(_idx(rc.get("ranking", pd.DataFrame()).head(TOP), u))
             except Exception as exc:                    # noqa: BLE001
                 c = [f"(erro {type(exc).__name__})"]
             try:
                 d = _joias(pool, role, buyer, own)
+                idx.update({n: i for n, i in ((str(pool.at[i, "nome"]), i) for i in pool.index) if n in d})
             except Exception as exc:                    # noqa: BLE001
                 d = [f"(erro {type(exc).__name__})"]
             group = next((g for g in res.get("grupos_alvo") or [] if g), None)
@@ -135,8 +152,9 @@ def main() -> int:
                 for n in names:
                     if n.startswith("(erro") or n in a or group is None:
                         continue
-                    e = OP.explain(u, n, group, club, res.get("financas") or {}, res.get("notas") or [],
-                                   club_aliases=res.get("aliases") or [club])
+                    # rodada 34: o NÚCLEO canônico (mesma régua do Raio-X), com a linha exata do mercado
+                    v = nucleo.verdict(n, role, row_index=idx.get(n))
+                    e = {"status": v["status"], "texto": v.get("motivo") or ""}
                     if e.get("status") == "barrado":
                         first = (e.get("texto") or "").split("\n")[0]
                         key = _reason_key(first)
