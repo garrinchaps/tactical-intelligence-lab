@@ -59,6 +59,38 @@ def _strip(text: str) -> str:
     return re.sub(r"contrato até \d{2}/\d{4}", "contrato (data omitida)", text)
 
 
+def _instrument(prov) -> dict:
+    """Embrulha as leituras do AppProvider para medir quanto cada uma leva (só tempos, nenhum dado)."""
+    timings: dict = {}
+    for name in ("universe", "clubs", "roster", "buyer", "notes", "evaluations"):
+        fn = getattr(prov, name, None)
+        if fn is None:
+            continue
+
+        def wrapped(*a, _fn=fn, _name=name, **k):
+            t = time.time()
+            try:
+                return _fn(*a, **k)
+            finally:
+                d = time.time() - t
+                rec = timings.setdefault(_name, {"n": 0, "total": 0.0, "max": 0.0})
+                rec["n"] += 1
+                rec["total"] += d
+                rec["max"] = max(rec["max"], d)
+
+        setattr(prov, name, wrapped)
+    return timings
+
+
+def _profile_lines(txt: str) -> str:
+    """Só as linhas da tabela do perfil, com o caminho encurtado (nada de dado)."""
+    out = []
+    for line in txt.splitlines():
+        if line.strip().startswith(("ncalls", "1", "2", "3", "4", "5", "6", "7", "8", "9")) or "{" in line:
+            out.append(line.replace(os.getcwd() + "/", "").replace(str(Path.home()), "~")[:180])
+    return "\n".join(out[:40])
+
+
 def main() -> int:
     logging.disable(logging.WARNING)
     used = _base()
@@ -66,6 +98,7 @@ def main() -> int:
     from src.intelligence.agents.team import Coordenador
 
     prov = AppProvider()
+    timings = _instrument(prov)                         # r34 (L4): tempo de cada leitura de dados, sem dado nenhum
     t0 = time.time()
     u = prov.universe()
     if u is None or len(u) == 0:
@@ -76,18 +109,35 @@ def main() -> int:
     summary = [f"### Raio-X na base real ({used}) — mercado {len(u)} jogadores", "",
                "| Clube (pedido) | Clube achado | A | B | C | D | nomes | barrados | s |", "|---|---|---|---|---|---|---|---|---|"]
     detail = []
+    timing_rows: list = []
+    profile_txt = ""
     for c in CLUBS:
         from src.intelligence.agents import query as Q
 
         found = Q.find_club(f"o {c} ", clubs)
         for qi, q in enumerate(QUESTIONS):
             t1 = time.time()
+            first = c == CLUBS[0] and qi == 0
             try:
+                if first:                                # r34 (L4): perfil da 1ª pergunta (só nomes de função)
+                    import cProfile
+                    import io
+                    import pstats
+
+                    pr = cProfile.Profile()
+                    pr.enable()
                 res = Coordenador().run(q.format(c=c), prov)
+                if first:
+                    pr.disable()
+                    buf = io.StringIO()
+                    pstats.Stats(pr, stream=buf).sort_stats("cumulative").print_stats(35)
+                    profile_txt = buf.getvalue()
             except Exception as exc:                    # noqa: BLE001
                 summary.append(f"| {c} | erro {type(exc).__name__} | | | | | | | |")
                 continue
             dt = time.time() - t1
+            steps_ms = ", ".join(f"{s_['etapa']} {s_['ms'] / 1000:.1f}s" for s_ in res.get("etapas") or [])
+            timing_rows.append(f"| {c}{' (zagueiros)' if qi else ''} | {dt:.1f} | {steps_ms} |")
             b = res.get("board")
             x = (b.facts.get("xray") if b is not None else None) or {}
             cnt = {k: sum(1 for g in x.get("grupos", []) if g["situacao"] == k) for k in "ABCD"}
@@ -131,6 +181,15 @@ def main() -> int:
             summary.append(f"| reverso | {n} | {_strip(t.splitlines()[0] if t else '—')[:120].replace('|', '/')} |")
         except Exception as exc:                        # noqa: BLE001
             summary.append(f"| reverso | {n} | erro {type(exc).__name__} |")
+    summary += ["", "#### Tempo por pergunta e por etapa (r34)", "", "| Pedido | total s | etapas |", "|---|---|---|"]
+    summary += timing_rows
+    summary += ["", "#### Tempo das leituras de dados (r34)", "", "| Leitura | chamadas | total s | maior s |",
+                "|---|---|---|---|"]
+    summary += [f"| {k} | {v['n']} | {v['total']:.2f} | {v['max']:.2f} |" for k, v in sorted(
+        timings.items(), key=lambda kv: -kv[1]["total"])]
+    if profile_txt:
+        summary += ["", "#### Perfil da 1ª pergunta (35 funções mais caras, tempo acumulado)", "", "```",
+                    _profile_lines(profile_txt), "```"]
     text = "\n".join(summary)
     print(text)
     Path("raio_x.md").write_text("# Raio-X na base real\n\n" + text + "".join(detail), encoding="utf-8")
