@@ -34,6 +34,13 @@ def _base() -> str:
             if db.exists():
                 os.environ["TACTICAL_DB_PATH"] = str(db.resolve())
                 used = "cheia" if SP.WORK_GZ in (man.get("arquivos") or {}) else "site (reduzida)"
+            tgz = SP.OUT_DIR / SP.ART_TGZ                # fotografia do Scout, cadastro e réguas (como o robô diário)
+            if tgz.exists():
+                from src.tools import baixar_nucleo as BN
+
+                staging = SP.OUT_DIR / "_artefatos"
+                BN._extract_to_staging(tgz, staging)
+                print(f"Artefatos no lugar: {BN._promote_artifacts(staging)} arquivos")
     except BaseException as e:                         # nunca imprime credencial: só o tipo do erro
         print(f"Base cheia indisponível ({type(e).__name__}); usando a do site.")
     if "TACTICAL_DB_PATH" not in os.environ:
@@ -61,6 +68,9 @@ def main() -> int:
     prov = AppProvider()
     t0 = time.time()
     u = prov.universe()
+    if u is None or len(u) == 0:
+        print("Mercado do Scout VAZIO — a fotografia não foi encontrada; nada a avaliar.")
+        return 1
     print(f"Base: {used} · mercado do Scout: {len(u)} jogadores · {time.time() - t0:.1f} s")
     clubs = prov.clubs()
     summary = [f"### Raio-X na base real ({used}) — mercado {len(u)} jogadores", "",
