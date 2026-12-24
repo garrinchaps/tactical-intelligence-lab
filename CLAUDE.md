@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.521 testes verdes na rodada 30, ramo `claude/gifted-knuth-q93cbz`; React: `npm test` em apps/web, 42 testes).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.526 testes verdes na rodada 30, ramo `claude/gifted-knuth-q93cbz`; React: `npm test` em apps/web, 42 testes).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1837,7 +1837,7 @@ especialistas em worktrees + auditor adversarial + integração; PR #50 juntado 
   TIL_COMMERCIAL_STRATEGY; relatórios em docs/r29/.
 - Do dono: ligar a vitrine (Secrets `TIL_VITRINE="1"`) e tornar o app público no share.streamlit.io.
 
-Rodada 30 (24/12/2026, 1.521 testes verdes, prova fixa 232/232) — menu de volta e elenco que conhece o clube
+Rodada 30 (24/12/2026, 1.526 testes verdes, prova fixa 232/232) — menu de volta e elenco que conhece o clube
 (relatório em docs/TIL_SQUAD_INTELLIGENCE.md):
 - ✅ Menu do topo simples de novo: Escalação · Scout · Chat · Buscar · Comparar (`app.MENU_ORDER/MENU_LABELS`; o menu
   "por produtos" da rodada 29 saiu do topo; `src/ui/products.py` fica para a vitrine).
