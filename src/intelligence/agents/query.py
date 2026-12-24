@@ -30,6 +30,8 @@ POSITIONS = [  # (padrão, chave do raio-X)
 TRIGGERS = r"(contrat|reforc|precisa de|precisam de|sugir|sugest|indiqu|encontre|ache |procure|alvo|mercado|janela|" \
            r"raio[ -]?x|elenco do|elenco de|carencia|necessidade|quem comprar|quem trazer|trazer um|trazer uma)"
 FOLLOW = {
+    "porque_nao": r"(por que|porque|pq) (voce )?(nao|nem) (o|a|sugeriu|indicou|recomendou|citou|apareceu|entrou)|"
+                  r"^\s*e (o|a) [a-z][a-z0-9 .'-]{2,40}\??\s*$|(serve|serviria|daria) (o|a) [a-z]",
     "porque": r"(por que|porque) (voce )?(recomend|sugeri|indic|escolh)|qual (dado|numero) (comprova|mostra|prova)",
     "barato": r"(alternativa|opcao) mais barat|mais barato|mais em conta",
     "titular": r"(melhoraria|melhora) (o )?time titular|seria titular|vira titular|entraria no time",
@@ -48,6 +50,34 @@ def is_recruitment(q: str) -> bool:
         return False
     return any(re.search(p, f) for p, _ in POSITIONS) or bool(re.search(r"elenco|raio|carencia|necessidade|janela|"
                                                                        r"reforco|contrat", f))
+
+
+REVERSE = r"(onde|em que clube|em qual clube|quais clubes|que clubes|para quais times|que times)\s.*" \
+          r"(encaix|seria refor|serviria|jogaria|cabe|caberia)"
+
+
+def is_reverse(q: str) -> bool:
+    return bool(re.search(REVERSE, fold(q)))
+
+
+def named_player(q: str) -> Optional[str]:
+    """Nome citado em "por que não o Vitinho?", "e o Mauro Coronel?", "onde o Kaiki encaixaria?"."""
+    f = fold(q)
+    pats = [r"(?:por que|porque|pq) (?:voce )?(?:nao|nem) (?:sugeriu |indicou |recomendou |citou )?(?:o |a )?"
+            r"([a-z][a-z0-9 .'-]{2,40}?)(?:\?|$| do | da | para | no | na )",
+            r"^\s*e (?:o|a) ([a-z][a-z0-9 .'-]{2,40}?)\s*\??\s*$",
+            r"(?:serve|serviria|daria) (?:o|a) ([a-z][a-z0-9 .'-]{2,40}?)(?:\?|$| para | no | na )",
+            r"(?:onde|clube|clubes|times?) (?:o |a )?([a-z][a-z0-9 .'-]{2,40}?) (?:encaix|seria|serviria|jogaria|cabe)"]
+    for p in pats:
+        m = re.search(p, f)
+        if m:
+            name = m.group(1).strip(" .?")
+            name = re.sub(r"^(o|a|que|quais|em que|em qual)\s+", "", name)
+            if len(name) >= 3 and name not in ("time", "clube", "jogador", "lateral", "zagueiro"):
+                # "do Botafogo" fica junto do nome para escolher o homônimo certo
+                tail = re.search(re.escape(name) + r"\s+(do|da)\s+([a-z][a-z .'-]{2,30}?)(?:\?|$)", f)
+                return name + (f" {tail.group(1)} {tail.group(2).strip()}" if tail else "")
+    return None
 
 
 def followup_kind(q: str) -> Optional[str]:

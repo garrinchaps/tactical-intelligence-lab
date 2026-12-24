@@ -146,6 +146,7 @@ def overview(row: Dict[str, Any], key: str, form: Optional[pd.DataFrame] = None)
     overall_breakdown(row)
     roles_panel(row)
     scout_report_panel(row)
+    reverse_panel(row)
     fam = str(row.get("_fam") or "")
     a, b = st.columns([1.6, 1])
     with a:
@@ -213,6 +214,24 @@ def squad_compare(row: Dict[str, Any], roster: pd.DataFrame, key: str) -> None:
     fm.panel(f"Comparação do elenco · {row.get('papel_alvo_label') or role}", fm.CYAN, "estrelas contra o titular típico do elenco")
     st.markdown(f'<table class="fm-facts"><thead><tr><th>#</th><th>Jogador</th><th>Capacidade</th><th>Potencial</th></tr></thead>'
                 f'<tbody>{rows}</tbody></table>', unsafe_allow_html=True)
+
+
+def reverse_panel(row: Dict[str, Any]) -> None:
+    """Rodada 31 — scout reverso: em quais clubes do mercado ele seria reforço (abre só quando pedido)."""
+    if not row.get("nome"):
+        return
+    with st.expander("🧭 Onde ele seria reforço — clubes em que melhora a posição", expanded=False):
+        if not st.toggle("Calcular agora", key=f"rv_{row.get('pid') or row.get('nome')}"):
+            st.caption("Compara a qualidade dele com o melhor da posição em cada clube do mercado, o patamar do "
+                       "elenco, a rivalidade e o fluxo real do mercado.")
+            return
+        try:
+            from src.recruitment import reverse as RV
+            from src.scout import snapshot as S
+
+            st.markdown(RV.to_text(RV.fits(S.cached_universe(), str(row.get("nome")), pid=row.get("pid"))))
+        except Exception as exc:                         # noqa: BLE001 — painel opcional
+            st.caption(f"Não deu para calcular agora ({type(exc).__name__}).")
 
 
 def scout_report_panel(row: Dict[str, Any]) -> None:

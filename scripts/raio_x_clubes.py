@@ -100,6 +100,37 @@ def main() -> int:
                     f"- {g['rotulo']}: {g['situacao_rotulo']} — titular {g.get('titular') or '—'}; ficam {g['ficam']}, "
                     f"prontos {g['prontos']}, jovens {g['jovens']}, saem {g['saem']}; " + "; ".join(g['porques'][:2])
                     for g in x["grupos"]))
+    # rodada 31: "por que não o X?" para os nomes que o usuário citou + scout reverso
+    from src.intelligence.agents.team import reverse_answer, why_not
+
+    asks = {"Que lateral direito o Cruzeiro deveria contratar?": ["Vitinho do Botafogo", "Dodô", "Arana"],
+            "Que zagueiro o Cruzeiro deveria contratar?": ["Mauro Coronel", "Tomás Palacios", "Joaquim"]}
+    detail.append("\n\n---\n## Por que não? (nomes citados pelo usuário)\n")
+    summary += ["", "| Pedido | Nome | Resposta (1ª linha) |", "|---|---|---|"]
+    for q, names in asks.items():
+        try:
+            res = Coordenador().run(q, prov)
+            last = {k: v for k, v in res.items() if k != "board"}
+        except Exception as exc:                        # noqa: BLE001
+            summary.append(f"| {q} | — | erro {type(exc).__name__} |")
+            continue
+        for n in names:
+            try:
+                t = why_not(f"e o {n}?", last, u) or "(sem resposta)"
+            except Exception as exc:                    # noqa: BLE001
+                t = f"erro {type(exc).__name__}"
+            first = _strip(t.split("\n")[0]).replace("|", "/")
+            summary.append(f"| {q.split(' o Cruzeiro')[0]} | {n} | {first[:160]} |")
+            detail.append(f"\n**{q} → e o {n}?**\n\n" + _strip(t))
+    detail.append("\n\n---\n## Scout reverso\n")
+    for n in ["Kaiki", "Vitinho do Botafogo", "Gabriel Veneno", "Matheus Pereira"]:
+        try:
+            t1 = time.time()
+            t = reverse_answer(f"onde o {n} encaixaria?", u)
+            detail.append(f"\n**Onde o {n} encaixaria?** ({time.time() - t1:.1f} s)\n\n" + _strip(t))
+            summary.append(f"| reverso | {n} | {_strip(t.splitlines()[0] if t else '—')[:120].replace('|', '/')} |")
+        except Exception as exc:                        # noqa: BLE001
+            summary.append(f"| reverso | {n} | erro {type(exc).__name__} |")
     text = "\n".join(summary)
     print(text)
     Path("raio_x.md").write_text("# Raio-X na base real\n\n" + text + "".join(detail), encoding="utf-8")

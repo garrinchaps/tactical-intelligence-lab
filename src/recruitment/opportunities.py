@@ -237,6 +237,10 @@ def _band(c, free, target, best, young_best, cap, cheap, restricted) -> Optional
     young_age = 24 if target.get("jovem_prioridade") else SI.YOUNG
     pot_bar = target.get("potencial_minimo_jovem") or (max(x for x in (young_best, best, 0) if x is not None) + 2)
     young_ok = age is not None and age <= young_age and pot is not None and pot >= pot_bar
+    # jovem que JÁ é do nível de titular não é "para desenvolver": é pronto (e ainda cresce)
+    if (young_ok and not restricted and min_t is not None and qq >= min_t
+            and (val is None or not cap or val <= cap)):
+        return "pronto"
     if young_ok and (val is None or not cap or val <= .6 * cap):
         return "jovem"
     if val is not None and val <= cheap and useful and (age is None or age <= 31):
@@ -259,6 +263,134 @@ def _score(c, band) -> float:
     if c["confianca"] is not None:
         s += (c["confianca"] - 50) / 25
     return round(s, 2)
+
+
+def growth_note(c: Dict[str, Any]) -> str:
+    """'jovem, pode chegar a 84' para quem tem até 23 anos e potencial 3+ acima do nível de hoje."""
+    age, q, pot = c.get("idade"), c.get("qualidade"), c.get("potencial")
+    if age is not None and age <= 23 and q is not None and pot is not None and pot >= q + 3:
+        return f" · jovem, pode chegar a {pot:.0f}"
+    return ""
+
+
+def explain(universe: pd.DataFrame, name: str, group: Dict[str, Any], club: str, finance: Dict[str, Any],
+            all_notes: Optional[List[Dict]] = None, club_aliases: Optional[List[str]] = None,
+            refs: Optional[Dict] = None, today: Optional[_dt.date] = None, age_max: Optional[float] = None,
+            price_max: Optional[float] = None, realista: bool = False,
+            min_traits: Optional[int] = None, trait_dims: Optional[List[str]] = None) -> Dict[str, Any]:
+    """"E o fulano?" — a MESMA régua do `scan` aplicada a UM nome, dizendo a primeira regra que o barra (ou a faixa em
+    que ele entra). Nunca inventa: nome fora do mercado do Scout = "não está no mercado"."""
+    from src.data_lake.ids import team_core
+
+    today = today or _dt.date.today()
+    all_notes = all_notes or []
+    aliases = list(club_aliases or [club])
+    if universe is None or universe.empty or "nome" not in universe:
+        return {"status": "sem_mercado", "texto": "o mercado do Scout está vazio"}
+    hit = find_named(universe, name)
+    if hit is None:
+        return {"status": "nao_encontrado", "texto": f"**{name}** não está no mercado do Scout (sem jogos com números "
+                f"no último ano ou nome diferente nas fontes) — não dá para avaliar sem inventar. No PC: "
+                f"`python -m src.tools.onde_esta \"{name}\"` explica o motivo."}
+    if hit == "ambiguo":
+        return {"status": "ambiguo", "texto": f"Há mais de um **{name}** no mercado — diga o clube dele (ex.: "
+                f"“e o {name} do <clube>?”)."}
+    row = universe.loc[hit].to_dict()
+    who = f"**{row.get('nome')}** ({row.get('clube') or 'clube n/d'})"
+    q, age, val = _n(row.get("qualidade")), _n(row.get("idade")), _n(row.get("valor_mercado_eur"))
+    natural = next((g[2] for g in SI.GROUPS if g[0] == group["chave"]), [group["chave"]])
+    own = {team_core(a) for a in aliases if a}
+
+    def no(rule, txt):
+        return {"status": "barrado", "regra": rule, "linha": row, "texto": f"{who}: {txt}"}
+
+    if team_core(str(row.get("clube"))) in own:
+        return no("proprio_clube", f"já é do {club}")
+    if row.get("papel") not in natural:
+        return no("posicao", f"joga de {row.get('papel') or 'posição desconhecida'} no Scout, não de "
+                             f"{group['rotulo'].lower()}")
+    if q is None:
+        return no("sem_nota", "não tem nota no Scout (minutos ou números insuficientes) — não comparo sem nota")
+    if age_max is not None and (age is None or age > age_max):
+        return no("idade", f"tem {'idade desconhecida' if age is None else '%.0f anos' % age} e o pedido é até "
+                           f"{age_max:.0f}")
+    months = _months_left(row, today)
+    pn = MI.player_notes(all_notes, row.get("nome"))
+    free = (months is not None and 0 < months <= FREE_MONTHS) or any(
+        n.get("tipo") in ("fim_contrato", "disponivel") for n in pn)
+    if price_max is not None and not free and (val is None or val > price_max):
+        return no("preco", ("valor de mercado desconhecido" if val is None else f"valor de mercado € {val / 1e6:.1f} mi")
+                  + f" × limite pedido € {price_max / 1e6:.1f} mi")
+    mins = _n(row.get("minutos_12m")) or 0
+    if realista and mins < 450:
+        return no("amostra", f"só {mins:.0f} min no último ano — amostra pequena para um pedido realista")
+    keep = universe.index[universe["clube"].map(lambda c: team_core(str(c)) in own)] if "clube" in universe \
+        else universe.index[:0]
+    sub = universe.loc[[hit] + [i for i in keep if i != hit]]
+    refs = refs if refs is not None else R.reference(universe)
+    r = scan(sub, group, club, finance, all_notes, club_aliases=aliases, refs=refs, today=today, per_band=1)
+    got = next((c for v in r["faixas"].values() for c in v if c.get("nome") == row.get("nome")), None)
+    out = next((o for o in r["fora"] if o.get("nome") == row.get("nome")), None)
+    if out:
+        return no("fora", out["motivo"])
+    if got is None:
+        best = group.get("melhor")
+        floor = min([x for x in ((group.get("alvo") or {}).get("minimo_reserva"),
+                                 (group.get("alvo") or {}).get("minimo_titular"), best) if x is not None], default=None)
+        why = f"qualidade {q:.0f}" + (f" × {best:.0f} do titular" if best is not None else "")
+        if floor is not None and q < floor - 1:
+            why += f" — abaixo do mínimo para disputar a posição ({floor:.0f})"
+        elif finance.get("nivel") == "restrita":
+            why += " — finanças restritas: só entra sem custo, barato ou jovem, e ele não é nenhum dos três"
+        else:
+            why += " — não é melhor que o titular o bastante para a verba nem jovem de potencial acima do elenco"
+        return no("nivel", why)
+    if min_traits:
+        cur = SI.current_profile(group.get("jogadores", []))
+        dims = got.get("dimensoes") or {}
+        comp = [d for d in (trait_dims or []) if d in dims and d in cur]
+        beats = [d for d in comp if dims[d] >= cur[d] + DIM_BEAT]
+        if len(beats) < min_traits:
+            return no("caracteristicas", f"melhor que a mediana dos atuais em {len(beats)} das características pedidas "
+                                         f"(pedido: {min_traits}; comparáveis com números: {len(comp)})")
+    return {"status": "entra", "linha": row, "candidato": got,
+            "texto": f"{who} passa: entraria como {BAND_LABEL.get(got['faixa'], got['faixa'])}{growth_note(got)} — "
+                     + "; ".join(got["porque"])}
+
+
+def find_named(universe: pd.DataFrame, name: str):
+    """Índice da linha do jogador citado (nome sem acento; exato > contido; 'ambiguo' com vários e nenhum exato)."""
+    import re as _re
+    import unicodedata as _u
+
+    def f(x):
+        return " ".join(_re.sub(r"[^a-z0-9 ]", " ", _u.normalize("NFKD", str(x)).encode("ascii", "ignore")
+                                .decode().lower()).split())
+
+    target = f(name)
+    club_hint = None
+    m = _re.search(r"^(.*?)\s+(?:do|da|de)\s+(.+)$", target)
+    if m and len(m.group(1)) >= 3:
+        target, club_hint = m.group(1), m.group(2)
+    if len(target) < 3:
+        return None
+    names = universe["nome"].map(f)
+    cand = universe.index[names == target]
+    if not len(cand):
+        cand = universe.index[names.map(lambda n: _re.search(r"\b" + _re.escape(target) + r"\b", n) is not None)]
+    if club_hint and len(cand) > 1 and "clube" in universe:
+        narrowed = [i for i in cand if club_hint in f(universe.at[i, "clube"])]
+        cand = narrowed or cand
+    if not len(cand):
+        return None
+    if len(cand) > 1:
+        q = pd.to_numeric(universe.loc[cand, "minutos_12m"], errors="coerce").fillna(0) \
+            if "minutos_12m" in universe else pd.Series(0, index=cand)
+        top = q.sort_values(ascending=False)
+        if len(top) > 1 and top.iloc[1] > 0 and top.iloc[0] < 3 * top.iloc[1]:
+            return "ambiguo"
+        return top.index[0]
+    return cand[0]
 
 
 def for_club(x: Dict[str, Any], universe: pd.DataFrame, finance: Dict[str, Any], all_notes=None,

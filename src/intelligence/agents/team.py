@@ -361,7 +361,7 @@ class Coordenador:
                 recs.append(c)
                 age = "" if c.get("idade") is None else f"{c['idade']:.0f} anos, "
                 lines.append(f"\n**{i}. {c['nome']}** ({age}{c.get('clube') or 'clube n/d'}) — "
-                             f"{OP.BAND_LABEL.get(c['faixa'], c['faixa'])}")
+                             f"{OP.BAND_LABEL.get(c['faixa'], c['faixa'])}{OP.growth_note(c)}")
                 lines.append(f"   - {'; '.join(c['porque']) or 'sem porquê medido'}")
                 lines.append(f"   - Custo: {c['preco']}"
                              + contract_text(c.get("meses_contrato")))
@@ -387,13 +387,90 @@ class Coordenador:
                         "opções atuais que ficam (só onde os dois lados têm números)." if p.get("min_caracteristicas")
                         else ""))
         return {"texto": "\n".join(lines), "pedido": p, "recomendados": recs,
+                "grupos_alvo": [next((g for g in x["grupos"] if g["chave"] == r["chave"]), b.facts.get("grupo"))
+                                for r in b.facts.get("varredura", [])],
+                "financas": fin, "aliases": b.facts.get("aliases"), "vetos": dict(b.vetos),
+                "fora": [o for r in b.facts.get("varredura", []) for o in r.get("fora", [])],
                 "situacao_textos": [f"{g['rotulo']}: {g['situacao_rotulo']}" for g in x["grupos"]
                                     if g["situacao"] in ("A", "B")]}
+
+
+def why_not(question: str, last: Dict[str, Any], universe=None) -> str:
+    """"Por que não o X?" — a mesma régua da varredura aplicada ao nome citado, posição por posição do pedido."""
+    name = Q.named_player(question)
+    if not name:
+        return ""
+    if universe is None:
+        from src.intelligence.agents.provider import AppProvider
+
+        universe = AppProvider().universe()
+    p = last.get("pedido") or {}
+    club = p.get("clube")
+    groups = [g for g in (last.get("grupos_alvo") or []) if g]
+    if not club or not groups:
+        return ""
+    if "clube" in universe and Q.fold(name) in {Q.fold(str(c)) for c in universe["clube"].dropna().unique()}:
+        return ""                                       # "e o Palmeiras?" é pedido novo, não um jogador
+    for r in last.get("recomendados") or []:
+        if Q.fold(str(r.get("nome"))) == Q.fold(name.split(" do ")[0].split(" da ")[0]):
+            return f"**{r['nome']}** já está na lista: " + "; ".join(r.get("porque") or [])
+    veto = next((v for k, v in (last.get("vetos") or {}).items() if Q.fold(k) == Q.fold(name)), None)
+    if veto:
+        return f"**{name}** foi barrado pelo Fiscalizador/Auditor: " + "; ".join(veto)
+    from src.recruitment import market_intel as MI
+
+    try:
+        notes = MI.notes(None)
+    except Exception:                                    # noqa: BLE001
+        notes = []
+    answers = []
+    for g in groups:
+        e = OP.explain(universe, name, g, club, last.get("financas") or {}, notes,
+                       club_aliases=last.get("aliases") or [club], age_max=p.get("idade_max"),
+                       price_max=p.get("preco_max_eur"), realista=bool(p.get("realista")),
+                       min_traits=p.get("min_caracteristicas"),
+                       trait_dims=(Q.DEFENSIVE if p.get("tipo_caracteristica") == "defensiva" else Q.OFFENSIVE
+                                   if p.get("tipo_caracteristica") == "ofensiva" else None))
+        if e["status"] in ("nao_encontrado", "ambiguo", "sem_mercado"):
+            return e["texto"]
+        answers.append((g.get("rotulo"), e))
+        if e["status"] == "entra" or e.get("regra") != "posicao":
+            break
+    lab, e = answers[-1]
+    head = "✅ " if e["status"] == "entra" else "⛔ "
+    txt = head + e["texto"]
+    if e["status"] == "entra":
+        txt += ("\n\nEle não apareceu porque cada faixa mostra só os melhores pelo índice (ganho, características, "
+                "preço); ele passa nas regras, mas outros ficaram à frente.")
+    elif e.get("regra") == "fora":
+        txt += "\n\nÉ uma regra que barra antes de comparar números (rivalidade, mercado ou verba)."
+    return txt + "\n\n_Mesma régua da lista: nada recalculado à parte._"
+
+
+def reverse_answer(question: str, universe=None) -> str:
+    """"Onde o X encaixaria?" — scout reverso (src/recruitment/reverse.py)."""
+    from src.recruitment import reverse as RV
+    from src.recruitment import market_intel as MI
+
+    name = Q.named_player(question)
+    if not name:
+        return ""
+    if universe is None:
+        from src.intelligence.agents.provider import AppProvider
+
+        universe = AppProvider().universe()
+    try:
+        notes = MI.notes(None)
+    except Exception:                                    # noqa: BLE001
+        notes = []
+    return RV.to_text(RV.fits(universe, name, notes))
 
 
 def followup(kind: str, question: str, last: Dict[str, Any]) -> str:
     """Seguimento sobre a última recomendação (sem recalcular nada: usa o que os agentes registraram)."""
     recs = last.get("recomendados") or []
+    if kind == "porque_nao":
+        return why_not(question, last)
     if not recs:
         return "Ainda não há uma recomendação nesta conversa — peça primeiro, por exemplo: “Que zagueiro o Cruzeiro " \
                "deveria contratar?”"

@@ -440,6 +440,15 @@ def _agents_answer(question: str, followup: Optional[str], history: list) -> boo
     from src.intelligence.agents.team import Coordenador, followup as _follow
 
     last = st.session_state.get("agents_last")
+    if followup == "reverso":
+        from src.intelligence.agents.team import reverse_answer
+
+        txt = reverse_answer(question)
+        if txt:
+            history.append({"q": question, "a": txt, "match_id": int(st.session_state.get("match_id") or 0),
+                            "engine": "agentes:scout_reverso"})
+            return True
+        return False
     if followup and last:
         txt = _follow(followup, question, last)
         if txt:
@@ -552,6 +561,8 @@ def render(current_context, match_bar) -> None:
         from src.intelligence.agents import query as _AQ
 
         _fk = _AQ.followup_kind(question) if st.session_state.get("agents_last") else None
+        if not _fk and _AQ.is_reverse(question) and _AQ.named_player(question):
+            _fk = "reverso"                                 # rodada 31: "onde o X encaixaria?"
         if _fk or _AQ.is_recruitment(question):
             if _agents_answer(question, _fk, history):
                 st.rerun()
