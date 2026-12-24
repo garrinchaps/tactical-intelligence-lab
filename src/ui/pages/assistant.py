@@ -434,6 +434,31 @@ def _db_status() -> None:
                 unsafe_allow_html=True)
 
 
+def _known_clubs() -> list:
+    try:
+        from src.intelligence.agents.provider import AppProvider
+
+        return AppProvider().clubs()
+    except Exception:                                     # noqa: BLE001
+        return []
+
+
+def _refined_answer(question: str, pedido: dict, history: list) -> bool:
+    """Rodada 34: o mesmo pedido com o filtro trocado (clube e demais filtros mantidos), dito na 1ª linha."""
+    from src.intelligence.agents.provider import AppProvider
+    from src.intelligence.agents.team import Coordenador, refine_note
+
+    with st.spinner("Refazendo o pedido anterior com o novo filtro..."):
+        res = Coordenador().run(question, AppProvider(), pedido=pedido)
+    if not res["pedido"].get("clube"):
+        return False
+    st.session_state["agents_last"] = {k: v for k, v in res.items() if k != "board"}
+    history.append({"q": question, "a": refine_note(pedido) + res["texto"],
+                    "match_id": int(st.session_state.get("match_id") or 0), "engine": "agentes:refinado",
+                    "agents": {"trace": res.get("trace"), "impressao": res.get("impressao")}})
+    return True
+
+
 def _agents_answer(question: str, followup: Optional[str], history: list) -> bool:
     """Rodada 30: pedidos de mercado/elenco e os seguimentos ("por que recomendou?", "mais barato?") são respondidos
     pelas etapas de conferência (src/intelligence/agents) com os dados do Scout. Devolve False se não entendeu o clube."""
@@ -561,6 +586,12 @@ def render(current_context, match_bar) -> None:
     try:                                                 # rodada 30: contratação/elenco → etapas de conferência
         from src.intelligence.agents import query as _AQ
 
+        _last = st.session_state.get("agents_last") or {}
+        _ref = _AQ.refine(question, _last.get("pedido"), _known_clubs()) if _last else None
+        if _ref:                                            # rodada 34: "e para a lateral esquerda?" mantém o clube
+            if _refined_answer(question, _ref, history):
+                st.rerun()
+                return
         _fk = _AQ.followup_kind(question) if st.session_state.get("agents_last") else None
         if not _fk and _AQ.is_reverse(question) and _AQ.named_player(question):
             _fk = "reverso"                                 # rodada 31: "onde o X encaixaria?"

@@ -144,6 +144,40 @@ def parse(q: str, clubs: Iterable[str] = ()) -> Dict[str, Any]:
     return out
 
 
+REFINE_CUES = r"^\s*(e|agora|e se|e para|e pra|e com|e um|e uma|e o|e a|e os|e as|mesmo pedido|so que|mas)\b"
+MERGE_KEYS = ("posicao", "quantidade", "idade_max", "idade_min", "preco_max_eur", "min_caracteristicas",
+              "tipo_caracteristica")
+FLAG_KEYS = ("realista", "potencial", "gratis")
+
+
+def refine(q: str, last_pedido: Optional[Dict[str, Any]], clubs: Iterable[str] = ()) -> Optional[Dict[str, Any]]:
+    """Rodada 34: pergunta curta de seguimento que MUDA um filtro do último pedido ("e para a lateral esquerda?",
+    "e até 3 milhões?", "e com até 23 anos?", "e de graça?") vira o mesmo pedido com o filtro trocado — o clube e os
+    outros filtros continuam. Devolve None quando não é isso (cita outro clube, é pergunta longa, não muda nada ou é
+    um nome de jogador sem posição)."""
+    if not last_pedido or not last_pedido.get("clube"):
+        return None
+    f = fold(q)
+    if len(f.split()) > 14 or not re.search(REFINE_CUES, f):
+        return None
+    if find_club(q, clubs):                              # citou um clube: é pedido novo, não seguimento
+        return None
+    new = parse(q, ())
+    changed = {k: new[k] for k in MERGE_KEYS if new.get(k) is not None}
+    flags = {k: True for k in FLAG_KEYS if new.get(k)}
+    if not changed and not flags:
+        return None
+    merged = {**last_pedido, **changed, **flags, "texto": q}
+    if changed.get("posicao"):
+        merged["modo"] = "posicao"
+        if "quantidade" not in changed:
+            merged["quantidade"] = None
+    if merged == {**last_pedido, "texto": q}:
+        return None
+    merged["refinado_de"] = {k: last_pedido.get(k) for k in list(changed) + list(flags)}
+    return merged
+
+
 def find_club(q: str, clubs: Iterable[str]) -> Optional[str]:
     """Clube citado: o nome mais longo da lista que aparece inteiro na pergunta (sem acento)."""
     f = " " + fold(q) + " "

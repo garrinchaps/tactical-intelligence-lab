@@ -285,6 +285,10 @@ class Auditor:
                     if amax and c.get("idade") is not None and c["idade"] > amax:
                         b.veto(self.name, who, f"{c['idade']:.0f} anos, acima do limite pedido ({amax:.0f})")
                         continue
+                    amin = b.pedido.get("idade_min")      # r34: "mais de X anos" era lido e ignorado
+                    if amin and c.get("idade") is not None and c["idade"] < amin:
+                        b.veto(self.name, who, f"{c['idade']:.0f} anos, abaixo do mínimo pedido ({amin:.0f})")
+                        continue
                     if fin.get("nivel") == "restrita" and band not in ("gratis", "barato", "jovem"):
                         b.veto(self.name, who, "finanças restritas: só sem custo, barato ou jovem barato")
                         continue
@@ -567,3 +571,29 @@ def followup(kind: str, question: str, last: Dict[str, Any]) -> str:
                 "; ".join(last.get("situacao_textos") or ["veja a situação A/B/C/D da posição acima"]) +
                 ". O impacto em resultado não é medido (não há modelo calibrado de contratação × pontos).")
     return ""
+
+
+def refine_note(pedido: Dict[str, Any]) -> str:
+    """Rodada 34: 1ª linha da resposta refinada — diz o que mudou e o que foi mantido (o usuário vê o contexto)."""
+    from src.recruitment import squad_intel as _SI
+
+    labels = {"posicao": "posição", "idade_max": "idade máxima", "idade_min": "idade mínima",
+              "preco_max_eur": "preço máximo", "quantidade": "quantidade", "min_caracteristicas": "características",
+              "tipo_caracteristica": "tipo de característica", "realista": "só negociação realista",
+              "potencial": "prioridade a jovens com potencial",
+              "gratis": "prioridade a quem chega sem custo"}
+
+    def _v(k, v):
+        if k == "posicao":
+            return _SI.GROUP_LABEL.get(v, v) if v else "todas"
+        if k == "preco_max_eur":
+            return _money(v)
+        if isinstance(v, bool):
+            return "sim" if v else "não"
+        return "—" if v is None else (f"{v:.0f}" if isinstance(v, float) else str(v))
+
+    changed = pedido.get("refinado_de") or {}
+    parts = [f"{labels.get(k, k)}: {_v(k, old)} → {_v(k, pedido.get(k))}" for k, old in changed.items()]
+    return (f"_Mesmo pedido para o **{pedido.get('clube')}**, com o filtro trocado — " + "; ".join(parts)
+            + ". O resto do pedido continua igual._\n\n")
+
