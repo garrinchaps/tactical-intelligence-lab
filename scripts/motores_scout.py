@@ -25,6 +25,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, os.getcwd())
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 CLUBS = ["Cruzeiro", "Palmeiras", "Corinthians", "Barcelona", "Fiorentina"]
 ROLES = {"RB": "lateral-direito", "CB": "zagueiro", "CM": "meia central", "ST": "centroavante"}
@@ -68,6 +69,9 @@ def _joias(pool: pd.DataFrame, role: str, financial: dict, own: set) -> list:
 
 def main() -> int:
     logging.disable(logging.WARNING)
+    from raio_x_clubes import _base                 # mesma preparação: base cheia + fotografia do Scout no lugar
+
+    print(f"Base: {_base()}")
     from src.data_lake.ids import team_core
     from src.intelligence.agents import query as Q
     from src.intelligence.agents.provider import AppProvider
