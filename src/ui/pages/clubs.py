@@ -356,9 +356,17 @@ def render(_ctx=None) -> None:
         st.markdown("##### 📅 Próximos jogos")
         st.caption(tz_note)
         comparison_table(nxt.head(5))
-    tP, t1, tR, t0, tI, t2, t3 = st.tabs(["🏠 Painel", "🗓️ Jogos", "📋 Relatório do olheiro", "🧬 Estilo e tendências",
-                                          "🧭 Identidade tática", "💶 Elenco e valores", "📈 Temporada (xG)"],
-                                         key="club_tabs", on_change="rerun")
+    # rodada 34 (L2): a aba de xG do Understat só aparece quando há partidas guardadas do clube (fonte fora do ar)
+    from src.ui import understat_tabs as _UT
+
+    us_u = _UT.club_matches(ids[ids["fonte"] == "understat"]["nome"].tolist() if not ids.empty and "fonte" in ids
+                            else [], lake=lake) if lake is not None else pd.DataFrame()
+    _labels = _UT.tabs_with_optional(["🏠 Painel", "🗓️ Jogos", "📋 Relatório do olheiro", "🧬 Estilo e tendências",
+                                      "🧭 Identidade tática", "💶 Elenco e valores", "📈 Temporada (xG)"],
+                                     "📈 Temporada (xG)", not us_u.empty)
+    _tabs = st.tabs(_labels, key="club_tabs", on_change="rerun")
+    tP, t1, tR, t0, tI, t2 = _tabs[:6]
+    t3 = _tabs[6] if len(_tabs) > 6 else None
     with tP:
         if tP.open is not False:          # rodada 23: painel do clube (tela inicial estilo FM)
             from src.ui import team_report_view as _trv
@@ -449,30 +457,24 @@ def render(_ctx=None) -> None:
                                         .rename(columns={"valor_mercado_eur": "valor (€ mi)"}).head(40),
                                         key=f"roster_tm_{name}", name_col="nome", club=name,
                                         caption="Fonte: Transfermarkt (transfermarkt-datasets).")
-    with t3:
-        if t3.open is not False:          # rodada 21: só a aba aberta é montada
-            if lake is None or ids.empty or not lake.exists("us_partidas"):
-                empty_state("Sem xG do Understat para este clube", "O Understat cobre as 5 grandes ligas europeias e a Rússia.", "📈")
-            else:
-                us_names = ids[ids["fonte"] == "understat"]["nome"].tolist()
-                u = lake.read("us_partidas")
-                u = u[u["mandante"].isin(us_names) | u["visitante"].isin(us_names)].copy()
-                if u.empty:
-                    empty_state("Sem partidas no Understat", icon="📈")
-                else:
-                    home = u["mandante"].isin(us_names)
-                    u["xg_pro"] = u["xg_mandante"].where(home, u["xg_visitante"])
-                    u["xg_contra"] = u["xg_visitante"].where(home, u["xg_mandante"])
-                    u["adversario"] = u["visitante"].where(home, u["mandante"])
-                    by = u.groupby("temporada")[["xg_pro", "xg_contra"]].mean().round(2).reset_index()
-                    comparison_table(by.rename(columns={"xg_pro": "xG pró por jogo", "xg_contra": "xG contra por jogo"}),
-                                     "Fonte: Understat.")
-                    from src.ui import charts
+    if t3 is not None:
+        with t3:
+            if t3.open is not False:          # rodada 21: só a aba aberta é montada
+                u = us_u
+                us_names = set(ids[ids["fonte"] == "understat"]["nome"].tolist())
+                home = u["mandante"].isin(us_names)
+                u["xg_pro"] = u["xg_mandante"].where(home, u["xg_visitante"])
+                u["xg_contra"] = u["xg_visitante"].where(home, u["xg_mandante"])
+                u["adversario"] = u["visitante"].where(home, u["mandante"])
+                by = u.groupby("temporada")[["xg_pro", "xg_contra"]].mean().round(2).reset_index()
+                comparison_table(by.rename(columns={"xg_pro": "xG pró por jogo", "xg_contra": "xG contra por jogo"}),
+                                 _UT.NOTE)
+                from src.ui import charts
 
-                    last = u.sort_values("data").tail(20)
-                    render_chart(charts.lines(last.assign(jogo=last["data"] + " " + last["adversario"]), "jogo",
-                                                 ["xg_pro", "xg_contra"], f"xG por jogo — últimos {len(last)}", "xG"),
-                                    width="stretch")
+                last = u.sort_values("data").tail(20)
+                render_chart(charts.lines(last.assign(jogo=last["data"] + " " + last["adversario"]), "jogo",
+                                          ["xg_pro", "xg_contra"], f"xG por jogo — últimos {len(last)} (guardados)", "xG"),
+                             width="stretch")
 
 
 @_perf_timed("clubs._style_data")

@@ -373,7 +373,7 @@ def render(_ctx=None) -> None:
         hit = pd.DataFrame([{"nome": given or core, "clube": want_club, "fonte": "elenco do clube", "jogos": None,
                              "core": core, "pessoa": core}])
     if hit.empty:
-        empty_state("Jogador sem dados na base", "", "👤", "Abra partidas com eventos ou sincronize Transfermarkt/Understat.")
+        empty_state("Jogador sem dados na base", "", "👤", "Abra partidas com eventos ou sincronize o Transfermarkt e a ESPN (o Understat está fora do ar desde 16/11/2026).")
         return
     # rodada 27: clube do cabeçalho = clube ATUAL do Scout (elenco FotMob / último jogo por clube). Antes vinha o do
     # cadastro do Transfermarkt (Zé Lucas no Sport) ou a seleção de base (Eduardo Pape no "Brazil U17")
@@ -423,9 +423,16 @@ def render(_ctx=None) -> None:
         st.rerun()
     if p["clube"]:
         nav.link(f"🛡️ Ver o time: {p['clube']}", "time", key="player_team", name=p["clube"])
-    t0, t1, t5, t4, t2, t3 = st.tabs(["📋 Visão geral (olheiro)", "🗓️ Jogos", "📊 Scout por 90 min",
+    # rodada 34 (L2): a aba do Understat só aparece quando há números guardados deste jogador (a fonte está fora do ar)
+    from src.ui import understat_tabs as _UT
+
+    us_rows = _UT.player_rows(source_names, p["clube"], expected_age=expected_age, resolver=_source_rows_for_player)
+    _labels = _UT.tabs_with_optional(["📋 Visão geral (olheiro)", "🗓️ Jogos", "📊 Scout por 90 min",
                                       "📚 Carreira (Transfermarkt)", "💶 Perfil e valor", "📈 Temporada (Understat)"],
-                                     key=f"player_tabs_{p['core']}", on_change="rerun")
+                                     "📈 Temporada (Understat)", not us_rows.empty)
+    _tabs = st.tabs(_labels, key=f"player_tabs_{p['core']}", on_change="rerun")
+    t0, t1, t5, t4, t2 = _tabs[:5]
+    t3 = _tabs[5] if len(_tabs) > 5 else None
     with t0:
         if t0.open is not False:          # rodada 23: visão geral estilo FM com números medidos
             from src.scout import snapshot as S
@@ -536,22 +543,12 @@ def render(_ctx=None) -> None:
                         render_chart(charts.lines(v.assign(valor=v["valor_mercado_eur"] / 1e6), "data", ["valor"],
                                                      "Valor de mercado ao longo do tempo (€ mi, Transfermarkt)", "€ mi"),
                                         width="stretch")
-    with t3:
-        if t3.open is not False:          # rodada 27e: só monta a aba aberta (página mais rápida)
-            try:
-                from src.data_lake.lake import Lake
-
-                lake = Lake(sqlite_path=None)
-                us = lake.read("us_jogadores") if lake.exists("us_jogadores") else pd.DataFrame()
-            except Exception:
-                us = pd.DataFrame()
-            r = _source_rows_for_player(us, source_names, p["clube"], expected_age=expected_age)
-            if r.empty:
-                empty_state("Sem dados do Understat", "O Understat cobre as 5 grandes ligas europeias e a Rússia.", "📈")
-            else:
-                cols = [c for c in ["temporada", "liga", "clube", "jogos", "minutos", "gols", "xG", "npxG", "assistencias", "xA",
-                                    "chutes", "passes_chave", "xGChain", "xGBuildup"] if c in r.columns]
-                comparison_table(r[cols].sort_values("temporada", ascending=False), "Fonte: Understat.")
+    if t3 is not None:
+        with t3:
+            if t3.open is not False:          # rodada 27e: só monta a aba aberta (página mais rápida)
+                cols = [c for c in ["temporada", "liga", "clube", "jogos", "minutos", "gols", "xG", "npxG", "assistencias",
+                                    "xA", "chutes", "passes_chave", "xGChain", "xGBuildup"] if c in us_rows.columns]
+                comparison_table(us_rows[cols].sort_values("temporada", ascending=False), _UT.NOTE)
 
 
 # ------------------------------------------------------------------------------------------------ scout e carreira
