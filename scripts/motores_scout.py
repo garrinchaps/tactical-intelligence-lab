@@ -135,6 +135,9 @@ def main() -> int:
                 b = [f"(erro {type(exc).__name__})"]
             try:
                 prof = PR.from_need({"papel": role, "motivo": "bateria r34"}, club, buyer.get("orcamento_proxy_eur"))
+                # os MESMOS padrões do formulário da aba (recruitment_view): idade 16–34 quando a necessidade não diz
+                prof.idade_min = prof.idade_min if prof.idade_min is not None else 16.0
+                prof.idade_max = prof.idade_max if prof.idade_max is not None else 34.0
                 rc = Dc.evaluate(u, prof, buyer=buyer, buyer_country=country, roster=roster, competition=comp,
                                  buyer_league=str(buyer.get("liga") or comp))
                 c = _names(rc.get("ranking", pd.DataFrame()).head(TOP))
