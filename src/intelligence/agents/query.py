@@ -80,6 +80,13 @@ def named_player(q: str) -> Optional[str]:
     return None
 
 
+def display_name(name: Optional[str]) -> Optional[str]:
+    """'vitinho do botafogo' → 'Vitinho do Botafogo' (o nome vem sem acento da pergunta; só para mostrar)."""
+    if not name:
+        return name
+    return " ".join(w if w in ("do", "da", "de", "dos", "das") else w[:1].upper() + w[1:] for w in name.split())
+
+
 def followup_kind(q: str) -> Optional[str]:
     f = fold(q)
     for k, p in FOLLOW.items():

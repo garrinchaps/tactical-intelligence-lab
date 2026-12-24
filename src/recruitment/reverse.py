@@ -68,8 +68,10 @@ def fits(universe: pd.DataFrame, name: str, notes: Optional[List[Dict]] = None, 
         hit = OP.find_named(universe, name)
     if hit is None:
         return {"ok": False, "texto": f"**{name}** não está no mercado do Scout — sem números do último ano não avalio."}
-    if hit == "ambiguo":
-        return {"ok": False, "texto": f"Há mais de um **{name}** no mercado — diga o clube (“o {name} do <clube>”)."}
+    if isinstance(hit, list):
+        opts = "; ".join(f"{universe.at[i, 'nome']} ({universe.at[i, 'clube']})" for i in hit[:5])
+        return {"ok": False, "texto": f"Há mais de um **{name}** no mercado: {opts}. Diga o clube (“onde o {name} do "
+                                      f"<clube> encaixaria?”)."}
     row = universe.loc[hit].to_dict()
     g = group_of(row.get("papel"))
     q, age, pot, val = (_n(row.get(k)) for k in ("qualidade", "idade", "potencial", "valor_mercado_eur"))
@@ -82,7 +84,7 @@ def fits(universe: pd.DataFrame, name: str, notes: Optional[List[Dict]] = None, 
                         _v=pd.to_numeric(universe.get("valor_mercado_eur"), errors="coerce"),
                         _core=universe["clube"].map(lambda c: team_core(str(c))))
     own = team_core(str(row.get("clube")))
-    u = u[u["_core"] != own]
+    u = u[(u["_core"] != own) & u["clube"].notna() & (u["_core"].astype(str).str.len() > 0)]
     sizes = u.groupby("_core").size()
     cores = set(sizes[sizes >= MIN_SQUAD].index)
     u = u[u["_core"].isin(cores)]
@@ -90,9 +92,12 @@ def fits(universe: pd.DataFrame, name: str, notes: Optional[List[Dict]] = None, 
     best = pos.groupby("_core")["_q"].max()
     level = u.groupby("_core")["_q"].apply(lambda s: s.nlargest(11).median())
     richest = u.groupby("_core")["_v"].max()
-    name_of = u.groupby("_core")["clube"].agg(lambda s: s.mode().iloc[0])
-    league_of = u.groupby("_core")["clube_liga"].agg(lambda s: s.dropna().mode().iloc[0] if s.notna().any() else None) \
-        if "clube_liga" in u else pd.Series(dtype=object)
+    def _mode(s):
+        m = s.dropna().astype(str).mode()
+        return m.iloc[0] if len(m) else None
+
+    name_of = u.groupby("_core")["clube"].agg(_mode)
+    league_of = u.groupby("_core")["clube_liga"].agg(_mode) if "clube_liga" in u else pd.Series(dtype=object)
     out, skipped = [], {"sem_ganho": 0, "patamar": 0, "rival": 0, "mercado": 0, "dinheiro": 0}
     for core in cores:
         b = best.get(core)
@@ -108,6 +113,8 @@ def fits(universe: pd.DataFrame, name: str, notes: Optional[List[Dict]] = None, 
             skipped["patamar"] += 1
             continue
         club = name_of.get(core)
+        if not club:
+            continue
         fr = OP._friction(row, club)
         if fr.get("friccao") is not None and fr["friccao"] >= OP.RIVAL_BLOCK:
             skipped["rival"] += 1

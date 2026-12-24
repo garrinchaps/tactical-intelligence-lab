@@ -172,7 +172,7 @@ def render(team: str, universe: pd.DataFrame, roster: pd.DataFrame, aliases: Lis
         recs = res.get("recomendados") or []
         with st.expander(f"{g['situacao_rotulo'][:1]} · {g['rotulo']} — {len(recs)} nome(s)", expanded=g["situacao"] == "A"):
             if recs:
-                comparison_table(pd.DataFrame([{**_cand_row(c), "Faixa": OP.BAND_LABEL.get(c.get("faixa"))}
+                comparison_table(pd.DataFrame([{**_cand_row(c), "Faixa": OP.band_label(c)}
                                                for c in recs]))
             else:
                 st.caption("Nenhum nome passou por todos os agentes com a verba e as regras atuais.")

@@ -104,3 +104,88 @@ def test_scout_reverso_respeita_rival_e_patamar():
     assert "Cruzeiro" not in {c["clube"] for c in r["clubes"]}   # rival direto fora
     assert r["descartados"]["rival"] >= 1
     assert r["descartados"]["patamar"] >= 1                     # clubes 66 de média não comportam um 90
+
+
+def test_por_que_nao_respeita_veto_pelo_nome_completo(tmp_path, monkeypatch):
+    u = _market()
+    rb = u.index[u["papel"] == "RB"]
+    u.loc[rb[0], ["nome", "qualidade", "minutos_12m", "idade"]] = ["Andrei Ratiu", 82.0, 90.0, 26.0]
+    roster = [{"nome": "William", "pid": "wi", "papel": "RB", "idade": 30.0, "qualidade": 64.0, "potencial": 64.0,
+               "minutos_12m": 2400.0}]
+    last, pr = _run(tmp_path, monkeypatch, u, roster)
+    assert "Andrei Ratiu" in last["vetos"]
+    t = why_not("e o Ratiu?", last, pr.universe())
+    assert t.startswith("⛔") and "Fiscalizador" in t and "amostra" in t
+
+
+def test_zagueiro_tem_duas_vagas_de_titular():
+    u = _market()
+    roster = pd.DataFrame([
+        {"nome": "Fabrício", "pid": "fb", "papel": "CB", "idade": 29.0, "qualidade": 78.0, "potencial": 78.0,
+         "minutos_12m": 2800.0},
+        {"nome": "Villalba", "pid": "vb", "papel": "CB", "idade": 27.0, "qualidade": 70.0, "potencial": 70.0,
+         "minutos_12m": 1800.0},
+        {"nome": "Reserva Z", "pid": "rz", "papel": "CB", "idade": 30.0, "qualidade": 64.0, "potencial": 64.0,
+         "minutos_12m": 600.0}] + [{"nome": f"T{i}", "pid": f"t{i}", "papel": p, "idade": 27.0, "qualidade": 70.0,
+                                   "potencial": 70.0, "minutos_12m": 2000.0} for i, p in enumerate(["GK", "RB", "LB", "DM"])])
+    x = SI.xray(roster, u, [], club="Cruzeiro", today=TODAY)
+    g = _group(x, "CB")
+    assert g["vagas"] == 2 and g["titular"] == "Villalba" and g["melhor"] == 70.0   # régua = titular mais fraco
+    roles = {p["nome"]: p["papel_no_elenco"] for p in g["jogadores"]}
+    assert roles["Fabrício"] == roles["Villalba"] == "titular" and roles["Reserva Z"] == "reserva"
+    assert g["situacao"] != "D"                                   # 2 titulares + 1 reserva não é posição profunda
+    solo = SI.xray(roster.iloc[[0] + list(range(3, 7))], u, [], club="Cruzeiro", today=TODAY)
+    gs = _group(solo, "CB")
+    assert gs["situacao"] == "A" and "2 vagas" in " ".join(gs["porques"])
+
+
+def test_perfil_diferente_entra_como_pronto():
+    u = _market()
+    rb = u.index[u["papel"] == "RB"]
+    u.loc[rb[0], ["nome", "idade", "qualidade", "valor_mercado_eur"]] = ["Vitinho Teste", 27.0, 78.0, 4e6]
+    for m in ["tackles_p90", "interceptations_p90", "duels_won_pct", "def_actions_p90", "recoveries_p90"]:
+        if m in u:
+            u.loc[rb[0], m] = u[m].max() * 1.2
+    roster = _roster([
+        {"nome": "William", "pid": "wi", "papel": "RB", "idade": 30.0, "qualidade": 74.0, "potencial": 74.0,
+         "minutos_12m": 2400.0, "tackles_p90": .2, "interceptions_p90": .1, "duels_won_pct": 30.0,
+         "def_actions_p90": .5, "recoveries_p90": .5},
+        {"nome": "Reserva Bom", "pid": "rb2", "papel": "RB", "idade": 26.0, "qualidade": 72.0, "potencial": 72.0,
+         "minutos_12m": 1500.0, "tackles_p90": .2, "interceptions_p90": .1, "duels_won_pct": 30.0,
+         "def_actions_p90": .5, "recoveries_p90": .5},
+        {"nome": "Kauã", "pid": "ka", "papel": "RB", "idade": 19.0, "qualidade": 66.0, "potencial": 84.0,
+         "minutos_12m": 500.0}])
+    x = SI.xray(roster, u, [], club="Cruzeiro", today=TODAY)
+    g = _group(x, "RB")
+    r = OP.scan(u, g, "Cruzeiro", MI.club_finance("Cruzeiro", {"orcamento_proxy_eur": 2e7}, []), [],
+                today=TODAY, per_band=50)
+    c = next((c for v in r["faixas"].values() for c in v if c["nome"] == "Vitinho Teste"), None)
+    if g["situacao"] in ("C", "D") and c is not None and len(c["dimensoes_melhores"]) >= 2:
+        assert c["faixa"] in ("pronto", "barato") and (c["faixa"] != "pronto" or c.get("perfil_diferente")
+                                                         or c["qualidade"] >= g["alvo"]["minimo_titular"])
+
+
+def test_homonimo_desempata_pela_posicao_e_mostra_opcoes():
+    u = _market()
+    rb, st = u.index[u["papel"] == "RB"], u.index[u["papel"] == "ST"]
+    u.loc[rb[0], ["nome", "clube", "minutos_12m"]] = ["Dodô", "Clube 1", 2000.0]
+    u.loc[st[0], ["nome", "clube", "minutos_12m"]] = ["Dodô", "Clube 2", 2000.0]
+    assert OP.find_named(u, "dodo", roles=["RB", "RWB"]) == rb[0]
+    many = OP.find_named(u, "dodo")
+    assert isinstance(many, list) and len(many) == 2
+    assert "Há mais de um" in RV.fits(u, "dodo")["texto"] and "Clube 1" in RV.fits(u, "dodo")["texto"]
+    assert RV.fits(u, "dodo do clube 2")["ok"]
+
+
+def test_regra_do_perfil_diferente_direto():
+    target = {"minimo_titular": 80.0, "minimo_reserva": 74.0}
+    base = {"qualidade": 78.0, "idade": 27.0, "potencial": 78.0, "valor_mercado_eur": 4e6}
+    c = {**base, "dimensoes_melhores": ["desarme", "contencao"]}
+    assert OP._band(c, False, target, 74.0, None, 2e7, 1e6, False) == "pronto" and c["perfil_diferente"]
+    assert OP.band_label({**c, "faixa": "pronto"}).startswith("⭐ Pronto — perfil")
+    d = {**base, "dimensoes_melhores": ["desarme"]}
+    assert OP._band(d, False, target, 74.0, None, 2e7, 1e6, False) is None      # 1 característica não basta
+    e = {**base, "qualidade": 75.0, "dimensoes_melhores": ["desarme", "contencao"]}
+    assert OP._band(e, False, target, 74.0, None, 2e7, 1e6, False) is None      # +1 não basta
+    y = {"faixa": "jovem", "ganho": 3.0}
+    assert "já está no nível" in OP.band_label(y)

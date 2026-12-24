@@ -361,7 +361,7 @@ class Coordenador:
                 recs.append(c)
                 age = "" if c.get("idade") is None else f"{c['idade']:.0f} anos, "
                 lines.append(f"\n**{i}. {c['nome']}** ({age}{c.get('clube') or 'clube n/d'}) — "
-                             f"{OP.BAND_LABEL.get(c['faixa'], c['faixa'])}{OP.growth_note(c)}")
+                             f"{OP.band_label(c)}{OP.growth_note(c)}")
                 lines.append(f"   - {'; '.join(c['porque']) or 'sem porquê medido'}")
                 lines.append(f"   - Custo: {c['preco']}"
                              + contract_text(c.get("meses_contrato")))
@@ -397,7 +397,7 @@ class Coordenador:
 
 def why_not(question: str, last: Dict[str, Any], universe=None) -> str:
     """"Por que não o X?" — a mesma régua da varredura aplicada ao nome citado, posição por posição do pedido."""
-    name = Q.named_player(question)
+    name = Q.display_name(Q.named_player(question))
     if not name:
         return ""
     if universe is None:
@@ -437,6 +437,13 @@ def why_not(question: str, last: Dict[str, Any], universe=None) -> str:
         if e["status"] == "entra" or e.get("regra") != "posicao":
             break
     lab, e = answers[-1]
+    real = str((e.get("linha") or {}).get("nome") or "")
+    veto = next((v for k, v in (last.get("vetos") or {}).items() if real and Q.fold(k) == Q.fold(real)), None)
+    if veto:
+        return (f"⛔ **{real}** passou na varredura, mas foi barrado pelo Fiscalizador/Auditor: " + "; ".join(veto)
+                + "\n\n_Mesma régua da lista: nada recalculado à parte._")
+    if e["status"] == "entra" and any(Q.fold(str(r.get("nome"))) == Q.fold(real) for r in last.get("recomendados") or []):
+        return f"**{real}** já está na lista acima."
     head = "✅ " if e["status"] == "entra" else "⛔ "
     txt = head + e["texto"]
     if e["status"] == "entra":
@@ -452,7 +459,7 @@ def reverse_answer(question: str, universe=None) -> str:
     from src.recruitment import reverse as RV
     from src.recruitment import market_intel as MI
 
-    name = Q.named_player(question)
+    name = Q.display_name(Q.named_player(question))
     if not name:
         return ""
     if universe is None:

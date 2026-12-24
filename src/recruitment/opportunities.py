@@ -38,6 +38,17 @@ BANDS = [
     ("alto", "💎 Oportunidade de alto nível", "muito acima do titular"),
 ]
 BAND_LABEL = {k: v for k, v, _ in BANDS}
+PROFILE_GAIN = 2.0
+
+
+def band_label(c: Dict[str, Any]) -> str:
+    """Rótulo da faixa para mostrar: jovem que JÁ joga no nível do titular não é "para desenvolver"."""
+    b = c.get("faixa")
+    if b == "jovem" and (c.get("ganho") or -1) >= 0:
+        return "🌱⭐ Jovem que já está no nível do titular"
+    if b == "pronto" and c.get("perfil_diferente"):
+        return "⭐ Pronto — perfil que o elenco não tem"
+    return BAND_LABEL.get(b, b or "")
 PER_BAND = 3
 CHEAP_EUR = 3e6
 RIVAL_BLOCK = .75
@@ -249,6 +260,12 @@ def _band(c, free, target, best, young_best, cap, cheap, restricted) -> Optional
         return None
     if min_t is not None and qq >= min_t and (age is None or age <= 31) and (val is None or not cap or val <= cap):
         return "pronto"
+    # perfil diferente: acima do titular E melhor que os atuais em 2+ características da posição (com números dos
+    # dois lados) — é o "lateral mais defensivo" que o elenco não tem, mesmo sem ser MUITO melhor no geral
+    if (best is not None and qq >= best + PROFILE_GAIN and len(c.get("dimensoes_melhores") or []) >= 2
+            and (age is None or age <= 31) and (val is None or not cap or val <= cap)):
+        c["perfil_diferente"] = True
+        return "pronto"
     if best is not None and qq >= best + 6 and (age is None or age <= 30):
         return "alto"
     return None
@@ -287,13 +304,17 @@ def explain(universe: pd.DataFrame, name: str, group: Dict[str, Any], club: str,
     aliases = list(club_aliases or [club])
     if universe is None or universe.empty or "nome" not in universe:
         return {"status": "sem_mercado", "texto": "o mercado do Scout está vazio"}
-    hit = find_named(universe, name)
+    natural0 = next((g[2] for g in SI.GROUPS if g[0] == group["chave"]), [group["chave"]])
+    hit = find_named(universe, name, roles=natural0, noted={str(n.get("nome")) for n in all_notes
+                                                           if n.get("alvo") == "jogador" and n.get("nome")})
     if hit is None:
         return {"status": "nao_encontrado", "texto": f"**{name}** não está no mercado do Scout (sem jogos com números "
                 f"no último ano ou nome diferente nas fontes) — não dá para avaliar sem inventar. No PC: "
                 f"`python -m src.tools.onde_esta \"{name}\"` explica o motivo."}
-    if hit == "ambiguo":
-        return {"status": "ambiguo", "texto": f"Há mais de um **{name}** no mercado — diga o clube dele (ex.: "
+    if isinstance(hit, list):
+        opts = "; ".join(f"{universe.at[i, 'nome']} ({universe.at[i, 'clube']}, {universe.at[i, 'papel']})"
+                         for i in hit[:5])
+        return {"status": "ambiguo", "texto": f"Há mais de um **{name}** no mercado: {opts}. Diga o clube (ex.: "
                 f"“e o {name} do <clube>?”)."}
     row = universe.loc[hit].to_dict()
     who = f"**{row.get('nome')}** ({row.get('clube') or 'clube n/d'})"
@@ -337,11 +358,26 @@ def explain(universe: pd.DataFrame, name: str, group: Dict[str, Any], club: str,
         best = group.get("melhor")
         floor = min([x for x in ((group.get("alvo") or {}).get("minimo_reserva"),
                                  (group.get("alvo") or {}).get("minimo_titular"), best) if x is not None], default=None)
-        why = f"qualidade {q:.0f}" + (f" × {best:.0f} do titular" if best is not None else "")
+        alvo = group.get("alvo") or {}
+        why = f"qualidade {q:.0f}" + (f" × {best:.0f} do titular {group.get('titular') or ''}".rstrip()
+                                      if best is not None else "")
+        cap = (finance or {}).get("teto_eur")
+        min_t = alvo.get("minimo_titular")
         if floor is not None and q < floor - 1:
             why += f" — abaixo do mínimo para disputar a posição ({floor:.0f})"
         elif finance.get("nivel") == "restrita":
             why += " — finanças restritas: só entra sem custo, barato ou jovem, e ele não é nenhum dos três"
+        elif age is not None and age > 31:
+            why += f" — {age:.0f} anos: para ser titular a régua vai até 31 (sem custo, até 33)"
+        elif val is not None and cap and val > cap:
+            why += f" — valor de mercado acima do teto do clube (€ {val / 1e6:.1f} mi × € {cap / 1e6:.1f} mi)"
+        elif min_t is not None and q < min_t:
+            cur, rd = SI.current_profile(group.get("jogadores", [])), SI._dims(row, refs)
+            key_dims = next((g[4] for g in SI.GROUPS if g[0] == group["chave"]), [])
+            nb = len([d for d in key_dims if d in rd and d in cur and rd[d] >= cur[d] + DIM_BEAT])
+            why += (f" — a posição pede: {alvo.get('texto') or f'{min_t:.0f}+'}; ele não chega a {min_t:.0f}"
+                    + (f" e é melhor que os atuais em só {nb} característica(s) (perfil diferente pede 2+ e "
+                       f"{PROFILE_GAIN:+.0f} sobre o titular)" if best is not None and q >= best + PROFILE_GAIN else ""))
         else:
             why += " — não é melhor que o titular o bastante para a verba nem jovem de potencial acima do elenco"
         return no("nivel", why)
@@ -354,12 +390,13 @@ def explain(universe: pd.DataFrame, name: str, group: Dict[str, Any], club: str,
             return no("caracteristicas", f"melhor que a mediana dos atuais em {len(beats)} das características pedidas "
                                          f"(pedido: {min_traits}; comparáveis com números: {len(comp)})")
     return {"status": "entra", "linha": row, "candidato": got,
-            "texto": f"{who} passa: entraria como {BAND_LABEL.get(got['faixa'], got['faixa'])}{growth_note(got)} — "
+            "texto": f"{who} passa: entraria como {band_label(got)}{growth_note(got)} — "
                      + "; ".join(got["porque"])}
 
 
-def find_named(universe: pd.DataFrame, name: str):
-    """Índice da linha do jogador citado (nome sem acento; exato > contido; 'ambiguo' com vários e nenhum exato)."""
+def find_named(universe: pd.DataFrame, name: str, roles: Optional[List[str]] = None, noted: Optional[set] = None):
+    """Índice da linha do jogador citado (nome sem acento; exato > contido). Com vários: o clube citado, depois a
+    posição pedida, depois quem tem nota de mercado, depois o que joga muito mais; senão devolve a LISTA (ambíguo)."""
     import re as _re
     import unicodedata as _u
 
@@ -378,17 +415,22 @@ def find_named(universe: pd.DataFrame, name: str):
     cand = universe.index[names == target]
     if not len(cand):
         cand = universe.index[names.map(lambda n: _re.search(r"\b" + _re.escape(target) + r"\b", n) is not None)]
+    cand = list(cand)
     if club_hint and len(cand) > 1 and "clube" in universe:
-        narrowed = [i for i in cand if club_hint in f(universe.at[i, "clube"])]
-        cand = narrowed or cand
-    if not len(cand):
+        cand = [i for i in cand if club_hint in f(universe.at[i, "clube"])] or cand
+    if roles and len(cand) > 1 and "papel" in universe:
+        cand = [i for i in cand if universe.at[i, "papel"] in roles] or cand
+    if noted and len(cand) > 1:
+        nf = {f(n) for n in noted}
+        cand = [i for i in cand if f(universe.at[i, "nome"]) in nf] or cand
+    if not cand:
         return None
     if len(cand) > 1:
         q = pd.to_numeric(universe.loc[cand, "minutos_12m"], errors="coerce").fillna(0) \
             if "minutos_12m" in universe else pd.Series(0, index=cand)
         top = q.sort_values(ascending=False)
-        if len(top) > 1 and top.iloc[1] > 0 and top.iloc[0] < 3 * top.iloc[1]:
-            return "ambiguo"
+        if top.iloc[1] > 0 and top.iloc[0] < 3 * top.iloc[1]:
+            return list(top.index)
         return top.index[0]
     return cand[0]
 

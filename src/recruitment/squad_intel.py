@@ -49,6 +49,9 @@ GROUPS = [  # (chave, rótulo, posições naturais, vizinhas para improviso, dim
     ("ST", "Centroavante", ["ST"], ["LW", "RW", "AM"], ["finalizacao", "presenca", "referencia"]),
 ]
 GROUP_LABEL = {g[0]: g[1] for g in GROUPS}
+# vagas de titular por posição: dois zagueiros começam em quase todo desenho (com 3 zagueiros, o 3º já aparece como
+# "reserva" e o raio-X fica um pouco mais exigente — o lado seguro)
+STARTERS = {"CB": 2}
 YOUNG = 21
 STARTER_MINUTES = 1350
 QUALITY_GAP = 6.0
@@ -163,10 +166,12 @@ def xray(roster: pd.DataFrame, universe: Optional[pd.DataFrame] = None, all_note
                                                          and contract.get("meses") is not None
                                                          and contract["meses"] <= 7)
             young = (age is not None and age <= YOUNG and pot is not None and q is not None and pot >= q + 5
-                     and not (i == 0 and (mins or 0) >= STARTER_MINUTES))      # titular que joga muito já está pronto
+                     and not (i < STARTERS.get(key, 1) and (mins or 0) >= STARTER_MINUTES))      # titular que joga muito já está pronto
             no_level = (ref_q is not None and q is not None and age is not None and age >= 24
                         and q <= ref_q - NO_LEVEL_GAP)
-            role = "titular" if i == 0 else "reserva" if i == 1 else "3ª opção" if i == 2 else "opção de elenco"
+            n_st = STARTERS.get(key, 1)
+            role = "titular" if i < n_st else "reserva" if i == n_st else "3ª opção" if i == n_st + 1 \
+                else "opção de elenco"
             if young and i > 0:
                 role = "jovem em desenvolvimento"
             if leaving:
@@ -218,8 +223,11 @@ def classify(key: str, label: str, players: List[Dict], improvised: List[Dict], 
     ready = [p for p in staying if p["qualidade"] is not None and not p["sem_nivel"] and not p["jovem"]]
     youngs = [p for p in staying if p["jovem"]]
     leaving = [p for p in players if not p["fica"]]
-    best = max((p["qualidade"] for p in staying if p["qualidade"] is not None), default=None)
-    starter = next((p for p in staying if p["qualidade"] == best), None) if best is not None else None
+    n_st = STARTERS.get(key, 1)
+    rated = sorted([p for p in staying if p["qualidade"] is not None], key=lambda p: -p["qualidade"])
+    # com 2 vagas, a régua é o titular MAIS FRACO (é a vaga que o reforço disputa)
+    starter = rated[n_st - 1] if len(rated) >= n_st else (rated[-1] if rated else None)
+    best = starter["qualidade"] if starter else None
     why: List[str] = []
     mods: List[str] = []
     if leaving:
@@ -229,9 +237,13 @@ def classify(key: str, label: str, players: List[Dict], improvised: List[Dict], 
         situation, urg = "A", 90.0
         why.append("ninguém fica na posição" + (" — hoje só improvisos: " + ", ".join(
             str(i["nome"]) for i in improvised) if improvised else ""))
-    elif len(ready) <= 1 and not youngs and len(staying) <= 1:
+    elif n_st > 1 and len(rated) < n_st:
+        situation, urg = "A", 85.0
+        why.append(f"só {len(rated)} {label.lower()} com nota que fica para {n_st} vagas de titular")
+    elif len(ready) <= n_st and not youngs and len(staying) <= n_st:
         situation, urg = "A", 80.0
-        why.append(f"só {len(staying)} opção que fica e nenhum reserva — uma lesão deixa a posição sem ninguém")
+        why.append(f"só {len(staying)} opção(ões) que fica(m) para {n_st} vaga(s) de titular e nenhum reserva — "
+                   "uma lesão deixa a posição sem ninguém")
     elif ref_q is not None and best is not None and ref_q - best >= QUALITY_GAP:
         situation, urg = "B", float(min(85, 55 + 3 * (ref_q - best - QUALITY_GAP)))
         why.append(f"o melhor que fica tem {best:.0f}, {ref_q - best:.0f} abaixo do titular típico do elenco "
@@ -243,7 +255,9 @@ def classify(key: str, label: str, players: List[Dict], improvised: List[Dict], 
             situation, urg = "B", 60.0
             why.append(f"o titular {starter['nome']} cai nos jogos grandes ({starter['jogos_grandes']['texto']}) e não "
                        "há reserva à altura")
-    deep = len(ready) >= 3 or (len(ready) >= 2 and len(youngs) >= 1) or (len(ready) >= 1 and len(youngs) >= 2)
+    k = n_st - 1                                       # 2 vagas = um titular a mais antes de contar reservas
+    deep = len(ready) >= 3 + k or (len(ready) >= 2 + k and len(youngs) >= 1) or \
+        (len(ready) >= 1 + k and len(youngs) >= 2)
     if situation == "D" and not deep:
         situation, urg = "C", 35.0
         why.append(f"{len(ready)} opção(ões) pronta(s)" + (f" + {len(youngs)} jovem(ns) em formação" if youngs else "")
@@ -285,18 +299,21 @@ def classify(key: str, label: str, players: List[Dict], improvised: List[Dict], 
                    + f" acima de P{MISSING_TRAIT_PCT:.0f} da mesma posição — o reforço precisa trazer isso")
         if situation in ("C", "D"):
             situation, urg = "B", max(urg, 50.0)
-    target = _target(situation, starter, staying, youngs, mods, missing, ref_q)
+    target = _target(situation, starter, staying, youngs, mods, missing, ref_q, n_st)
+    if n_st > 1 and starter:
+        why.append(f"{n_st} vagas de titular: a régua é o titular mais fraco que fica ({starter['nome']}, "
+                   f"{best:.0f})")
     return {"chave": key, "rotulo": label, "situacao": situation, "situacao_rotulo": SITUATION[situation][0],
             "cor": SITUATION[situation][1], "urgencia": round(urg), "jogadores": players, "improvisados": improvised,
             "ficam": len(staying), "prontos": len(ready), "jovens": len(youngs), "saem": len(leaving),
-            "melhor": best, "titular": starter["nome"] if starter else None, "modificadores": mods,
+            "melhor": best, "titular": starter["nome"] if starter else None, "vagas": n_st, "modificadores": mods,
             "faltando": missing, "porques": why, "alvo": target}
 
 
-def _target(situation, starter, staying, youngs, mods, missing, ref_q) -> Dict[str, Any]:
+def _target(situation, starter, staying, youngs, mods, missing, ref_q, n_st: int = 1) -> Dict[str, Any]:
     """O que o reforço precisa ser para MELHORAR o elenco (nunca "mais um")."""
     best = starter["qualidade"] if starter else None
-    second = sorted([p["qualidade"] for p in staying if p["qualidade"] is not None], reverse=True)[1:2]
+    second = sorted([p["qualidade"] for p in staying if p["qualidade"] is not None], reverse=True)[n_st:n_st + 1]
     second = second[0] if second else None
     young_pot = max((p["potencial"] for p in youngs if p["potencial"] is not None), default=None)
     t = {"minimo_titular": None, "minimo_reserva": None, "potencial_minimo_jovem": None, "idade_max": None,
