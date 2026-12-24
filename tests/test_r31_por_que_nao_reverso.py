@@ -189,3 +189,27 @@ def test_regra_do_perfil_diferente_direto():
     assert OP._band(e, False, target, 74.0, None, 2e7, 1e6, False) is None      # +1 não basta
     y = {"faixa": "jovem", "ganho": 3.0}
     assert "já está no nível" in OP.band_label(y)
+
+
+def test_nome_curto_acha_o_jogador_da_nota_e_junta_mesma_pessoa():
+    u = _market()
+    rb, gk, lb, cb = (u.index[u["papel"] == p] for p in ("RB", "GK", "LB", "CB"))
+    u.loc[cb[0], ["nome", "clube"]] = ["Arana", "Eibar"]
+    u.loc[gk[0], ["nome", "clube"]] = ["Arana", "Sporting Gijón"]
+    u.loc[lb[0], ["nome", "clube"]] = ["Guilherme Arana", "Atlético-MG"]
+    noted = {"Guilherme Arana"}
+    assert OP.find_named(u, "arana", roles=["LB", "LWB"], noted=noted) == lb[0]   # na posição, nome contido
+    assert OP.find_named(u, "arana", roles=["RB", "RWB"], noted=noted) == lb[0]   # fora da posição: a nota decide
+    u.loc[cb[1], ["nome", "clube", "minutos_12m"]] = ["Joaquim", "Tigres UANL", 2500.0]
+    u.loc[cb[2], ["nome", "clube", "minutos_12m"]] = ["Joaquim", "Tigres", 900.0]
+    assert OP.find_named(u, "joaquim", roles=["CB"]) == cb[1]                     # mesma pessoa, a linha que joga
+
+
+def test_idolo_do_rival_vem_antes_da_posicao():
+    u = _market()
+    lb = u.index[u["papel"] == "LB"]
+    u.loc[lb[0], ["nome", "clube"]] = ["Guilherme Arana", "Atlético-MG"]
+    x = SI.xray(_roster(), u, [], club="Cruzeiro", today=TODAY)
+    e = OP.explain(u, "arana", _group(x, "RB"), "Cruzeiro", MI.club_finance("Cruzeiro", {}, []), MI.SEED_NOTES,
+                   today=TODAY)
+    assert e["status"] == "barrado" and ("rival" in e["texto"].lower())

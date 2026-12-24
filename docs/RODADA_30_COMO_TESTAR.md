@@ -1,4 +1,4 @@
-# Rodada 30 — como testar no seu PC
+# Rodadas 30 e 31 — como testar no seu PC
 
 Abra o PowerShell na pasta do laboratório (`C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`) com o app FECHADO e rode,
 um de cada vez:
@@ -32,6 +32,22 @@ Quando quiser voltar para a versão de antes: `git checkout main`.
    - abra "🤝 Como a equipe de agentes chegou a esta resposta" para ver a conversa entre os agentes.
 5. **Página de qualquer jogador → Visão geral → "🔎 Relatório do olheiro"** — comparação com a liga, com os jogadores do
    mesmo país e idade, com o mundo, e a evolução temporada a temporada.
+
+## Novidades da rodada 31
+
+6. **Chat → "por que não o fulano?"** — depois de pedir reforços, pergunte "E o Vitinho do Botafogo?", "Por que não o
+   Mauro Coronel?", "E o Arana?". A resposta usa a MESMA régua da lista e diz a primeira regra que barra (rival/ídolo de
+   rival, posição, sem nota, idade, preço, fora da realidade do mercado, nível pedido pela posição, Fiscalizador) — ou
+   "✅ passa" com a faixa em que ele entraria. Homônimos: ele escolhe pela posição pedida e pelas notas de mercado; se
+   ainda houver dúvida, lista as opções com clube e pede para você dizer qual.
+7. **Chat → "onde o Kaiki encaixaria?"** (scout reverso) — clubes do mercado em que ele melhora a posição, com o ganho,
+   o patamar do elenco, rivalidade, fluxo real do mercado e o dinheiro ESTIMADO pela folha de valores. Também na página
+   do jogador → Visão geral → "🧭 Onde ele seria reforço" (liga o botão "Calcular agora").
+8. **Zagueiros com 2 vagas** — no Raio-X, a régua do zagueiro agora é o titular MAIS FRACO dos dois que ficam (é a vaga
+   que o reforço disputa); "posição profunda" exige reservas além dos dois titulares.
+9. **Faixas mais justas** — jovem que já está no nível do titular aparece como "🌱⭐ Jovem que já está no nível do
+   titular" (não "para desenvolver"); quem é +2 sobre o titular E melhor que os atuais em 2+ características da posição
+   entra como "⭐ Pronto — perfil que o elenco não tem".
 
 ## O que me mandar de volta
 

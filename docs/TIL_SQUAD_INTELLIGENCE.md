@@ -101,3 +101,27 @@ artefato de 1 dia, sem valores de mercado nem datas de contrato do cadastro.
   de mercado é alimentado à mão (com status) e pelo cadastro do Transfermarkt (`tm_transferencias`, atualizado 1×/semana).
 - "Calma Moraes" do áudio foi lido como **Kauã Moraes**; se for outro atleta, corrija a nota na aba 📰.
 - A qualidade (0–100) é a nota do Scout, com as limitações já documentadas (docs/TIL_MODEL_VALIDATION.md).
+
+
+## 9. Rodada 31 — "por que não?", scout reverso e duas vagas de zagueiro
+
+- **`opportunities.explain(universe, nome, grupo, …)`** aplica a varredura (`scan`) a UM nome e devolve a primeira regra
+  que barra — próprio clube, ídolo/rival (antes de tudo), posição, sem nota, idade, preço, amostra, rivalidade/mercado/
+  verba (`fora`), nível pedido pela posição (com o número que faltou), características — ou a faixa em que ele entra.
+  O veto do Fiscalizador/Auditor da conversa vale pelo nome completo. Nada é recalculado à parte da lista.
+- **`opportunities.find_named`**: clube citado > nome exato na posição > nome contido na posição > nome com nota de
+  mercado > exato > contido; o mesmo atleta em duas fontes ("Tigres" × "Tigres UANL", mesmo nome e posição) vira uma
+  linha; ambíguo devolve as opções (nunca escolhe no chute).
+- **Faixas:** jovem com qualidade de titular → `pronto`; `band_label` mostra "Jovem que já está no nível do titular"
+  quando o ganho ≥ 0; **perfil diferente** = +2 sobre o titular e melhor que a mediana dos atuais em 2+ características
+  da posição → `pronto` (regra editorial, `PROFILE_GAIN`).
+- **`squad_intel.STARTERS = {"CB": 2}`**: dois titulares; a régua é o mais fraco que fica; situação A quando sobram
+  menos de 2 com nota; "profunda" exige reservas além das 2 vagas.
+- **Scout reverso (`src/recruitment/reverse.py`)**: clubes com 8+ jogadores no mercado onde o atleta seria reforço —
+  ganho ≥ 2 sobre o melhor da posição (ou jovem ≤ 23 com potencial ≥ melhor + 3), titular típico do clube ≥ qualidade
+  − 12, fricção < 0,75, fluxo de mercado plausível, valor ≤ 1,2 × o maior valor do elenco (ESTIMATIVA de patamar) ou
+  contrato no fim. Ordem: ganho, depois força do clube. É encaixe, não intenção de compra.
+- **Base real** (`site-diagnostico.yml`, `raio_x=sim`, 49.587 jogadores): Vitinho 78 × William 74, mas melhor que os
+  atuais em 0 das características da posição → não passa na situação C (pede 80+); Dodô (Fiorentina) passa como "sem
+  custo"; Mauro Coronel 70 e Tomás Palacios 73 ficam abaixo do 2º titular (João Marcelo 76); scout reverso de Kaiki
+  (lateral esquerdo, 78): 153 clubes em ~2 s.

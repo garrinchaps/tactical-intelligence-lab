@@ -327,6 +327,13 @@ def explain(universe: pd.DataFrame, name: str, group: Dict[str, Any], club: str,
 
     if team_core(str(row.get("clube"))) in own:
         return no("proprio_clube", f"já é do {club}")
+    pn0 = MI.player_notes(all_notes, row.get("nome"))
+    if any(n.get("tipo") == "idolo_rival" for n in pn0):            # o motivo mais forte vem primeiro
+        return no("fora", "ídolo/identificado com rival: " + "; ".join(str(n.get("texto")) for n in pn0
+                                                                     if n.get("tipo") == "idolo_rival"))
+    fr0 = _friction(row, club)
+    if fr0.get("friccao") is not None and fr0["friccao"] >= RIVAL_BLOCK:
+        return no("fora", "rivalidade: " + "; ".join(fr0.get("fatores") or []))
     if row.get("papel") not in natural:
         return no("posicao", f"joga de {row.get('papel') or 'posição desconhecida'} no Scout, não de "
                              f"{group['rotulo'].lower()}")
@@ -412,17 +419,31 @@ def find_named(universe: pd.DataFrame, name: str, roles: Optional[List[str]] = N
     if len(target) < 3:
         return None
     names = universe["nome"].map(f)
-    cand = universe.index[names == target]
-    if not len(cand):
-        cand = universe.index[names.map(lambda n: _re.search(r"\b" + _re.escape(target) + r"\b", n) is not None)]
-    cand = list(cand)
-    if club_hint and len(cand) > 1 and "clube" in universe:
-        cand = [i for i in cand if club_hint in f(universe.at[i, "clube"])] or cand
-    if roles and len(cand) > 1 and "papel" in universe:
-        cand = [i for i in cand if universe.at[i, "papel"] in roles] or cand
+    exact = list(universe.index[names == target])
+    contained = [i for i in universe.index[names.map(
+        lambda n: _re.search(r"\b" + _re.escape(target) + r"\b", n) is not None)] if i not in exact]
+    nf = {f(n) for n in (noted or ())}
+    club = (lambda i: f(universe.at[i, "clube"])) if "clube" in universe else (lambda i: "")
+    role = (lambda i: universe.at[i, "papel"]) if "papel" in universe else (lambda i: None)
+    cand = []
+    # ordem: clube citado > nome exato na posição > nome contido na posição > quem tem nota de mercado > exato > contido
+    for pool in ([i for i in exact + contained if club_hint and club_hint in club(i)],
+                 [i for i in exact if roles and role(i) in roles],
+                 [i for i in contained if roles and role(i) in roles],
+                 [i for i in exact + contained if f(universe.at[i, "nome"]) in nf],
+                 exact, contained):
+        if pool:
+            cand = pool
+            break
     if noted and len(cand) > 1:
-        nf = {f(n) for n in noted}
         cand = [i for i in cand if f(universe.at[i, "nome"]) in nf] or cand
+    # o MESMO atleta em duas fontes ("Tigres" × "Tigres UANL"): mesmo nome, posição e clube contido → uma linha
+    if len(cand) > 1 and len({f(universe.at[i, "nome"]) for i in cand}) == 1 and len({role(i) for i in cand}) == 1:
+        cl = [club(i) for i in cand]
+        if all(a in b or b in a for a in cl for b in cl):
+            mins = pd.to_numeric(universe.loc[cand, "minutos_12m"], errors="coerce").fillna(0) \
+                if "minutos_12m" in universe else pd.Series(0, index=cand)
+            return mins.idxmax()
     if not cand:
         return None
     if len(cand) > 1:

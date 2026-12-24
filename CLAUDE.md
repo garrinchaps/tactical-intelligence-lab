@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.526 testes verdes na rodada 30, ramo `claude/gifted-knuth-q93cbz`; React: `npm test` em apps/web, 42 testes).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.539 testes verdes na rodada 31, ramo `claude/gifted-knuth-q93cbz`; React: `npm test` em apps/web, 42 testes).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1858,6 +1858,18 @@ Rodada 30 (24/12/2026, 1.526 testes verdes, prova fixa 232/232) — menu de volt
 - ✅ Relatório do olheiro (`src/scout/player_report.py`, página do jogador): liga, nacionalidade+idade, mundo e evolução;
   rótulo só com prova (P90 liga/país, P75 mundo, "elite mundial" só P95 em liga de nível ≥ 0,70).
 - Limites: sem fonte aberta de transferências em tempo real, salário ou vontade do atleta; "Calma Moraes" lido como Kauã Moraes.
+
+Rodada 31 (24/12/2026, 1.539 testes verdes, prova fixa 232/232) — "por que não o X?", scout reverso, 2 vagas de zagueiro:
+- ✅ Chat: "e o Vitinho?"/"por que não o X?" aplica a MESMA régua da lista a um nome (`opportunities.explain`) e diz a 1ª
+  regra que barra (ídolo/rival primeiro, posição, nota, idade, preço, mercado, nível com o número que faltou, veto do
+  Fiscalizador pelo nome completo) ou a faixa em que ele entraria; homônimos pela posição e pelas notas, mesma pessoa
+  em duas fontes vira uma, ambíguo lista as opções (`find_named`).
+- ✅ Scout reverso (`src/recruitment/reverse.py`): "onde o X encaixaria?" no Chat e "🧭 Onde ele seria reforço" na
+  página do jogador — ganho na posição, patamar do elenco, rival, fluxo do mercado, dinheiro estimado pela folha de valores.
+- ✅ Zagueiro com 2 vagas (`squad_intel.STARTERS`): régua = titular mais fraco que fica. Jovem já no nível do titular =
+  pronto/rótulo próprio; perfil diferente (+2 e melhor em 2+ características) = pronto.
+- Base real: Vitinho 78 × William 74 sem característica acima dos atuais → não passa (situação C); Dodô passa como sem
+  custo; Coronel 70/Palacios 73 abaixo do 2º titular (76); Kaiki cabe em 153 clubes. Detalhe em TIL_SQUAD_INTELLIGENCE §9.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
