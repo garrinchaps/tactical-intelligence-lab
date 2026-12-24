@@ -575,6 +575,7 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
     excl = {"censurado": 0, "sem_cobertura": 0, "identidade_nao_confirmada": 0, "homonimos": 0,
             "alvo_ambiguo_depois": 0, "sem_estado_antes": 0}
     rows = []
+    starter_memo: Dict[Any, Any] = {}
     teams_by_day = pd.concat([matches[["day", "home_team_name"]].rename(columns={"home_team_name": "t"}),
                               matches[["day", "away_team_name"]].rename(columns={"away_team_name": "t"})])
     by_core = {c: g for c, g in games.groupby("core")}
@@ -607,6 +608,7 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
             excl["sem_estado_antes"] += 1
             continue
         s = st.loc[tr.core]
+        tit = _starter_before(state_cache, q, tr.para_clube, s["family"], tr.core, starter_memo)
         after = _window(g, t, _shift(t, cfg["horizonte"]))
         after = after[after["team_name"].map(lambda x: club_like(x, tr.para_clube)).astype(bool)]
         mins = float(after["minutes"].sum()) if not after.empty else 0.0
@@ -618,7 +620,8 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
         rows.append({"core": tr.core, "jogador": tr.player_name, "data": t, "de": tr.de_clube, "para": tr.para_clube,
                      "modelo": s["modelo"], "nota_anterior": s["nota_anterior"], "minutos": s["minutos"],
                      "valor": np.log1p(v) if v else np.nan, "minutos_novo": mins, "nota_novo": nota_novo,
-                     "sucesso": mins >= SUCCESS_MIN})
+                     "sucesso": mins >= SUCCESS_MIN, "familia": s["family"],
+                     "titular_modelo": tit.get("modelo"), "titular_minutos": tit.get("minutos")})
     D = pd.DataFrame(rows)
     res.update(candidatas=int(len(T)), exclusoes=excl, n=int(len(D)))
     if D.empty:
@@ -660,8 +663,97 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
         res["maiores_erros"] = [{"jogador": r.jogador, "data": r.data, "de": r.de, "para": r.para,
                                  "colocacao_prevista": _r(r.prev, 0), "colocacao_real": _r(r.real, 0)}
                                 for r in top.itertuples()]
+    res["regra_do_titular"] = starter_rule(D, n_boot, seed, min_n)
     res["status"] = var.get("modelo", {}).get("auc_status", "inconclusivo")
     return res
+
+
+# ------------------------------------------------------------------ rodada 34: a régua do núcleo no tempo
+STARTER_MIN = 450            # "titular" do clube novo na função = quem mais jogou nela antes, com pelo menos isto
+
+
+def _starter_before(state_cache: Dict[str, pd.DataFrame], q: str, club: str, family: Any, exclude: str,
+                    memo: Dict[Any, Any]) -> Dict[str, Any]:
+    """Titular do clube NOVO na mesma função ANTES da transferência (estado do trimestre, só jogos < q): quem mais jogou
+    pelo clube na função, com ≥ STARTER_MIN min. Devolve {} quando não há ninguém medido (clube/função sem cobertura)."""
+    st = state_cache.get(q)
+    if st is None or st.empty or not isinstance(family, str):
+        return {}
+    key = ("idx", q)
+    if key not in memo:                                   # por trimestre: núcleo do clube → linhas
+        from src.data_lake.ids import team_core
+
+        tc = st["ultimo_time"].astype(str).map(team_core)
+        memo[key] = (tc, {c: list(ix) for c, ix in tc.groupby(tc).groups.items()})
+    tc, groups = memo[key]
+    mk = ("clube", q, str(club))
+    if mk not in memo:
+        from src.data_lake.ids import team_core
+        from src.scout.engine import _club_like
+
+        cc = team_core(str(club or ""))
+        memo[mk] = [i for c, ix in groups.items() if c == cc or _club_like(c, cc) for i in ix]
+    rows = st.loc[memo[mk]] if memo[mk] else st.iloc[0:0]
+    rows = rows[(rows["family"] == family) & (rows["core"] != exclude)]
+    rows = rows[pd.to_numeric(rows["minutos"], errors="coerce") >= STARTER_MIN]
+    if rows.empty:
+        return {}
+    top = rows.sort_values("minutos", ascending=False).iloc[0]
+    m = pd.to_numeric(pd.Series([top["modelo"]]), errors="coerce").iloc[0]
+    return {"modelo": None if pd.isna(m) else float(m), "minutos": float(top["minutos"])}
+
+
+def starter_rule(D: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N,
+                 margins: Sequence[float] = (0.0, -3.0)) -> Dict[str, Any]:
+    """A regra central do núcleo canônico ("só entra quem é melhor que o titular da posição"), aplicada a contratações
+    REAIS com o que se sabia antes delas: "passaria" = nota do laboratório antes ≥ nota do titular do clube novo
+    (+ margem). Resultado depois: virou jogador (≥ 900 min no horizonte), minutos e nota no clube novo.
+    Limites: a nota oficial do Scout não é reconstruível no passado (usa a nota por desempenho); a exceção do jovem de
+    potencial não entra (idade no passado não é confiável na base); quem o clube novo não tinha medido fica fora."""
+    out: Dict[str, Any] = {"regra": "passa = nota do laboratório antes da transferência ≥ nota do titular do clube novo "
+                                    f"na mesma função (quem mais jogou nela antes, ≥ {STARTER_MIN} min)",
+                           "limites": "nota por desempenho (a oficial não é reconstruível no passado); sem a exceção "
+                                      "do jovem de potencial; só contratações com titular medido no clube novo"}
+    if D is None or D.empty or "titular_modelo" not in D:
+        out.update(n=0, status="inconclusivo (sem contratações)")
+        return out
+    E = D.dropna(subset=["modelo", "titular_modelo"]).copy()
+    out["sem_titular_medido"] = int(len(D) - len(E))
+    out["n"] = int(len(E))
+    if len(E) < 2:
+        out["status"] = "inconclusivo (amostra pequena)"
+        return out
+    rng = np.random.default_rng(seed)
+    res = {}
+    for mg in margins:
+        ok = (E["modelo"] >= E["titular_modelo"] + mg).to_numpy()
+        suc = E["sucesso"].astype(bool).to_numpy()
+        a, b = suc[ok], suc[~ok]
+        row = {"passa": int(ok.sum()), "barrado": int((~ok).sum()),
+               "pct_virou_jogador_passa": _r(100 * a.mean(), 1) if len(a) else None,
+               "pct_virou_jogador_barrado": _r(100 * b.mean(), 1) if len(b) else None,
+               "mediana_min_passa": _r(float(np.median(E.loc[ok, "minutos_novo"])), 0) if len(a) else None,
+               "mediana_min_barrado": _r(float(np.median(E.loc[~ok, "minutos_novo"])), 0) if len(b) else None}
+        na, nb = E.loc[ok, "nota_novo"].dropna(), E.loc[~ok, "nota_novo"].dropna()
+        row["nota_clube_novo_passa"] = _r(float(na.mean()), 2) if len(na) else None
+        row["nota_clube_novo_barrado"] = _r(float(nb.mean()), 2) if len(nb) else None
+        diffs = []
+        if len(a) >= 5 and len(b) >= 5:
+            for i in _boot_indices(E["core"].astype(str).to_numpy(), n_boot, int(rng.integers(1 << 30))):
+                oi, si = ok[i], suc[i]
+                if oi.any() and (~oi).any():
+                    diffs.append(100 * (si[oi].mean() - si[~oi].mean()))
+        lo, hi = _ci(diffs) if diffs else (None, None)
+        row["diferenca_pontos"] = _r(100 * (a.mean() - b.mean()), 1) if len(a) and len(b) else None
+        row["diferenca_ic95"] = [_r(lo, 1), _r(hi, 1)] if lo is not None else None
+        small = min(len(a), len(b)) < min_n
+        row["status"] = ("inconclusivo (amostra pequena)" if small or lo is None else
+                         "a régua separa (IC acima de 0)" if lo > 0 else
+                         "contrário (IC abaixo de 0)" if hi < 0 else "sem diferença clara (IC inclui 0)")
+        res["margem_%+.0f" % mg] = row
+    out["resultado"] = res
+    out["status"] = res.get("margem_+0", {}).get("status", "inconclusivo")
+    return out
 
 
 # ------------------------------------------------------------------ orquestração
@@ -803,6 +895,7 @@ def summary_md(report: Dict[str, Any]) -> str:
             L += ["", "Maiores erros (até 10): " + "; ".join(
                 f"{e['jogador']} ({e['data']}: prevista {e['colocacao_prevista']} × real {e['colocacao_real']})"
                 for e in c["maiores_erros"][:10])]
+    L += _starter_md(c)
     for k in ("drift_entre_cortes", "drift_fotografias"):
         if report.get(k):
             d = report[k]
@@ -810,6 +903,25 @@ def summary_md(report: Dict[str, Any]) -> str:
                       f"n {d.get('n_antiga')}→{d.get('n_nova')}"]
     L += ["", f"Status geral (nota): **{report.get('status')}** · {report.get('segundos')} s"]
     return "\n".join(L)
+
+
+def _starter_md(c: Dict[str, Any]) -> List[str]:
+    """Rodada 34: tabela da régua do núcleo no tempo para o resumo (sem nomes)."""
+    L: List[str] = []
+    rt = (c or {}).get("regra_do_titular") or {}
+    if rt:
+        L += ["", "### Régua do núcleo no tempo (rodada 34)", "", f"Regra: {rt.get('regra')}. Limites: {rt.get('limites')}.",
+              f"Medidas: {rt.get('n', 0)} · sem titular medido no clube novo: {rt.get('sem_titular_medido', 0)}", ""]
+        if rt.get("resultado"):
+            L += ["| margem | passa / barrado | virou jogador: passa × barrado | diferença (IC 95%) | mediana min | "
+                  "nota no clube novo | status |", "|---|---|---|---|---|---|---|"]
+            for k, r in rt["resultado"].items():
+                L.append(f"| {k.replace('margem_', '')} | {r['passa']} / {r['barrado']} | "
+                         f"{r['pct_virou_jogador_passa']}% × {r['pct_virou_jogador_barrado']}% | "
+                         f"{r['diferenca_pontos']} {r['diferenca_ic95'] or ''} | {r['mediana_min_passa']} × "
+                         f"{r['mediana_min_barrado']} | {r['nota_clube_novo_passa']} × {r['nota_clube_novo_barrado']} | "
+                         f"{r['status']} |")
+    return L
 
 
 def main(argv: Optional[List[str]] = None) -> int:
