@@ -1,4 +1,9 @@
-"""A equipe: oito agentes com responsabilidades separadas, conversando pelo quadro (`bus.Board`).
+"""Etapas de conferência: oito ETAPAS determinísticas em Python, executadas em sequência no mesmo processo.
+
+Rodada 34 (L1): até a rodada 31 isto se chamava "equipe de agentes". O nome sugeria várias IAs independentes
+conversando — não é o que acontece. Cada etapa é uma classe Python com regras fixas, sem modelo de linguagem, que lê
+o quadro comum (`bus.Board`), escreve o seu resultado e pode BARRAR um nome. A ordem, os vetos e o resultado são os
+mesmos de antes; só o nome mudou e cada etapa passou a ter contrato (entrada, saída, quando reprova) e tempo medido.
 
 Fluxo de um pedido de contratação ("qual lateral-direito o Cruzeiro deveria contratar?"):
 
@@ -12,13 +17,14 @@ Fluxo de um pedido de contratação ("qual lateral-direito o Cruzeiro deveria co
 8. **Auditor** procura CONTRADIÇÕES (pior que o titular numa faixa de titular, acima do preço, rival, idade);
 9. **Coordenador** junta, mostra as divergências e o que foi barrado, e entrega a resposta com as lacunas.
 
-Os critérios de cada agente estão no código (constantes no topo de cada classe) e o registro completo vai para
+Os critérios de cada etapa estão no código (constantes no topo de cada classe) e o registro completo vai para
 data/learning/agent_traces.jsonl com a impressão digital do pedido (mesmo pedido + mesma base = mesma resposta).
 """
 
 from __future__ import annotations
 
 import datetime as _dt
+import time as _time
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -47,7 +53,26 @@ AGENTS = {
     "Tático": "confere se o nome traz a característica que falta na posição (percentil contra a mesma posição)",
     "Desempenho": "compara cada candidato com o titular atual: ganho e em quais características é melhor",
     "Fiscalizador": "confere a base de cada informação: nota medida, amostra, idade, dado velho, fonte não conferida",
-    "Auditor": "procura contradições entre o que foi pedido, o que os agentes disseram e o que os números mostram",
+    "Auditor": "procura contradições entre o que foi pedido, o que as etapas anteriores disseram e o que os números mostram",
+}
+# Rodada 34 (L1): contrato de cada etapa — o que lê, o que escreve e quando reprova um nome.
+STEPS = {
+    "Coordenador": {"entrada": "pergunta do usuário + lista de clubes", "saida": "pedido estruturado e resposta final",
+                    "reprova": "não reprova nomes; para se não achar o clube ou o elenco"},
+    "Elenco": {"entrada": "elenco do clube (Scout) + apelidos", "saida": "raio-X por posição (A/B/C/D) e alvo",
+               "reprova": "interrompe a sequência se não houver elenco"},
+    "Mercado": {"entrada": "notas de mercado + verba do clube", "saida": "finanças (rótulo, teto) e notas por jogador",
+                "reprova": "não reprova; marca notas não conferidas"},
+    "Scout": {"entrada": "mercado inteiro + raio-X + finanças", "saida": "candidatos por faixa e lista de não sugeridos",
+              "reprova": "fora da faixa, rival/ídolo, posição, idade, preço, nível"},
+    "Tático": {"entrada": "candidatos + perfil da posição", "saida": "características que o candidato traz",
+               "reprova": "não reprova; registra divergência"},
+    "Desempenho": {"entrada": "candidatos + titular atual", "saida": "ganho sobre o titular e onde é melhor",
+                   "reprova": "não reprova; registra divergência"},
+    "Fiscalizador": {"entrada": "candidatos", "saida": "vetos por base fraca",
+                     "reprova": "sem nota medida, amostra pequena, dado velho, nota só informada"},
+    "Auditor": {"entrada": "candidatos + pedido + mensagens anteriores", "saida": "vetos por contradição",
+                "reprova": "pior que o titular em faixa de titular, acima do preço, rival, idade"},
 }
 BAND_ORDER = {"A": ["pronto", "gratis", "barato", "alto", "jovem"], "B": ["pronto", "gratis", "barato", "jovem", "alto"],
               "C": ["alto", "gratis", "jovem", "barato", "pronto"], "D": ["alto", "gratis", "jovem", "barato", "pronto"]}
@@ -269,7 +294,12 @@ class Auditor:
                         b.post(self.name, "Coordenador", "divergencia",
                                f"{who}: o Scout gosta do nome, mas a rivalidade pesa (fricção {c['friccao']:.2f})",
                                evidencia="tabela editorial de rivalidades — índice, não probabilidade")
-                    if (c.get("ganho") or 0) < 2 and band == "pronto":
+                    if band == "pronto" and c.get("ganho") is None:
+                        # r34: ganho desconhecido derrubava o Auditor inteiro (TypeError) e os vetos dele sumiam
+                        b.post(self.name, "Coordenador", "divergencia",
+                               f"{who}: entra como titular, mas o ganho sobre o atual não pôde ser medido",
+                               evidencia="falta nota de um dos lados — não dá para dizer se é melhor")
+                    elif band == "pronto" and c["ganho"] < 2:
                         b.post(self.name, "Coordenador", "divergencia",
                                f"{who}: entra como titular, mas o ganho sobre o atual é pequeno ({int(round(c['ganho'])):+d})",
                                evidencia="empate prático: a escolha depende de outros fatores (preço, idade, perfil)")
@@ -294,13 +324,20 @@ class Coordenador:
                     "board": b}
         b.post(self.name, "equipe", "tarefa", "pedido entendido: " + ", ".join(
             f"{k}={v}" for k, v in p.items() if v not in (None, False, "") and k not in ("texto",)))
+        steps: List[Dict[str, Any]] = []
         for agent in self.team:
             b.post(self.name, agent.name, "tarefa", AGENTS[agent.name])
+            n_msg, n_veto, t0, failed = len(b.messages), sum(len(v) for v in b.vetos.values()), _time.perf_counter(), None
             try:
                 agent.run(b, provider)
-            except Exception as exc:                     # um agente que falha não derruba a resposta
-                b.post(agent.name, self.name, "alerta", f"falhou ({type(exc).__name__}) — a resposta sai sem ele")
-                b.alertas.append(f"{agent.name} falhou: {type(exc).__name__}")
+            except Exception as exc:                     # uma etapa que falha não derruba a resposta
+                failed = type(exc).__name__              # só o tipo do erro: nada de dado no registro
+                b.post(agent.name, self.name, "alerta", f"falhou ({failed}) — a resposta sai sem esta etapa")
+                b.alertas.append(f"{agent.name} falhou: {failed}")
+            steps.append({"etapa": agent.name, "ms": round(1000 * (_time.perf_counter() - t0), 1),
+                          "mensagens": len(b.messages) - n_msg,
+                          "vetos": sum(len(v) for v in b.vetos.values()) - n_veto, "falhou": failed,
+                          **STEPS.get(agent.name, {})})
             if agent.name == "Elenco" and not (b.facts.get("xray") or {}).get("grupos"):
                 break
         out = self.compose(b)
@@ -310,7 +347,8 @@ class Coordenador:
             out["notas"] = []
         b.post(self.name, "usuário", "conclusao", f"{len(out['recomendados'])} recomendação(ões)")
         out["impressao"] = save_trace(b)
-        out["trace"] = b.trace()
+        out["trace"] = {**b.trace(), "etapas": steps}
+        out["etapas"] = steps
         out["board"] = b
         return out
 
@@ -357,7 +395,7 @@ class Coordenador:
             chosen = chosen[:per]
             if g.get("situacao") == "D" and chosen:
                 lines.append("- _A posição não precisa de reforço; como você pediu, estes são os que passam por todos "
-                             "os agentes:_")
+                             "as etapas de conferência:_")
             if g.get("situacao") == "D" and not chosen:
                 lines.append("- **Não contratar:** a posição está bem servida e não apareceu oportunidade muito acima "
                              "do titular.")
@@ -374,12 +412,12 @@ class Coordenador:
                 for a in dict.fromkeys(c.get("alertas", [])):
                     lines.append(f"   - ⚠️ {a}")
             if not chosen and g.get("situacao") != "D":
-                lines.append("- Nenhum nome passou por todos os agentes com os filtros e a verba atuais.")
+                lines.append("- Nenhum nome passou por todas as etapas de conferência com os filtros e a verba atuais.")
             if r.get("fora"):
                 lines.append("- _Não sugeridos:_ " + "; ".join(f"{o['nome']} — {o['motivo']}" for o in r["fora"][:4]))
         div = [m for m in b.messages if m.tipo == "divergencia"]
         if div:
-            lines.append("\n#### ⚖️ Onde os agentes discordaram")
+            lines.append("\n#### ⚖️ Onde as etapas discordaram")
             lines += [f"- {m.texto} ({m.evidencia})" for m in div[:6]]
         if b.vetos:
             lines.append("\n#### ⛔ Barrados pelo Fiscalizador/Auditor")
@@ -400,7 +438,7 @@ class Coordenador:
 
 
 def _notes(rows=None) -> List[Dict[str, Any]]:
-    """Notas de mercado como a equipe de agentes vê (o provedor do app semeia as "informado por você" no banco)."""
+    """Notas de mercado como as etapas de conferência veem (o provedor do app semeia as "informado por você" no banco)."""
     from src.recruitment import market_intel as MI
 
     if rows is not None:
@@ -489,7 +527,7 @@ def reverse_answer(question: str, universe=None, notes_rows=None) -> str:
 
 
 def followup(kind: str, question: str, last: Dict[str, Any]) -> str:
-    """Seguimento sobre a última recomendação (sem recalcular nada: usa o que os agentes registraram)."""
+    """Seguimento sobre a última recomendação (sem recalcular nada: usa o que as etapas registraram)."""
     recs = last.get("recomendados") or []
     if kind == "porque_nao":
         return why_not(question, last)
@@ -513,7 +551,7 @@ def followup(kind: str, question: str, last: Dict[str, Any]) -> str:
         cand = [r for r in recs if r is not c and (r.get("ganho") or 0) >= base - 3]
         cand.sort(key=lambda r: (r.get("faixa") != "gratis", r.get("valor_mercado_eur") or 0))
         if not cand:
-            return f"Entre os nomes que passaram pelos agentes, não há um mais barato com ganho parecido ao de {c['nome']}."
+            return f"Entre os nomes que passaram pelas etapas de conferência, não há um mais barato com ganho parecido ao de {c['nome']}."
         a = cand[0]
         return (f"**Mais barato com ganho parecido:** {a['nome']} ({a.get('clube')}) — {a['preco']}; ganho "
                 f"{int(round(a.get('ganho') or 0)):+d} × {int(round(base)):+d} do {c['nome']}.")

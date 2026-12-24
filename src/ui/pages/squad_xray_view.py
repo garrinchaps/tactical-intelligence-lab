@@ -3,7 +3,7 @@
 Raio-X: cada posição num cartão com a situação (A estrutural · B melhoria · C só oportunidade · D sem necessidade),
 quem é titular/reserva/jovem/pode sair, contrato (com o status de onde veio), jogos grandes e o que o reforço precisa
 ser. Embaixo, os reforços por faixa (sem custo · barato · jovem · pronto · alto nível), já conferidos pela equipe de
-agentes (Fiscalizador e Auditor podem barrar). Mercado: registro de notas com status (oficial/confirmado/reportado/
+etapas de conferência (Fiscalizador e Auditor podem barrar). Mercado: registro de notas com status (oficial/confirmado/reportado/
 rumor/informado), histórico e contratos que vencem.
 """
 
@@ -29,7 +29,7 @@ def _q(v) -> str:
 
 
 class _ScoutProvider:
-    """Provider dos agentes com o elenco e a verba JÁ calculados pela tela do Scout (nada recalculado)."""
+    """Provedor das etapas de conferência com o elenco e a verba JÁ calculados pela tela do Scout (nada recalculado)."""
 
     def __init__(self, team, universe, roster, aliases, used, buyer, notes, evaluations):
         self._t, self._u, self._r, self._a, self._used = team, universe, roster, aliases, used
@@ -160,7 +160,7 @@ def render(team: str, universe: pd.DataFrame, roster: pd.DataFrame, aliases: Lis
     for i, g in enumerate(x["grupos"]):
         with (left if i % 2 == 0 else right):
             _group_card(g)
-    st.markdown("#### 🎯 Reforços que melhoram o elenco (conferidos pela equipe de agentes)")
+    st.markdown("#### 🎯 Reforços que melhoram o elenco (passaram por todas as etapas de conferência)")
     st.caption("Só entra quem é MELHOR que a opção que vai disputar (ou jovem com potencial acima do que o clube tem), "
                "dentro da verba. Rival direto e ídolo de rival ficam de fora, com o motivo.")
     needy = [g for g in x["grupos"] if g["situacao"] in ("A", "B", "C")]
@@ -175,14 +175,14 @@ def render(team: str, universe: pd.DataFrame, roster: pd.DataFrame, aliases: Lis
                 comparison_table(pd.DataFrame([{**_cand_row(c), "Faixa": OP.band_label(c)}
                                                for c in recs]))
             else:
-                st.caption("Nenhum nome passou por todos os agentes com a verba e as regras atuais.")
+                st.caption("Nenhum nome passou por todas as etapas de conferência com a verba e as regras atuais.")
             b = res.get("board")
             if b is not None and (b.vetos or any(m.tipo == "divergencia" for m in b.messages)):
                 st.caption("⛔ Barrados: " + "; ".join(f"{k} ({v[0]})" for k, v in list(b.vetos.items())[:5]))
             fora = [o for r in (b.facts.get("varredura") if b is not None else []) for o in r.get("fora", [])]
             if fora:
                 st.caption("Não sugeridos: " + "; ".join(f"{o['nome']} — {o['motivo']}" for o in fora[:4]))
-    st.markdown("#### 🤝 Pergunte à equipe de agentes")
+    st.markdown("#### 💬 Pergunte sobre reforços")
     with st.form(f"xr_ask_{key}", border=False):
         q = st.text_input("Pedido", placeholder=f"Ex.: três zagueiros para o {team}, até 24 anos, até 5 milhões de euros, "
                                                   "melhores em duas características defensivas")
@@ -199,7 +199,7 @@ def render(team: str, universe: pd.DataFrame, roster: pd.DataFrame, aliases: Lis
 
 
 def _forget() -> None:
-    """Notas mudaram: as respostas guardadas dos agentes são refeitas na próxima leitura."""
+    """Notas mudaram: as respostas guardadas das etapas são refeitas na próxima leitura."""
     for k in [k for k in st.session_state if str(k).startswith("xr_res_")]:
         del st.session_state[k]
 
@@ -212,10 +212,18 @@ def _run_agents(coord, pedido, prov, key, pos):
 
 
 def trace_view(res: Dict[str, Any]) -> None:
-    """Mostra a conversa entre os agentes (quem disse o quê, com qual evidência) e a impressão digital do pedido."""
+    """Mostra as etapas de conferência: contrato, tempo, vetos e o registro de cada uma, mais a impressão digital."""
     from src.intelligence.agents.bus import Message
 
-    with st.expander("🤝 Como a equipe de agentes chegou a esta resposta"):
+    with st.expander("🧾 Como esta resposta foi conferida (etapas)"):
+        st.caption("São 8 etapas de regras fixas em Python, executadas uma depois da outra no mesmo processo — não são "
+                   "IAs independentes conversando. Cada etapa pode barrar um nome; o motivo aparece abaixo.")
+        steps = (res.get("trace") or {}).get("etapas") or res.get("etapas") or []
+        if steps:
+            st.dataframe(pd.DataFrame([{"Etapa": s.get("etapa"), "Lê": s.get("entrada"), "Entrega": s.get("saida"),
+                                        "Barra quando": s.get("reprova"), "Tempo (ms)": s.get("ms"),
+                                        "Barrou": s.get("vetos"), "Erro": s.get("falhou") or ""} for s in steps]),
+                         hide_index=True, width="stretch")
         for m in (res.get("trace") or {}).get("mensagens", []):
             st.markdown(Message(**m).line())
         if res.get("impressao"):

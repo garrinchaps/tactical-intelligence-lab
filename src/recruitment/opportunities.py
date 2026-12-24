@@ -114,6 +114,14 @@ def _flow(row: Dict[str, Any], country: str):
         return None, ""
 
 
+
+def _num(df: pd.DataFrame, col: str) -> pd.Series:
+    """Rodada 34: coluna numérica SEMPRE como Series do tamanho do quadro (ausente = vazio, nunca escalar nem zero).
+    Antes, mercado sem a coluna `potencial` derrubava a varredura com AttributeError (achado pelo contrato das etapas)."""
+    if col in df:
+        return pd.to_numeric(df[col], errors="coerce")
+    return pd.Series(float("nan"), index=df.index, dtype="float64")
+
 def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict[str, Any],
          all_notes: Optional[List[Dict]] = None, club_aliases: Optional[List[str]] = None,
          refs: Optional[Dict] = None, today: Optional[_dt.date] = None, per_band: int = PER_BAND,
@@ -145,15 +153,14 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
     typical = finance.get("tipica_eur")
     cheap = max(CHEAP_EUR, .25 * typical) if typical else CHEAP_EUR
     restricted = finance.get("nivel") == "restrita"
-    q = pd.to_numeric(pool.get("qualidade"), errors="coerce")
+    q = _num(pool, "qualidade")
     floor = min([x for x in (target.get("minimo_reserva"), target.get("minimo_titular"), best) if x is not None],
                 default=None)
     if floor is not None:                                 # só quem pode ao menos disputar posição (ou jovem acima)
-        pot = pd.to_numeric(pool.get("potencial"), errors="coerce")
-        age = pd.to_numeric(pool.get("idade"), errors="coerce")
+        pot, age = _num(pool, "potencial"), _num(pool, "idade")    # r34: coluna ausente = vazio, não escalar
         young_age = 24 if target.get("jovem_prioridade") else SI.YOUNG
         keep = (q >= floor - 1) | ((age <= young_age) & (pot >= min(young_best or floor, floor) + 2))
-        pool = pool[keep.fillna(False)]
+        pool = pool[keep.fillna(False).astype(bool)]
     pool = pool.assign(_q=pd.to_numeric(pool.get("qualidade"), errors="coerce")).sort_values(
         "_q", ascending=False, na_position="last").head(600)
     bands: Dict[str, List[Dict[str, Any]]] = {k: [] for k, _, _ in BANDS}

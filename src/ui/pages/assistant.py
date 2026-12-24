@@ -402,8 +402,9 @@ WELCOME = [
     ("🎯", "Cite o jogo na pergunta", "“Flamengo x Palmeiras 2025: quem finalizou mais?” — o jogo é localizado sozinho."),
     ("📊", "Só números conferidos", "Cada número é checado contra os dados do jogo; frase com número sem origem é cortada."),
     ("🧠", "Leitura tática", "Escolhe os números que importam para a pergunta e escreve a análise em linguagem de futebol."),
-    ("🤝", "Equipe de agentes", "Pedidos de contratação passam por 8 agentes (elenco, mercado, scout, tático, desempenho, "
-                               "fiscalizador, auditor e coordenador) — dá para ver a conversa entre eles."),
+    ("🧾", "Etapas de conferência", "Pedidos de contratação passam por 8 etapas de regras fixas, uma depois da outra "
+                                   "(elenco, mercado, scout, tático, desempenho, fiscalizador, auditor e coordenador) — "
+                                   "dá para ver o que cada uma conferiu, quanto tempo levou e quem ela barrou."),
 ]
 
 
@@ -435,7 +436,7 @@ def _db_status() -> None:
 
 def _agents_answer(question: str, followup: Optional[str], history: list) -> bool:
     """Rodada 30: pedidos de mercado/elenco e os seguimentos ("por que recomendou?", "mais barato?") são respondidos
-    pela equipe de agentes (src/intelligence/agents) com os dados do Scout. Devolve False se não entendeu o clube."""
+    pelas etapas de conferência (src/intelligence/agents) com os dados do Scout. Devolve False se não entendeu o clube."""
     from src.intelligence.agents.provider import AppProvider
     from src.intelligence.agents.team import Coordenador, followup as _follow
 
@@ -455,7 +456,7 @@ def _agents_answer(question: str, followup: Optional[str], history: list) -> boo
             history.append({"q": question, "a": txt, "match_id": int(st.session_state.get("match_id") or 0),
                             "engine": "agentes:seguimento"})
             return True
-    with st.spinner("A equipe de agentes está trabalhando (elenco → mercado → scout → tático → desempenho → "
+    with st.spinner("Conferindo o pedido em etapas (elenco → mercado → scout → tático → desempenho → "
                     "fiscalizador → auditor)..."):
         res = Coordenador().run(question, AppProvider())
     if not res["pedido"].get("clube"):
@@ -557,7 +558,7 @@ def render(current_context, match_bar) -> None:
                              "quem mais criou perigo?”") or clicked or st.session_state.pop("_ask_from_trainer", None)
     if not question:
         return
-    try:                                                 # rodada 30: contratação/elenco → equipe de agentes
+    try:                                                 # rodada 30: contratação/elenco → etapas de conferência
         from src.intelligence.agents import query as _AQ
 
         _fk = _AQ.followup_kind(question) if st.session_state.get("agents_last") else None
@@ -568,7 +569,7 @@ def render(current_context, match_bar) -> None:
                 st.rerun()
                 return
     except Exception as exc:  # noqa: BLE001 — se a equipe falhar, segue o assistente de jogo
-        st.caption(f"Equipe de agentes indisponível agora ({type(exc).__name__}); respondendo pelo assistente de jogo.")
+        st.caption(f"Etapas de conferência indisponíveis agora ({type(exc).__name__}); respondendo pelo assistente de jogo.")
     with st.spinner("Encontrando o jogo, recortando os dados e redigindo..."):
         try:
             res, loc, switched = _answer(question, current_context, use_llm)
