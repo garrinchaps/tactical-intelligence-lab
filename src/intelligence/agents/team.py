@@ -114,7 +114,7 @@ class Scout:
         for g in groups:
             r = OP.scan(provider.universe(), g, b.pedido["clube"], b.facts["financas"], provider.notes(),
                         club_aliases=b.facts.get("aliases"), age_max=b.pedido.get("idade_max"),
-                        price_max=b.pedido.get("preco_max_eur"), per_band=4 if b.facts.get("grupo") else 2)
+                        price_max=b.pedido.get("preco_max_eur"), per_band=(10 if b.pedido.get("min_caracteristicas") else 4) if b.facts.get("grupo") else 2)
             res.append(r)
             n = sum(len(v) for v in r["faixas"].values())
             b.post(self.name, "Desempenho", "resultado", f"{g['rotulo']}: {n} candidato(s) em "
@@ -158,11 +158,7 @@ class Desempenho:
         for r in b.facts.get("varredura", []):
             g = next((g for g in (b.facts.get("xray") or {}).get("grupos", []) if g["chave"] == r["chave"]),
                      b.facts.get("grupo")) or {}
-            cur = {}
-            for p in g.get("jogadores", []):
-                if p["fica"]:
-                    for d, v in (p.get("dimensoes") or {}).items():
-                        cur[d] = max(cur.get(d, 0), v)
+            cur = SI.current_profile(g.get("jogadores", []))
             for band in r["faixas"].values():
                 for c in band:
                     if dims_kind:
@@ -377,7 +373,10 @@ class Coordenador:
             lines += [f"- {k}: {'; '.join(v)}" for k, v in list(b.vetos.items())[:8]]
         lines.append("\n_Limites:_ salário, luvas e vontade do jogador não estão em nenhuma fonte aberta — a "
                      "aceitação fica **indeterminada**; valor de mercado é referência pública, não preço. Notas "
-                     "“informado por você” não foram conferidas em fonte.")
+                     "“informado por você” não foram conferidas em fonte."
+                     + (" “Melhor que os atuais” numa característica = 5+ pontos de percentil acima da MEDIANA das "
+                        "opções atuais que ficam (só onde os dois lados têm números)." if p.get("min_caracteristicas")
+                        else ""))
         return {"texto": "\n".join(lines), "pedido": p, "recomendados": recs,
                 "situacao_textos": [f"{g['rotulo']}: {g['situacao_rotulo']}" for g in x["grupos"]
                                     if g["situacao"] in ("A", "B")]}

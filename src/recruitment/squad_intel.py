@@ -200,6 +200,17 @@ def xray(roster: pd.DataFrame, universe: Optional[pd.DataFrame] = None, all_note
                        "caracteristica_ausente_pct": MISSING_TRAIT_PCT, "jovem_ate": YOUNG}}
 
 
+def current_profile(players: List[Dict[str, Any]]) -> Dict[str, float]:
+    """Perfil das OPÇÕES ATUAIS que ficam: a MEDIANA de cada característica entre quem tem números (regra declarada:
+    "melhor que as opções atuais" = acima do atleta típico da posição, não acima do melhor número de cada um)."""
+    vals: Dict[str, List[float]] = {}
+    for p in players:
+        if p.get("fica"):
+            for d, v in (p.get("dimensoes") or {}).items():
+                vals.setdefault(d, []).append(float(v))
+    return {d: float(np.median(v)) for d, v in vals.items() if v}
+
+
 def classify(key: str, label: str, players: List[Dict], improvised: List[Dict], ref_q: Optional[float],
              key_dims: List[str]) -> Dict[str, Any]:
     """Situação A/B/C/D da posição + alvo (o que o reforço precisa ser) + porquês."""

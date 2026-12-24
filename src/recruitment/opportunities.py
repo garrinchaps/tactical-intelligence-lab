@@ -128,10 +128,7 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
     best = group.get("melhor")
     staying = [p for p in group["jogadores"] if p["fica"]]
     young_best = max((p["potencial"] for p in staying if p["jovem"] and p["potencial"] is not None), default=None)
-    current_dims = {}
-    for p in staying:
-        for d, v in (p.get("dimensoes") or {}).items():
-            current_dims[d] = max(current_dims.get(d, 0), v)
+    current_dims = SI.current_profile(group["jogadores"])
     refs = refs if refs is not None else R.reference(universe)
     cap = finance.get("teto_eur")
     typical = finance.get("tipica_eur")

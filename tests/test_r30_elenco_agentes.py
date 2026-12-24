@@ -361,3 +361,12 @@ def test_clube_brasileiro_nao_recebe_europeu_de_liga_de_elite():
     assert "Europeu Elite" not in names
     assert any(o["nome"] == "Europeu Elite" and "realidade do mercado" in o["motivo"] for o in r["fora"])
     assert "Uruguaio Daqui" in names
+
+
+def test_melhor_que_os_atuais_e_contra_a_mediana_das_opcoes():
+    players = [{"fica": True, "dimensoes": {"desarme": 90, "aereo": 40}},
+               {"fica": True, "dimensoes": {"desarme": 50, "aereo": 60}},
+               {"fica": True, "dimensoes": {"desarme": 30}},
+               {"fica": False, "dimensoes": {"desarme": 99, "aereo": 99}}]          # quem sai não conta
+    prof = SI.current_profile(players)
+    assert prof == {"desarme": 50.0, "aereo": 50.0}
