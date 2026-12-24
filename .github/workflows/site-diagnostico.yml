@@ -30,6 +30,10 @@ on:
         description: "Gera o arquivo público da vitrine (só contagens + fontes abertas) como artefato (sim/nao)"
         default: "nao"
         type: string
+      raio_x:
+        description: "Raio-X do elenco + equipe de agentes em clubes reais (sim/nao; resumo só com contagens, detalhe em artefato de 1 dia)"
+        default: "nao"
+        type: string
 
 permissions:
   contents: read
@@ -87,6 +91,18 @@ jobs:
           name: vitrine_publica
           path: app/vitrine_publica.json
           retention-days: 7
+      - name: Raio-X do elenco e equipe de agentes (rodada 30)
+        if: inputs.raio_x == 'sim'
+        working-directory: app
+        timeout-minutes: 30
+        run: python ../tool/scripts/raio_x_clubes.py
+      - name: Guardar o detalhe do raio-X
+        if: inputs.raio_x == 'sim'
+        uses: actions/upload-artifact@v4
+        with:
+          name: raio_x
+          path: app/raio_x.md
+          retention-days: 1
       - name: Memória de cada passo da preparação
         if: inputs.passos == 'sim'
         working-directory: app

@@ -1,0 +1,126 @@
+"""Entende pedidos de MERCADO/ELENCO em português e vira uma busca estruturada (sem modelo de linguagem).
+
+Ex.: "Encontre três zagueiros para o Cruzeiro, com até 24 anos, que sejam melhores que as opções atuais em pelo menos
+duas características defensivas, custem até 5 milhões de euros e tenham possibilidade realista de negociação" →
+{clube: Cruzeiro, posicao: CB, quantidade: 3, idade_max: 24, preco_max_eur: 5e6, min_caracteristicas: 2,
+ tipo_caracteristica: defensiva, realista: True}.
+Perguntas de seguimento ("por que você recomendou o X?", "quem seria a alternativa mais barata?", "ele melhoraria o
+time titular?", "qual dado comprova?", "e se não contratar?") usam o último resultado da conversa.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Any, Dict, Iterable, Optional
+
+NUM = {"um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "sete": 7, "oito": 8,
+       "nove": 9, "dez": 10}
+POSITIONS = [  # (padrão, chave do raio-X)
+    (r"goleir", "GK"), (r"lateral(?:es)?[ -]direit|lateral(?:es)? pela direita|ala direit", "RB"),
+    (r"lateral(?:es)?[ -]esquerd|lateral(?:es)? pela esquerda|ala esquerd", "LB"),
+    (r"zagueir|defensor(?:es)? centr|beque", "CB"), (r"volante|primeiro homem|cabeca de area", "DM"),
+    (r"meia[ -]?central|meio[ -]campo|meio campista|meio-campista|segundo volante", "CM"),
+    (r"meia[ -]?ofensiv|meia armador|armador|camisa 10|meia de criacao", "AM"),
+    (r"ponta[ -]direit|extremo direit|ponta pela direita", "RW"),
+    (r"ponta[ -]esquerd|extremo esquerd|ponta pela esquerda", "LW"),
+    (r"centroavante|camisa 9|atacante|centro avante|homem de area", "ST"), (r"\bponta", "LW"),
+    (r"\blateral", "RB"),
+]
+TRIGGERS = r"(contrat|reforc|precisa de|precisam de|sugir|sugest|indiqu|encontre|ache |procure|alvo|mercado|janela|" \
+           r"raio[ -]?x|elenco do|elenco de|carencia|necessidade|quem comprar|quem trazer|trazer um|trazer uma)"
+FOLLOW = {
+    "porque": r"(por que|porque) (voce )?(recomend|sugeri|indic|escolh)|qual (dado|numero) (comprova|mostra|prova)",
+    "barato": r"(alternativa|opcao) mais barat|mais barato|mais em conta",
+    "titular": r"(melhoraria|melhora) (o )?time titular|seria titular|vira titular|entraria no time",
+    "sem": r"(se|caso) (ele )?nao (for )?contratad|impacto (de|caso) nao contrat|e se nao contrat",
+}
+
+
+def fold(s: Any) -> str:
+    s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def is_recruitment(q: str) -> bool:
+    f = fold(q)
+    if not re.search(TRIGGERS, f):
+        return False
+    return any(re.search(p, f) for p, _ in POSITIONS) or bool(re.search(r"elenco|raio|carencia|necessidade|janela|"
+                                                                       r"reforco|contrat", f))
+
+
+def followup_kind(q: str) -> Optional[str]:
+    f = fold(q)
+    for k, p in FOLLOW.items():
+        if re.search(p, f):
+            return k
+    return None
+
+
+def _amount(f: str) -> Optional[float]:
+    m = re.search(r"ate\s*(?:€|eur|euros?)?\s*(\d+(?:[.,]\d+)?)\s*(mi|milh|m\b|mil\b)", f)
+    if not m:
+        m = re.search(r"(\d+(?:[.,]\d+)?)\s*(mi|milh)\w*\s*(?:de )?(?:euros?|€)", f)
+        if not m or not re.search(r"(ate|maximo|no maximo|custem|custar|custe|teto)", f):
+            return None
+    v = float(m.group(1).replace(",", "."))
+    unit = m.group(2)
+    return v * 1e3 if unit.startswith("mil") and not unit.startswith("milh") else v * 1e6
+
+
+def parse(q: str, clubs: Iterable[str] = ()) -> Dict[str, Any]:
+    f = fold(q)
+    out: Dict[str, Any] = {"texto": q, "clube": None, "posicao": None, "quantidade": None, "idade_max": None,
+                           "idade_min": None, "preco_max_eur": None, "min_caracteristicas": None,
+                           "tipo_caracteristica": None, "realista": bool(re.search(r"realist|viavel|possivel", f)),
+                           "potencial": bool(re.search(r"potencial|evolu|promessa|jovem|joven", f)),
+                           "gratis": bool(re.search(r"de graca|gratis|fim de contrato|sem custo|livre", f)),
+                           "modo": "posicao"}
+    for p, key in POSITIONS:
+        if re.search(p, f):
+            out["posicao"] = key
+            break
+    if out["posicao"] is None:
+        out["modo"] = "elenco"
+    m = re.search(r"\b(\d{1,2}|" + "|".join(NUM) + r")\s+(?:bons?\s+|novos?\s+)?(goleir|zagueir|lateral|volante|meia|"
+                  r"ponta|atacante|centroavante|jogador|nome|opc|reforc|alvo)", f)
+    if m:
+        w = m.group(1)
+        out["quantidade"] = int(w) if w.isdigit() else NUM.get(w)
+    m = re.search(r"(?:ate|no maximo|maximo de|menos de)\s*(\d{2})\s*anos", f) or re.search(r"sub[ -]?(\d{2})", f)
+    if m:
+        out["idade_max"] = float(m.group(1)) - (1 if "menos de" in m.group(0) else 0)
+    m = re.search(r"(?:mais de|acima de|pelo menos)\s*(\d{2})\s*anos", f)
+    if m:
+        out["idade_min"] = float(m.group(1))
+    out["preco_max_eur"] = _amount(f)
+    m = re.search(r"(?:pelo menos|ao menos|no minimo)\s*(\d|" + "|".join(NUM) + r")\s*caracteristic", f)
+    if m:
+        w = m.group(1)
+        out["min_caracteristicas"] = int(w) if w.isdigit() else NUM.get(w)
+    if re.search(r"caracteristicas? defensiv|defensivamente|mais defensiv", f):
+        out["tipo_caracteristica"] = "defensiva"
+    elif re.search(r"caracteristicas? ofensiv|mais ofensiv", f):
+        out["tipo_caracteristica"] = "ofensiva"
+    out["clube"] = find_club(q, clubs)
+    return out
+
+
+def find_club(q: str, clubs: Iterable[str]) -> Optional[str]:
+    """Clube citado: o nome mais longo da lista que aparece inteiro na pergunta (sem acento)."""
+    f = " " + fold(q) + " "
+    try:
+        from src.data_lake.ids import team_core
+    except Exception:                                    # pragma: no cover
+        team_core = fold
+    best, best_len = None, 0
+    for c in clubs:
+        for fc in {fold(c), fold(team_core(str(c)))}:
+            if len(fc) >= 3 and len(fc) > best_len and re.search(r"[^a-z0-9]" + re.escape(fc) + r"[^a-z0-9]", f):
+                best, best_len = c, len(fc)
+    return best
+
+
+DEFENSIVE = ["desarme", "leitura", "protecao", "contencao"]
+OFFENSIVE = ["finalizacao", "criacao", "drible", "progressao", "presenca", "cruzamento"]

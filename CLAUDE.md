@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.505 testes verdes na rodada 29, ramo `claude/r29-integracao`; React: `npm test` em apps/web, 42 testes).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.521 testes verdes na rodada 30, ramo `claude/gifted-knuth-q93cbz`; React: `npm test` em apps/web, 42 testes).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1836,6 +1836,28 @@ especialistas em worktrees + auditor adversarial + integração; PR #50 juntado 
   TIL_MODEL_VALIDATION, TIL_DATA_SOURCE_REGISTRY, TIL_AUTONOMY_AND_MONITORING, TIL_SECURITY_AND_PRIVACY,
   TIL_COMMERCIAL_STRATEGY; relatórios em docs/r29/.
 - Do dono: ligar a vitrine (Secrets `TIL_VITRINE="1"`) e tornar o app público no share.streamlit.io.
+
+Rodada 30 (24/12/2026, 1.521 testes verdes, prova fixa 232/232) — menu de volta e elenco que conhece o clube
+(relatório em docs/TIL_SQUAD_INTELLIGENCE.md):
+- ✅ Menu do topo simples de novo: Escalação · Scout · Chat · Buscar · Comparar (`app.MENU_ORDER/MENU_LABELS`; o menu
+  "por produtos" da rodada 29 saiu do topo; `src/ui/products.py` fica para a vitrine).
+- ✅ Raio-X do elenco (`src/recruitment/squad_intel.py`, Scout › 🩻 Raio-X e reforços, aba padrão): situação A estrutural /
+  B melhoria / C oportunidade / D sem necessidade por posição, com papéis (titular, reserva, 3ª opção, jovem), quem pode
+  sair, contrato, queda nos jogos grandes (evaluations.parquet), característica-chave ausente e o que o reforço precisa ser.
+- ✅ Registro de mercado com status (`src/recruitment/market_intel.py`, tabela `til_market_notes`, aba 📰 Mercado e
+  contratos): oficial/confirmado/cadastro/observado/reportado/informado/rumor, histórico, finanças do clube (restrita/
+  normal/forte). Notas da conversa entram como "informado por você" (Corinthians, Palmeiras, Fagner, William, Kauã
+  Moraes, Jonathan Jesus, Vitinho, Arana, Joaquim, Dodô) — não conferidas em fonte, editáveis.
+- ✅ Reforços por faixa (`src/recruitment/opportunities.py`): sem custo / barato / jovem / pronto / acima da verba; nunca pior
+  que o atual (salvo jovem de potencial), característica "melhor" só com números dos dois lados, rival direto e ídolo de
+  rival fora com o motivo, "já jogou no clube" marcado.
+- ✅ Equipe de agentes (`src/intelligence/agents/`): Coordenador, Elenco, Mercado, Scout, Tático, Desempenho, Fiscalizador,
+  Auditor num quadro de mensagens com evidência, vetos e divergências visíveis, impressão digital e registro em
+  data/learning/agent_traces.jsonl; no Chat ("que lateral o Cruzeiro deveria contratar?", "por que?", "mais barato?") e
+  na aba Raio-X. Validação na base real: `site-diagnostico.yml` com `raio_x=sim` (`scripts/raio_x_clubes.py`).
+- ✅ Relatório do olheiro (`src/scout/player_report.py`, página do jogador): liga, nacionalidade+idade, mundo e evolução;
+  rótulo só com prova (P90 liga/país, P75 mundo, "elite mundial" só P95 em liga de nível ≥ 0,70).
+- Limites: sem fonte aberta de transferências em tempo real, salário ou vontade do atleta; "Calma Moraes" lido como Kauã Moraes.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

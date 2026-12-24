@@ -1,0 +1,104 @@
+"""Rodada 30 — raio-X do elenco e equipe de agentes na base REAL (GitHub Actions, `site-diagnostico.yml raio_x=sim`).
+
+    cd app && python ../tool/scripts/raio_x_clubes.py
+
+Casos reais de níveis diferentes (Brasil A/B, Europa). No resumo PÚBLICO do GitHub Actions só vão contagens (situações
+A/B/C/D, quantos nomes, quantos barrados, tempo). O detalhe (nomes, nossa qualidade, faixa e porquê — sem valores de
+mercado nem datas de contrato do cadastro) vai para `raio_x.md`, guardado como artefato de 1 dia.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+CLUBS = [s.strip() for s in os.environ.get("TIL_RAIOX_CLUBES", "Cruzeiro,Corinthians,Palmeiras,Flamengo,Barcelona,"
+                                                                  "Botafogo,Fortaleza,Vila Nova").split(",") if s.strip()]
+QUESTIONS = ["Que lateral direito o {c} deveria contratar?",
+             "Encontre três zagueiros para o {c}, com até 24 anos, melhores que as opções atuais em pelo menos duas "
+             "características defensivas, até 5 milhões de euros, possibilidade realista"]
+
+
+def _base() -> str:
+    used = "site (reduzida)"
+    try:
+        from src.tools import site_pacote as SP
+
+        if (os.getenv("HF_TOKEN") or "").strip():
+            man = SP.fetch(dest_dir=SP.OUT_DIR, with_artifacts=True)
+            db = SP.OUT_DIR / "nucleo.db"
+            if db.exists():
+                os.environ["TACTICAL_DB_PATH"] = str(db.resolve())
+                used = "cheia" if SP.WORK_GZ in (man.get("arquivos") or {}) else "site (reduzida)"
+    except BaseException as e:                         # nunca imprime credencial: só o tipo do erro
+        print(f"Base cheia indisponível ({type(e).__name__}); usando a do site.")
+    if "TACTICAL_DB_PATH" not in os.environ:
+        from src.tools import baixar_nucleo as B
+
+        B.ensure_site()
+    return used
+
+
+def _strip(text: str) -> str:
+    """Tira do detalhe o que é dado de terceiros (valor de mercado, datas de contrato do cadastro)."""
+    import re
+
+    text = re.sub(r"valor de mercado € [\d.,]+ mi[^;\n)]*", "valor de mercado (omitido)", text)
+    text = re.sub(r"€ [\d.,]+ mi", "€ (omitido)", text)
+    return re.sub(r"contrato até \d{2}/\d{4}", "contrato (data omitida)", text)
+
+
+def main() -> int:
+    logging.disable(logging.WARNING)
+    used = _base()
+    from src.intelligence.agents.provider import AppProvider
+    from src.intelligence.agents.team import Coordenador
+
+    prov = AppProvider()
+    t0 = time.time()
+    u = prov.universe()
+    print(f"Base: {used} · mercado do Scout: {len(u)} jogadores · {time.time() - t0:.1f} s")
+    clubs = prov.clubs()
+    summary = [f"### Raio-X na base real ({used}) — mercado {len(u)} jogadores", "",
+               "| Clube (pedido) | Clube achado | A | B | C | D | nomes | barrados | s |", "|---|---|---|---|---|---|---|---|---|"]
+    detail = []
+    for c in CLUBS:
+        from src.intelligence.agents import query as Q
+
+        found = Q.find_club(f"o {c} ", clubs)
+        for qi, q in enumerate(QUESTIONS):
+            t1 = time.time()
+            try:
+                res = Coordenador().run(q.format(c=c), prov)
+            except Exception as exc:                    # noqa: BLE001
+                summary.append(f"| {c} | erro {type(exc).__name__} | | | | | | | |")
+                continue
+            dt = time.time() - t1
+            b = res.get("board")
+            x = (b.facts.get("xray") if b is not None else None) or {}
+            cnt = {k: sum(1 for g in x.get("grupos", []) if g["situacao"] == k) for k in "ABCD"}
+            summary.append(f"| {c}{' (zagueiros)' if qi else ''} | {found or '—'} | {cnt['A']} | {cnt['B']} | "
+                           f"{cnt['C']} | {cnt['D']} | {len(res.get('recomendados') or [])} | "
+                           f"{len(b.vetos) if b is not None else 0} | {dt:.1f} |")
+            detail.append(f"\n\n---\n## {c} — {q.format(c=c)}\n\n" + _strip(res.get("texto") or ""))
+            if qi == 0 and x.get("grupos"):
+                detail.append("\n\n**Raio-X completo:**\n" + "\n".join(
+                    f"- {g['rotulo']}: {g['situacao_rotulo']} — titular {g.get('titular') or '—'}; ficam {g['ficam']}, "
+                    f"prontos {g['prontos']}, jovens {g['jovens']}, saem {g['saem']}; " + "; ".join(g['porques'][:2])
+                    for g in x["grupos"]))
+    text = "\n".join(summary)
+    print(text)
+    Path("raio_x.md").write_text("# Raio-X na base real\n\n" + text + "".join(detail), encoding="utf-8")
+    sp = os.environ.get("GITHUB_STEP_SUMMARY")
+    if sp:
+        with open(sp, "a", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

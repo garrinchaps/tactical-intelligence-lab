@@ -1524,7 +1524,9 @@ def render(_ctx=None):
 
     # rodada 13: abas com estado (key) — "Adicionar ao plano" não joga mais o usuário de volta para a 1ª aba, e a
     # barra do plano mostra na hora quem já entrou, com atalho para o Planejamento
-    tab_names = ["Top 5 sugeridos", "🎯 Recrutamento", "Diagnóstico", "Busca manual", "Joias U23", "Planejamento"]
+    # rodada 30: o Scout abre no RAIO-X do elenco (o que o clube realmente precisa) e ganha a aba de mercado/contratos
+    tab_names = ["🩻 Raio-X e reforços", "Top 5 sugeridos", "🎯 Recrutamento", "Diagnóstico", "Busca manual",
+                 "Joias U23", "Planejamento", "📰 Mercado e contratos"]
     plan_now = st.session_state.get(plan_key) or []
     if plan_now:
         pa, pb = st.columns([5, 1.3])
@@ -1533,9 +1535,30 @@ def render(_ctx=None):
                     + html.escape(", ".join(str(p.get("nome")) for p in plan_now)) + '</div>', unsafe_allow_html=True)
         pb.button("Ver planejamento →", key="scout_go_plan", width="stretch",
                   on_click=lambda: st.session_state.__setitem__("scout_tabs", "Planejamento"))
-    tabs = st.tabs(tab_names, key="scout_tabs", default="Top 5 sugeridos", on_change="rerun")
+    tabs = st.tabs(tab_names, key="scout_tabs", default="🩻 Raio-X e reforços", on_change="rerun")
     with tabs[0]:
-        if tabs[0].open is not False:          # rodada 21: só a aba aberta é montada
+        if tabs[0].open is not False:          # rodada 30: raio-X + reforços conferidos pela equipe de agentes
+            from src.ui.pages import squad_xray_view as XV
+
+            try:
+                XV.render(team, pool, roster, aliases, E.roles_used(service.db, aliases),
+                          {**financial, "liga": competition}, service.db)
+            except Exception as exc:  # noqa: BLE001 — a aba não derruba o Scout
+                from src.ui.components import error_state
+
+                error_state("Raio-X do elenco", exc)
+    with tabs[7]:
+        if tabs[7].open is not False:
+            from src.ui.pages import squad_xray_view as XV
+
+            try:
+                XV.market_tab(team, roster, service.db, transfers)
+            except Exception as exc:  # noqa: BLE001
+                from src.ui.components import error_state
+
+                error_state("Mercado e contratos", exc)
+    with tabs[1]:
+        if tabs[1].open is not False:          # rodada 21: só a aba aberta é montada
             ranked = _compute_ranked()
             st.markdown("#### Sugestões por perfil")
             if feedback.get("amostra"):
@@ -1650,8 +1673,8 @@ def render(_ctx=None):
                     _player_card(row.to_dict(), roster, team, int(idx)+100, plan_key, rejected_key)
                 if filt3.empty:
                     st.info("Nenhum atleta atende aos filtros atuais. Amplie a faixa ou use a busca manual.")
-    with tabs[1]:
-        if tabs[1].open is not False:          # rodada 29: motor de contratações (parte da necessidade do clube)
+    with tabs[2]:
+        if tabs[2].open is not False:          # rodada 29: motor de contratações (parte da necessidade do clube)
             from src.ui.pages import recruitment_view as RV
 
             try:
@@ -1662,8 +1685,8 @@ def render(_ctx=None):
                 from src.ui.components import error_state
 
                 error_state("Recrutamento", exc)
-    with tabs[2]:
-        if tabs[2].open is not False:          # rodada 21: só a aba aberta é montada
+    with tabs[3]:
+        if tabs[3].open is not False:          # rodada 21: só a aba aberta é montada
             quality = squad_quality(roster)
             age = pd.to_numeric(roster.get("idade"), errors="coerce").mean() if not roster.empty else np.nan
             k = st.columns(5)
@@ -1757,8 +1780,8 @@ def render(_ctx=None):
                 st.caption(financial["natureza"] + f" · {financial.get('transferencias_pagas_amostra',0)} taxas pagas na amostra.")
             else:
                 st.info("Não há histórico financeiro suficiente para estimar capacidade de investimento.")
-    with tabs[3]:
-        if tabs[3].open is not False:          # rodada 21: só a aba aberta é montada
+    with tabs[4]:
+        if tabs[4].open is not False:          # rodada 21: só a aba aberta é montada
             st.markdown("#### Filtros de jogador")
             if pool.empty:
                 empty_state("Universo de jogadores indisponível", "Sincronize o catálogo Transfermarkt.", "👥")
@@ -1904,8 +1927,8 @@ def render(_ctx=None):
                             pass
                         st.rerun()
 
-    with tabs[4]:
-        if tabs[4].open is not False:          # rodada 21: só a aba aberta é montada
+    with tabs[5]:
+        if tabs[5].open is not False:          # rodada 21: só a aba aberta é montada
             st.markdown("#### Joias subvalorizadas e potencial")
             # rodada 11: só jovens que ESTE clube consegue contratar (preço dentro do alcance, nacionalidade viável e clube
             # de origem de porte igual ou menor). Craques de elite (Yamal, Karl…) não são "joia subvalorizada" para o Cruzeiro.
@@ -1964,8 +1987,8 @@ def render(_ctx=None):
                     p["compatibilidade"]=E.tactical_compatibility(p,diagnosis.get("estilo") or {})
                     p["sinergia"]=E.chemistry(p,roster)
                     _add_player(p,plan_key); st.rerun()
-    with tabs[5]:
-        if tabs[5].open is not False:          # rodada 21: só a aba aberta é montada
+    with tabs[6]:
+        if tabs[6].open is not False:          # rodada 21: só a aba aberta é montada
             st.markdown("#### Janela de transferências")
             if not roster.empty:
                 st.caption("Marque quem fica, sai ou deve ser emprestado — por setor. Vendas usam deságio estimado.")

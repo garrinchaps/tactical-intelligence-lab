@@ -145,6 +145,7 @@ def overview(row: Dict[str, Any], key: str, form: Optional[pd.DataFrame] = None)
     header(row)
     overall_breakdown(row)
     roles_panel(row)
+    scout_report_panel(row)
     fam = str(row.get("_fam") or "")
     a, b = st.columns([1.6, 1])
     with a:
@@ -212,3 +213,50 @@ def squad_compare(row: Dict[str, Any], roster: pd.DataFrame, key: str) -> None:
     fm.panel(f"Comparação do elenco · {row.get('papel_alvo_label') or role}", fm.CYAN, "estrelas contra o titular típico do elenco")
     st.markdown(f'<table class="fm-facts"><thead><tr><th>#</th><th>Jogador</th><th>Capacidade</th><th>Potencial</th></tr></thead>'
                 f'<tbody>{rows}</tbody></table>', unsafe_allow_html=True)
+
+
+def scout_report_panel(row: Dict[str, Any]) -> None:
+    """Rodada 30 — relatório do olheiro: liga, nacionalidade+idade, mundo e a própria evolução; rótulo só com prova."""
+    try:
+        from src.scout import player_report as PR
+        from src.scout import snapshot as S
+
+        u = S.cached_universe()
+        if u is None or u.empty:
+            return
+        rep = PR.report(row, u)
+    except Exception:                                    # noqa: BLE001 — painel opcional
+        return
+    if not rep.get("ok"):
+        return
+    with st.expander("🔎 Relatório do olheiro — comparado com a liga, o país/idade e o mundo", expanded=False):
+        top = [f"**Nível hoje:** {rep['qualidade']:.0f}" if rep.get("qualidade") is not None else "**Nível hoje:** sem nota"]
+        if rep.get("projecao"):
+            top.append(f"**Projeção:** {rep['projecao']}")
+        ev = rep.get("evolucao") or {}
+        top.append(f"**Evolução:** {ev.get('texto')}")
+        st.markdown(" · ".join(top))
+        if rep["rotulos"]:
+            st.markdown("**O que os números provam**")
+            for c in rep["rotulos"][:8]:
+                st.markdown(f"- {c['texto']}")
+        else:
+            st.caption("Nenhuma característica chega aos cortes declarados (P90 na liga/país, P75 no mundo) — "
+                       "nenhum rótulo é dado sem prova.")
+        c1, c2 = st.columns(2)
+        with c1:
+            fm.icon_list([("▲", f"{f['rotulo']} — P{f['pct']:.0f} no mundo") for f in rep["fortes"][:5]], "pro",
+                         "Pontos fortes (≥ P80)")
+        with c2:
+            fm.icon_list([("▼", f"{f['rotulo']} — P{f['pct']:.0f} no mundo") for f in rep["fracos"][:5]], "con",
+                         "Pontos fracos (≤ P25)")
+        if rep["funcoes"]:
+            st.markdown("**Identidade (funções em que mais rende):** " + " · ".join(
+                f"{f['nome']} ({f['encaixe']:.0f})" + ("" if f["natural"] else " — fora da posição de origem")
+                for f in rep["funcoes"] if f.get("encaixe") is not None))
+        u = rep["universos"]
+        st.caption(f"Comparáveis: mundo {u['mundo']['n']} · liga ({u['liga']['nome'] or '—'}) {u['liga']['n']} · "
+                   f"{u['nacional']['nome'] or 'nacionalidade —'} da mesma idade {u['nacional']['n']}.")
+        for g in rep["lacunas"] + rep["riscos"]:
+            st.caption(f"⚠️ {g}")
+        st.caption(f"Não observável com dados abertos: {rep['nao_observavel']}.")

@@ -9,7 +9,7 @@ Cada resposta passa pelo guard de números; o modelo de perigo campeão é usado
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Optional, Any
 
 import streamlit as st
 
@@ -24,6 +24,9 @@ EXAMPLES = [
     "Quem mais criou perigo nesta partida?",
     "Como anular o principal criador do adversário?",
     "Como foi a transição defensiva depois do minuto 60?",
+    "Que lateral-direito o Cruzeiro deveria contratar?",
+    "Três zagueiros para o Cruzeiro, até 24 anos, até 5 milhões de euros, melhores em duas características defensivas",
+    "Raio-X do elenco do Corinthians: o que falta para a próxima janela?",
 ]
 
 
@@ -399,6 +402,8 @@ WELCOME = [
     ("🎯", "Cite o jogo na pergunta", "“Flamengo x Palmeiras 2025: quem finalizou mais?” — o jogo é localizado sozinho."),
     ("📊", "Só números conferidos", "Cada número é checado contra os dados do jogo; frase com número sem origem é cortada."),
     ("🧠", "Leitura tática", "Escolhe os números que importam para a pergunta e escreve a análise em linguagem de futebol."),
+    ("🤝", "Equipe de agentes", "Pedidos de contratação passam por 8 agentes (elenco, mercado, scout, tático, desempenho, "
+                               "fiscalizador, auditor e coordenador) — dá para ver a conversa entre eles."),
 ]
 
 
@@ -426,6 +431,30 @@ def _db_status() -> None:
                     for v, l in kpis)
     st.markdown(f'<div class="fm-card fm-card-blue" style="display:flex;gap:1rem;flex-wrap:wrap">{cells}</div>',
                 unsafe_allow_html=True)
+
+
+def _agents_answer(question: str, followup: Optional[str], history: list) -> bool:
+    """Rodada 30: pedidos de mercado/elenco e os seguimentos ("por que recomendou?", "mais barato?") são respondidos
+    pela equipe de agentes (src/intelligence/agents) com os dados do Scout. Devolve False se não entendeu o clube."""
+    from src.intelligence.agents.provider import AppProvider
+    from src.intelligence.agents.team import Coordenador, followup as _follow
+
+    last = st.session_state.get("agents_last")
+    if followup and last:
+        txt = _follow(followup, question, last)
+        if txt:
+            history.append({"q": question, "a": txt, "match_id": int(st.session_state.get("match_id") or 0),
+                            "engine": "agentes:seguimento"})
+            return True
+    with st.spinner("A equipe de agentes está trabalhando (elenco → mercado → scout → tático → desempenho → "
+                    "fiscalizador → auditor)..."):
+        res = Coordenador().run(question, AppProvider())
+    if not res["pedido"].get("clube"):
+        return False
+    st.session_state["agents_last"] = {k: v for k, v in res.items() if k != "board"}
+    history.append({"q": question, "a": res["texto"], "match_id": int(st.session_state.get("match_id") or 0),
+                    "engine": "agentes", "agents": {"trace": res.get("trace"), "impressao": res.get("impressao")}})
+    return True
 
 
 def render(current_context, match_bar) -> None:
@@ -472,7 +501,7 @@ def render(current_context, match_bar) -> None:
     reviewed = feedback_ids()
     clicked = None
     if not history:
-        w = st.columns(3)
+        w = st.columns(len(WELCOME))
         for col, (ic, t, d) in zip(w, WELCOME):
             col.markdown(f'<div class="til-card fm-card"><div class="h">{ic} {t}</div><div style="color:#94A3B8;font-size:.88rem">{d}</div></div>',
                          unsafe_allow_html=True)
@@ -505,6 +534,10 @@ def render(current_context, match_bar) -> None:
                     st.markdown(h["gerado"])
                     st.caption("Escrito palavra por palavra pela nossa rede, sobre os temas desta resposta. Ela não gera "
                                "números nem nomes e NÃO é análise conferida: os fatos são os da resposta acima.")
+            if h.get("agents"):
+                from src.ui.pages.squad_xray_view import trace_view
+
+                trace_view(h["agents"])
             learning_id = h.get("learning_id")
             if h.get("brain") and _ai:
                 _intent_box(hi, h["brain"], str(h.get("q") or h.get("question") or ""))
@@ -515,6 +548,16 @@ def render(current_context, match_bar) -> None:
                              "quem mais criou perigo?”") or clicked or st.session_state.pop("_ask_from_trainer", None)
     if not question:
         return
+    try:                                                 # rodada 30: contratação/elenco → equipe de agentes
+        from src.intelligence.agents import query as _AQ
+
+        _fk = _AQ.followup_kind(question) if st.session_state.get("agents_last") else None
+        if _fk or _AQ.is_recruitment(question):
+            if _agents_answer(question, _fk, history):
+                st.rerun()
+                return
+    except Exception as exc:  # noqa: BLE001 — se a equipe falhar, segue o assistente de jogo
+        st.caption(f"Equipe de agentes indisponível agora ({type(exc).__name__}); respondendo pelo assistente de jogo.")
     with st.spinner("Encontrando o jogo, recortando os dados e redigindo..."):
         try:
             res, loc, switched = _answer(question, current_context, use_llm)
