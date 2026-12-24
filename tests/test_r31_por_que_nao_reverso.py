@@ -213,3 +213,18 @@ def test_idolo_do_rival_vem_antes_da_posicao():
     e = OP.explain(u, "arana", _group(x, "RB"), "Cruzeiro", MI.club_finance("Cruzeiro", {}, []), MI.SEED_NOTES,
                    today=TODAY)
     assert e["status"] == "barrado" and ("rival" in e["texto"].lower())
+
+
+def test_por_que_nao_usa_as_notas_da_equipe(tmp_path, monkeypatch):
+    u = _market()
+    cb = u.index[u["papel"] == "CB"]
+    lb = u.index[u["papel"] == "LB"]
+    u.loc[cb[0], ["nome", "clube"]] = ["Arana", "Eibar"]
+    u.loc[cb[1], ["nome", "clube"]] = ["Arana", "Sporting Gijón"]
+    u.loc[lb[0], ["nome", "clube"]] = ["Guilherme Arana", "Atlético-MG"]
+    roster = [{"nome": "William", "pid": "wi", "papel": "RB", "idade": 30.0, "qualidade": 64.0, "potencial": 64.0,
+               "minutos_12m": 2400.0}]
+    last, pr = _run(tmp_path, monkeypatch, u, roster)
+    assert last["notas"]                                    # as notas "informado por você" vão junto da conversa
+    t = why_not("e o Arana?", last, pr.universe())
+    assert t.startswith("⛔") and "Guilherme Arana" in t and "rival" in t.lower()

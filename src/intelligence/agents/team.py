@@ -304,6 +304,10 @@ class Coordenador:
             if agent.name == "Elenco" and not (b.facts.get("xray") or {}).get("grupos"):
                 break
         out = self.compose(b)
+        try:
+            out["notas"] = list(provider.notes() or [])       # o "por que não?" usa as MESMAS notas da equipe
+        except Exception:                                # noqa: BLE001
+            out["notas"] = []
         b.post(self.name, "usuário", "conclusao", f"{len(out['recomendados'])} recomendação(ões)")
         out["impressao"] = save_trace(b)
         out["trace"] = b.trace()
@@ -395,7 +399,22 @@ class Coordenador:
                                     if g["situacao"] in ("A", "B")]}
 
 
-def why_not(question: str, last: Dict[str, Any], universe=None) -> str:
+def _notes(rows=None) -> List[Dict[str, Any]]:
+    """Notas de mercado como a equipe de agentes vê (o provedor do app semeia as "informado por você" no banco)."""
+    from src.recruitment import market_intel as MI
+
+    if rows is not None:
+        return MI.notes(rows=rows) if rows and "status_rotulo" not in rows[0] else list(rows)
+    try:
+        from src.intelligence.agents.provider import AppProvider
+
+        return AppProvider().notes()
+    except Exception:                                    # noqa: BLE001 — sem banco: as notas semente
+        return MI.notes(rows=[{"id": i, "substituida_por": None, "status": "informado", "fonte": "semente", **r}
+                              for i, r in enumerate(MI.SEED_NOTES)])
+
+
+def why_not(question: str, last: Dict[str, Any], universe=None, notes_rows=None) -> str:
     """"Por que não o X?" — a mesma régua da varredura aplicada ao nome citado, posição por posição do pedido."""
     name = Q.display_name(Q.named_player(question))
     if not name:
@@ -407,6 +426,8 @@ def why_not(question: str, last: Dict[str, Any], universe=None) -> str:
     p = last.get("pedido") or {}
     club = p.get("clube")
     groups = [g for g in (last.get("grupos_alvo") or []) if g]
+    if notes_rows is None and last.get("notas") is not None:
+        notes_rows = last["notas"]
     if not club or not groups:
         return ""
     if "clube" in universe and Q.fold(name) in {Q.fold(str(c)) for c in universe["clube"].dropna().unique()}:
@@ -419,10 +440,7 @@ def why_not(question: str, last: Dict[str, Any], universe=None) -> str:
         return f"**{name}** foi barrado pelo Fiscalizador/Auditor: " + "; ".join(veto)
     from src.recruitment import market_intel as MI
 
-    try:
-        notes = MI.notes(None)
-    except Exception:                                    # noqa: BLE001
-        notes = []
+    notes = _notes(notes_rows)
     answers = []
     for g in groups:
         e = OP.explain(universe, name, g, club, last.get("financas") or {}, notes,
@@ -454,7 +472,7 @@ def why_not(question: str, last: Dict[str, Any], universe=None) -> str:
     return txt + "\n\n_Mesma régua da lista: nada recalculado à parte._"
 
 
-def reverse_answer(question: str, universe=None) -> str:
+def reverse_answer(question: str, universe=None, notes_rows=None) -> str:
     """"Onde o X encaixaria?" — scout reverso (src/recruitment/reverse.py)."""
     from src.recruitment import reverse as RV
     from src.recruitment import market_intel as MI
@@ -466,10 +484,7 @@ def reverse_answer(question: str, universe=None) -> str:
         from src.intelligence.agents.provider import AppProvider
 
         universe = AppProvider().universe()
-    try:
-        notes = MI.notes(None)
-    except Exception:                                    # noqa: BLE001
-        notes = []
+    notes = _notes(notes_rows)
     return RV.to_text(RV.fits(universe, name, notes))
 
 

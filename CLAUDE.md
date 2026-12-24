@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.539 testes verdes na rodada 31, ramo `claude/gifted-knuth-q93cbz`; React: `npm test` em apps/web, 42 testes).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.540 testes verdes na rodada 31, ramo `claude/gifted-knuth-q93cbz`; React: `npm test` em apps/web, 42 testes).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1859,7 +1859,7 @@ Rodada 30 (24/12/2026, 1.526 testes verdes, prova fixa 232/232) — menu de volt
   rótulo só com prova (P90 liga/país, P75 mundo, "elite mundial" só P95 em liga de nível ≥ 0,70).
 - Limites: sem fonte aberta de transferências em tempo real, salário ou vontade do atleta; "Calma Moraes" lido como Kauã Moraes.
 
-Rodada 31 (24/12/2026, 1.539 testes verdes, prova fixa 232/232) — "por que não o X?", scout reverso, 2 vagas de zagueiro:
+Rodada 31 (24/12/2026, 1.540 testes verdes, prova fixa 232/232) — "por que não o X?", scout reverso, 2 vagas de zagueiro:
 - ✅ Chat: "e o Vitinho?"/"por que não o X?" aplica a MESMA régua da lista a um nome (`opportunities.explain`) e diz a 1ª
   regra que barra (ídolo/rival primeiro, posição, nota, idade, preço, mercado, nível com o número que faltou, veto do
   Fiscalizador pelo nome completo) ou a faixa em que ele entraria; homônimos pela posição e pelas notas, mesma pessoa
