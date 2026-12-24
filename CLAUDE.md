@@ -1871,6 +1871,22 @@ Rodada 31 (24/12/2026, 1.540 testes verdes, prova fixa 232/232) — "por que nã
 - Base real: Vitinho 78 × William 74 sem característica acima dos atuais → não passa (situação C); Dodô passa como sem
   custo; Coronel 70/Palacios 73 abaixo do 2º titular (76); Kaiki cabe em 153 clubes. Detalhe em TIL_SQUAD_INTELLIGENCE §9.
 
+Rodada 34 (24/12/2026, 1.570 testes verdes, prova fixa 232/232; ramo `claude/r34-excelencia`, SEM merge; relatório
+docs/RODADA_34_RELATORIO.md, código testado em 9ce78bc):
+- ✅ "Equipe de agentes" virou "etapas de conferência" (são regras fixas em sequência, não IAs): contrato e tempo por
+  etapa (`team.STEPS`, `out["etapas"]`); achou 2 falhas caladas (Auditor com ganho desconhecido; varredura sem a coluna
+  `potencial` — o Raio-X devolvia 0 nomes).
+- ✅ Abas do Understat só com dado guardado (`src/ui/understat_tabs.py`); `match_picker.py` removido (sem uso).
+- ✅ Âncora das notas 23–47× mais rápida com resultado idêntico; Raio-X 1ª pergunta 49 → 39 s em processo frio (16 s
+  são o download), outros clubes ~4 s.
+- ✅ Chat: "e para a lateral esquerda?/e zagueiro?/e até 3 milhões?" refaz o último pedido trocando só o filtro
+  (`query.refine`); "mais de X anos" passa a valer.
+- ✅ Pré-jogo: as 3 leituras do rival viram a aba "🔍 Rival" com seletor (8 → 5 abas).
+- ✅ Prova na base real (`site-diagnostico.yml` `motores=sim`, `scripts/motores_scout.py`): os 4 motores do Scout se
+  contradizem — a régua do Raio-X barra 66/98 do Top 5, 60/78 do Recrutamento, 62/90 das Joias. Núcleo canônico
+  `src/recruitment/core.py` (uma régua para todas as abas), EXPERIMENTAL: só com `TIL_SCOUT_NUCLEO=1` (selo nos cartões e
+  coluna nas Joias); ordem e notas intactas. Falta: backtest temporal do núcleo e revisão independente.
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial
