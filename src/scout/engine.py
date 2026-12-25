@@ -3567,6 +3567,16 @@ def origin_group(comp: Any) -> str:
     return "Europa e outras"
 
 
+def _for_the_club(u: pd.DataFrame, team: str) -> pd.Series:
+    """Rodada 34: uma competição só diz a liga do clube do atleta quando foi jogada POR ESSE clube (`team`: a coluna com o time da competição).
+    Ádám Nagy, no Ferencváros, ficava na "Serie A" do clube de onde saiu. Sem o nome do time (fotografia antiga) nada muda."""
+    if team not in u or "clube" not in u:
+        return pd.Series(True, index=u.index)
+    a, b = (u[c].map(lambda x: team_core(_safe_str(x)) if _safe_str(x) else "") for c in ("clube", team))
+    memo = {p: not all(p) or _club_like(*p) for p in set(zip(a, b))}
+    return pd.Series([memo[p] for p in zip(a, b)], index=u.index)
+
+
 def merge_rankings(universe: pd.DataFrame, evals: Optional[pd.DataFrame]) -> pd.DataFrame:
     """
     Junta a avaliação da tela Rankings (percentil dentro da função e da competição, levada à régua de nível da
@@ -3602,6 +3612,8 @@ def merge_rankings(universe: pd.DataFrame, evals: Optional[pd.DataFrame]) -> pd.
         take = core.where(ok)
         u["nota_rankings"] = take.map(e["_nota"])
         u["competicao_principal"] = take.map(e["comp"]).fillna(u["competicao_principal"].fillna(""))
+        if "team_name" in e:
+            u["competicao_principal_time"] = take.map(e["team_name"]).fillna("")
         if "funcao" in e:
             u["funcao_rankings"] = take.map(e["funcao"]).fillna("")
         u["nivel_competicao_principal"] = take.map(e.get("nivel_competicao"))
@@ -3622,8 +3634,8 @@ def merge_rankings(universe: pd.DataFrame, evals: Optional[pd.DataFrame]) -> pd.
             "% da avaliação dos Rankings"
         u.loc[only, "fonte_qualidade"] = "avaliação dos Rankings (percentil na função × nível da competição)"
     liga = u.get("clube_liga", pd.Series("", index=u.index)).fillna("").astype(str)
-    last_comp = u.get("ultima_competicao", pd.Series("", index=u.index)).fillna("").astype(str)
-    main_comp = u["competicao_principal"].fillna("").astype(str)
+    last_comp = u.get("ultima_competicao", pd.Series("", index=u.index)).fillna("").astype(str).where(_for_the_club(u, "ultimo_time"), "")
+    main_comp = u["competicao_principal"].fillna("").astype(str).where(_for_the_club(u, "competicao_principal_time"), "")
     # rodada 24: clube trocado pelo da última partida (Casemiro no Inter Miami) → a liga é a do jogo recente, não a
     # liga do clube antigo ("Premier League" ao lado do Inter Miami)
     observed = u.get("clube_observado", pd.Series(False, index=u.index)).fillna(False).astype(bool)
@@ -3717,6 +3729,7 @@ def fix_club_leagues(universe: pd.DataFrame) -> pd.DataFrame:
     # copa) dos jogos pelo PRÓPRIO clube nos 300 dias antes do jogo mais recente dele; vale com ≥ 5 jogos.
     current = current_season_leagues(u)
     new = liga.copy()
+    own_main = _for_the_club(u, "competicao_principal_time")
     for i in u.index:
         k = key[i]
         cur = current.get(k.split("|")[0])
@@ -3726,7 +3739,7 @@ def fix_club_leagues(universe: pd.DataFrame) -> pd.DataFrame:
         m = mode.get(k)
         if not m:
             if cup[i] and liga[i]:
-                main = _safe_str(u.at[i, "competicao_principal"]) if "competicao_principal" in u else ""
+                main = _safe_str(u.at[i, "competicao_principal"]) if "competicao_principal" in u and own_main[i] else ""
                 new[i] = main if main and not is_cup_competition(main) else ""
             continue
         if cup[i]:
