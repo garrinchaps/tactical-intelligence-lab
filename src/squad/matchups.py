@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-REF_PATH = Path("data/processed/matchup_ref_v2.parquet")      # v2 (rodada 21): impedimentos, cruzamentos, bolas longas
+REF_PATH = Path("data/processed/matchup_ref_v3.parquet")      # v3 (rodada 34): só o que a partida mediu (a v2 somava lacuna como zero)
 REF_MAX_AGE_S = 86400
 
 # chave do stats_json → nome curto
@@ -81,17 +81,31 @@ TEAM_PAIRS = [  # (coluna a favor, coluna contra do rival, título, como explora
 
 
 # ------------------------------------------------------------------ dados
-def _sum_sql(alias: str = "p") -> str:
-    return ", ".join(f"SUM(COALESCE(json_extract({alias}.stats_json, '$.\"{k}\"'), 0)) AS {v}" for k, v in KEYS.items())
+def _totals_sql(where: str, of: str, by: str, having: str = "") -> str:
+    """Total de cada número por jogador e os minutos em que ele foi MEDIDO (`<número>_m`). A regra é a de `scout.measured`: se a fonte escreveu o número
+    para alguém do grupo (linha ou gol) naquela partida, ausente é zero; senão é lacuna. `where` escolhe as atuações, `of` as que entram na soma."""
+    names = list(KEYS.values())
+    return f"""WITH a AS MATERIALIZED (
+                SELECT p.match_id, p.player_name, p.team_name, p.minutes AS mins,
+                       {", ".join(f"json_extract(p.stats_json, '$.\"{k}\"') AS {v}" for k, v in KEYS.items())}
+                FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
+                WHERE COALESCE(p.minutes, 0) > 0 AND {where}),
+              g AS (SELECT match_id, drb_past IS NOT NULL AS linha, {", ".join(f"COUNT({v}) AS {v}" for v in names)} FROM a GROUP BY 1, 2)
+            SELECT {", ".join("a." + b for b in by.split(","))}, SUM(a.mins) AS mins, COUNT(*) AS jogos,
+                   {", ".join(f"SUM(CASE WHEN g.{v} > 0 THEN COALESCE(a.{v}, 0) END) AS {v}, SUM(CASE WHEN g.{v} > 0 THEN a.mins END) AS {v}_m" for v in names)}
+            FROM a JOIN g ON g.match_id = a.match_id AND g.linha = (a.drb_past IS NOT NULL)
+            WHERE {of} GROUP BY {", ".join("a." + b for b in by.split(","))} {having}"""
 
 
 def _per90(df: pd.DataFrame) -> pd.DataFrame:
+    from src.scout.measured import per90
+
     d = df.copy()
-    m = pd.to_numeric(d["mins"], errors="coerce").replace(0, np.nan)
+    number = lambda c: pd.to_numeric(d[c], errors="coerce")
     for v in ("drb", "drb_past", "aer", "crs", "cc", "xg", "xa", "tob", "fouled", "fouls", "int", "disp", "rec", "def", "tkl",
               "off", "lb", "lbp", "pft", "hclr", "clr", "crs_t", "lb_t"):
         if v in d:
-            d[f"{v}_p90"] = d[v] * 90 / m
+            d[f"{v}_p90"] = per90(number(v), number(f"{v}_m" if f"{v}_m" in d else "mins"), number("mins"))
     d["drb_pct"] = 100 * d["drb"] / d["drb_t"].replace(0, np.nan)
     d["aer_pct"] = (100 * d["aer"] / d["aer_t"].replace(0, np.nan)).where(d["aer_t"] >= 6)
     if "crs_t" in d:
@@ -125,11 +139,8 @@ def reference(db, force: bool = False) -> pd.DataFrame:
             return _ground(pd.read_parquet(REF_PATH))
         except Exception:
             pass
-    q = f"""SELECT p.player_name, p.team_name, SUM(p.minutes) AS mins, COUNT(*) AS jogos, {_sum_sql()}
-            FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
-            WHERE m.match_date >= date('now', '-365 day') AND COALESCE(p.minutes, 0) > 0
-              AND p.stats_json LIKE '%dribbled_past%'
-            GROUP BY p.player_name, p.team_name HAVING SUM(p.minutes) >= 450"""
+    q = _totals_sql("m.match_date >= date('now', '-365 day') AND p.stats_json LIKE '%dribbled_past%'", "1", "player_name,team_name",
+                    "HAVING SUM(a.mins) >= 450")
     try:
         with db.connect() as conn:
             ref = pd.read_sql_query(q, conn)
@@ -157,13 +168,10 @@ def team_players(db, team_names: Sequence[str], n_games: int = 30) -> pd.DataFra
         gsql = comp_sql(names, "m")
     except Exception:
         gsql = ""
-    q = f"""SELECT p.player_name, SUM(p.minutes) AS mins, COUNT(*) AS jogos, {_sum_sql()}
-            FROM match_player_stats p WHERE p.team_name IN ({ph}) AND p.match_id IN (
+    q = _totals_sql(f"""p.match_id IN (
                 SELECT m.match_id FROM matches m JOIN match_player_stats q ON q.match_id = m.match_id
                 WHERE q.team_name IN ({ph}) AND q.stats_json LIKE '%dribbled_past%'{gsql}
-                GROUP BY m.match_id ORDER BY m.match_date DESC LIMIT {int(n_games)})
-              AND COALESCE(p.minutes, 0) > 0
-            GROUP BY p.player_name"""
+                GROUP BY m.match_id ORDER BY m.match_date DESC LIMIT {int(n_games)})""", f"a.team_name IN ({ph})", "player_name")
     try:
         with db.connect() as conn:
             d = pd.read_sql_query(q, conn, params=names + names)
