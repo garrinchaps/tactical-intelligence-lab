@@ -1871,7 +1871,7 @@ Rodada 31 (24/12/2026, 1.540 testes verdes, prova fixa 232/232) — "por que nã
 - Base real: Vitinho 78 × William 74 sem característica acima dos atuais → não passa (situação C); Dodô passa como sem
   custo; Coronel 70/Palacios 73 abaixo do 2º titular (76); Kaiki cabe em 153 clubes. Detalhe em TIL_SQUAD_INTELLIGENCE §9.
 
-Rodada 34 (24–25/12/2026, 1.580 testes verdes, prova fixa 232/232; ramo `claude/r34-excelencia`, SEM merge;
+Rodada 34 (24–25/12/2026, 1.601 testes verdes, prova fixa 232/232; ramo `claude/r34-excelencia`, SEM merge;
 relatório docs/RODADA_34_RELATORIO.md, código testado em 99ae07c, revisão do ChatGPT pendente):
 - ✅ "Equipe de agentes" virou "etapas de conferência" (regras fixas em sequência, não IAs): contrato e tempo por etapa
   (`team.STEPS`); achou 2 falhas caladas (Auditor com ganho desconhecido; varredura sem `potencial` → 0 nomes).
@@ -1887,8 +1887,12 @@ relatório docs/RODADA_34_RELATORIO.md, código testado em 99ae07c, revisão do 
 - ✅ Base real (`site-diagnostico.yml` `motores=sim`, `scripts/motores_scout.py`): os 4 motores do Scout se contradizem
   (régua do Raio-X barra 66/98 do Top 5, 56/75 do Recrutamento, 62/90 das Joias). Núcleo canônico
   `src/recruitment/core.py` (uma régua para todas as abas), EXPERIMENTAL, só com `TIL_SCOUT_NUCLEO=1`.
-- ✅ Backtest no tempo da régua do núcleo (`backtest.starter_rule`, `validacao=sim`, base cheia, corte 01/07/2025):
-  quem passa vira jogador 68,9% × 60,2% dos barrados, +8,7 pontos [IC 4,2; 13,4] em 1.997 contratações.
+- ✅ Backtest no tempo da régua do núcleo (`backtest.starter_rule`, `validacao=sim`, base cheia, corte 01/07/2025).
+  Revisado depois do parecer do ChatGPT no PR #52 (docs/RODADA_34_RESPOSTA_REVISAO.md): titular pelos minutos no
+  PRÓPRIO clube (`club_minutes_at`), corte exato × trimestral (`cut_sensitivity`, 94,7% iguais), teste de invariância
+  ponta a ponta, controles (`rule_controls`). Bruto +9,1 [4,6; 13,9] em 1.767 contratações; com controles +5,0
+  [0,2; 10,1]; a régua "jogou mais minutos que o titular" separa +12,7 → EXPLORATÓRIO, núcleo continua desligado.
+  xG do clube deduplicado pela partida (`dedupe_fixtures`); "possível excedente"/"alerta de planejamento".
 - Conferido (`sondagem=34`): Ferran Torres no PSG e Álex Jiménez na Fiorentina são transferências na base (ESPN/FotMob),
   não erro.
 

@@ -99,19 +99,20 @@ transferências que estão na base, não erro de identidade.
 - Raio-X na base real, 1ª pergunta do Cruzeiro: 49,2 s → 35,5 s (16 s são o download da base, uma vez por servidor;
   ~5 s o catálogo, uma vez por processo). Outros clubes: 5,7–8,3 s → 4,7–5,1 s; 2ª pergunta do mesmo clube 0,6–0,7 s.
 
-## 10. Backtest (no tempo, sem vazamento)
-`validacao=sim` (51690075070), base CHEIA de 3 anos, corte 01/07/2025, 1.343.499 atuações. Regra do núcleo
-reconstruída só com o que se sabia antes de cada transferência: "passa" = nota do laboratório ≥ nota do titular do
-clube novo na mesma função (quem mais jogou nela antes, ≥ 450 min).
+## 10. Backtest (no tempo, sem vazamento) — REVISADO depois do parecer do ChatGPT
+A primeira versão deste item dizia "a régua separa: +8,7 [4,2; 13,4]". O parecer do ChatGPT no PR #52 achou um erro e
+três lacunas; a resposta completa está em `docs/RODADA_34_RESPOSTA_REVISAO.md`. Resultado depois das correções (base
+CHEIA, corte 01/07/2025, execução 51698287637):
 
-| margem | passa / barrado | virou jogador (900+ min) | diferença (IC 95%, bootstrap por jogador) | minutos (mediana) |
-|---|---|---|---|---|
-| 0 | 630 / 1.367 | 68,9% × 60,2% | **+8,7 [4,2; 13,4]** | 1.484 × 1.184 |
-| −3 | 856 / 1.141 | 68,7% × 58,6% | **+10,1 [5,7; 14,6]** | 1.438 × 1.135 |
+- titular do clube novo pelos minutos NAQUELE clube e função (antes somava outros clubes): 1.767 contratações,
+  69,9% × 60,8% viraram jogador, +9,1 [4,6; 13,9] bruto;
+- **com controles** (função × minutos antes × nível do clube novo): **+5,0 [0,2; 10,1]**; regressão: +5,7 [0,5; 10,8];
+- **régua simples "jogou mais minutos que o titular": +12,7 [6,7; 17,7]** — separa tanto quanto a régua ou mais;
+- corte trimestral × data exata: mesma decisão em 94,7% (20 datas sorteadas, 133 contratações);
+- dados posteriores à transferência não mudam nada do que se sabia antes (teste ponta a ponta).
 
-A régua separa (IC acima de zero). Limites: transferências detectadas pelos jogos (só quem entrou em campo no clube
-novo — viés de sobrevivência); nota por desempenho (a oficial não é reconstruível no passado); sem a exceção do
-jovem; 3.281 contratações sem titular medido no clube novo ficaram de fora.
+**Leitura:** associação retrospectiva e **exploratória**. Não prova que usar a régua melhora contratações, e a régua não
+mostrou valor acima de "quem jogou mais que o titular". O núcleo continua desligado.
 
 ## 11. Testes
 - Suíte completa no `a061fe2` (mesmo código de `99ae07c` fora o script de sondagem e o workflow): **1.580 verdes,
@@ -120,7 +121,8 @@ jovem; 3.281 contratações sem titular medido no clube novo ficaram de fora.
 - Prova fixa do Assistente: 232/232.
 
 ## 12. Revisão independente
-Não houve. O ChatGPT revisa depois (combinado pelo Matheus). Não declaro como revisado.
+1ª revisão do ChatGPT (PR #52, 25/12): não aprovar; 4 achados P1 e 2 P2, todos confirmados e corrigidos em ramos
+próprios (`docs/RODADA_34_RESPOSTA_REVISAO.md`). A 2ª conferência está pendente; não declaro como aprovado.
 
 ## 13. Desempenho
 | Medida | Valor | Onde |
@@ -175,7 +177,7 @@ sondagem e pelo workflow). Este relatório vem num commit à parte.
 | G6 base real medida | ✅ 7 execuções |
 | G7 desempenho na meta | ⚠️ só com o app aberto |
 | G8 navegador (telas mexidas) | ✅ base de desenvolvimento |
-| G9 backtest temporal do núcleo | ✅ a régua separa (IC acima de 0) |
-| G10 revisão independente | ❌ pendente (ChatGPT) |
+| G9 backtest temporal do núcleo | ⚠️ feito e revisado: associação exploratória, não supera a régua por minutos |
+| G10 revisão independente | ❌ 1ª revisão do ChatGPT: não aprovar; 6 achados corrigidos, 2ª conferência pendente |
 
 **Não está "pronta"**: falta a revisão independente (G10) e G7 é parcial.
