@@ -546,7 +546,7 @@ def cutoff_rows(games: pd.DataFrame, matches: pd.DataFrame, cutoff: str, cfg: Di
 
 
 def past_only(db, since: str, cutoff: str, cfg: Dict[str, Any], S: pd.DataFrame, rows: pd.DataFrame) -> Dict[str, Any]:
-    """O nome único do clube e o rótulo da temporada (`data_hub.same_match`) são decididos com a base INTEIRA, inclusive jogos de depois do
+    """O nome único do clube e do atleta e o rótulo da temporada (`data_hub.same_match`) são decididos com a base INTEIRA, inclusive jogos de depois do
     corte. É identidade, não resultado, mas o tamanho disso tem de ser medido: o estado `S` refeito lendo só o que existia antes do corte.
     `rows`: as linhas do corte (`cutoff_rows`), com o que aconteceu depois."""
     games, matches = load_games(db, since, until=cutoff)
@@ -560,7 +560,10 @@ def past_only(db, since: str, cutoff: str, cfg: Dict[str, Any], S: pd.DataFrame,
                       "z": pd.to_numeric(rows["nota"], errors="coerce").to_numpy()}).dropna()
     rho = (lambda c: _r(_spearman(t[c].to_numpy(), t["z"].to_numpy()))) if len(t) >= 3 else (lambda c: None)
     return {"corte": cutoff, "jogadores": len(both), "so_num_dos_dois": len(a) + len(b) - 2 * len(both), "iguais": {c: int(v.sum()) for c, v in same.items()},
-            "maior_diferenca": _r(float(gap.max()) if len(gap) else 0.0, 2), "rho_nota": {"base_inteira": rho("x"), "so_o_passado": rho("y"), "n": len(t)}}
+            "maior_diferenca": _r(float(gap.max()) if len(gap) else 0.0, 2), "com_nota": int(len(gap)),
+            "diferenca": {"nenhuma": int((gap <= 1e-9).sum()), "ate_1": int(((gap > 1e-9) & (gap <= 1)).sum()),
+                          "de_1_a_5": int(((gap > 1) & (gap <= 5)).sum()), "acima_de_5": int((gap > 5).sum())},
+            "rho_nota": {"base_inteira": rho("x"), "so_o_passado": rho("y"), "n": len(t)}}
 
 
 def evaluate_rows(df: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N) -> Dict[str, Any]:
@@ -1554,10 +1557,11 @@ def _signings_md(c: Dict[str, Any]) -> List[str]:
 
 
 def _past_md(r: Dict[str, Any]) -> List[str]:
-    n, same, rho = r["jogadores"], r["iguais"], r["rho_nota"]
-    return ["", f"**O futuro entra na identidade?** O nome único do clube e da temporada é decidido com a base inteira. Refazendo o corte {r['corte']} só com o que "
-                f"existia antes: nota do laboratório igual em {same['modelo']} de {n} jogadores (maior diferença {r['maior_diferenca']} ponto(s)), nota média dos "
-                f"jogos em {same['nota_anterior']}, minutos em {same['minutos']}; {r['so_num_dos_dois']} jogador(es) só num dos dois. ρ com a nota depois: "
+    n, same, rho, d = r["jogadores"], r["iguais"], r["rho_nota"], r["diferenca"]
+    return ["", f"**O futuro entra na identidade?** O nome único do clube, do atleta e da temporada é decidido com a base inteira. Refazendo o corte {r['corte']} "
+                f"só com o que existia antes: nota do laboratório igual em {d['nenhuma']} de {r['com_nota']} jogadores com nota nas duas contas (muda até 1 ponto em "
+                f"{d['ate_1']}, de 1 a 5 em {d['de_1_a_5']}, mais de 5 em {d['acima_de_5']}; a maior, {r['maior_diferenca']}); de {n} jogadores, nota média dos jogos "
+                f"igual em {same['nota_anterior']} e minutos em {same['minutos']}; {r['so_num_dos_dois']} jogador(es) só num dos dois. ρ com a nota depois: "
                 f"{rho['base_inteira']} com a base inteira × {rho['so_o_passado']} só com o passado (n={rho['n']})."]
 
 

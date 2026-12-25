@@ -138,6 +138,7 @@ def test_uma_fonte_so_o_estado_lendo_apenas_o_passado_e_identico(tmp_path):
     assert r["jogadores"] == 60 and r["so_num_dos_dois"] == 0
     assert r["iguais"] == {"modelo": 60, "nota_anterior": 60, "minutos": 60} and r["maior_diferenca"] == 0
     assert r["rho_nota"]["base_inteira"] == r["rho_nota"]["so_o_passado"] is not None and r["rho_nota"]["n"] > 30
+    assert r["diferenca"] == {"nenhuma": r["com_nota"], "ate_1": 0, "de_1_a_5": 0, "acima_de_5": 0} and r["com_nota"] > 30
 
 
 def test_o_nome_aprendido_depois_do_corte_e_contado(tmp_path):
@@ -149,7 +150,11 @@ def test_o_nome_aprendido_depois_do_corte_e_contado(tmp_path):
     assert r["jogadores"] == 60 and r["iguais"]["minutos"] == 60 and r["iguais"]["nota_anterior"] == 60
     assert r["iguais"]["modelo"] < 60 and r["maior_diferenca"] > 0
     text = "\n".join(B._past_md(r))
-    assert f"{r['iguais']['modelo']} de 60" in text and "só com o que existia antes" in text and str(r["rho_nota"]["so_o_passado"]) in text
+    assert "só com o que existia antes" in text and str(r["rho_nota"]["so_o_passado"]) in text and "do clube, do atleta e da temporada" in text
+    d = r["diferenca"]                                                                       # o tamanho da mudança, não só o pior caso
+    assert sum(d.values()) == r["com_nota"] <= 60 and d["nenhuma"] < r["com_nota"]
+    assert f"igual em {d['nenhuma']} de {r['com_nota']} jogadores com nota" in text
+    assert f"até 1 ponto em {d['ate_1']}, de 1 a 5 em {d['de_1_a_5']}, mais de 5 em {d['acima_de_5']}" in text
 
 
 def test_sem_jogos_dos_dois_lados_nao_ha_o_que_descobrir(tmp_path):
