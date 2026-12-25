@@ -226,6 +226,9 @@ def render(team: str, version: str, universe: pd.DataFrame, roster: pd.DataFrame
     if res["erros"]:
         st.warning("Perfil incompleto: " + "; ".join(res["erros"]))
         return
+    from src.scout import suggestion_log
+
+    suggestion_log.record("recrutamento", team, res["ranking"], posicao=str(getattr(prof, "posicao", "") or ""))
     row = _ranking_block(res, key)
     if row:
         _dossier(row, res["ranking"])

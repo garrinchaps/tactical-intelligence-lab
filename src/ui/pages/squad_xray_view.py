@@ -18,6 +18,7 @@ import streamlit as st
 from src.recruitment import market_intel as MI
 from src.recruitment import opportunities as OP
 from src.recruitment import squad_intel as SI
+from src.scout import suggestion_log
 
 
 def _money(v) -> str:
@@ -183,6 +184,7 @@ def render(team: str, universe: pd.DataFrame, roster: pd.DataFrame, aliases: Lis
         pedido = {"clube": team, "posicao": g["chave"], "quantidade": 6, "texto": f"raio-x {g['chave']}"}
         res = _run_agents(Coordenador(), pedido, prov, key, g["chave"])
         recs = res.get("recomendados") or []
+        suggestion_log.record("raio_x", team, pd.DataFrame(recs), posicao=g["chave"])
         with st.expander(f"{g['situacao_rotulo'][:1]} · {g['rotulo']} — {len(recs)} nome(s)", expanded=g["situacao"] == "A"):
             if recs:
                 comparison_table(pd.DataFrame([{**_cand_row(c), "Faixa": OP.band_label(c)}

@@ -23,7 +23,8 @@ import numpy as np
 import pandas as pd
 
 LOG = logging.getLogger(__name__)
-SNAP_PATH = Path("data/processed/scout_universe_v33.pkl")   # v33 (r27v): ajustes nominais do usuário (topo e Brasil)
+SNAP_PATH = Path("data/processed/scout_universe_v34.pkl")   # v34 (r34): pesos da nota fixos e versionados, porte do clube, motivo de quem fica sem nota
+V33 = Path("data/processed/scout_universe_v33.pkl")
 V32 = Path("data/processed/scout_universe_v32.pkl")
 V31 = Path("data/processed/scout_universe_v31.pkl")
 V30 = Path("data/processed/scout_universe_v30.pkl")
@@ -36,7 +37,7 @@ V24 = Path("data/processed/scout_universe_v24.pkl")
 V23 = Path("data/processed/scout_universe_v23.pkl")
 V22 = Path("data/processed/scout_universe_v22.pkl")
 META_PATH = Path("data/processed/scout_universe_v9.json")
-OLD_SNAPS = [V32, V31, V30, V29, V28, V27, V26, V25, V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
+OLD_SNAPS = [V33, V32, V31, V30, V29, V28, V27, V26, V25, V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
              Path("data/processed/scout_universe.pkl")]
 
 
@@ -98,6 +99,7 @@ def build_universe(db) -> Dict[str, Any]:
     joined["falhas"] = failed + joined["falhas"]
     universe = add_traits(finalize_overall(universe))   # rodada 20: overall 0–100 calibrado com craques de referência
     universe = E.own_contract(universe, E.active_loans(db))   # rodada 34: a data do contrato é do clube do cadastro
+    universe = E.with_club_size(universe)               # porte do clube para as regras de patamar (depois da nota: não a altera)
     universe = with_attributes(universe)                # rodada 23: atributos 1–20 estilo FM (medidos)
     stamp = pd.to_datetime(players.get("ingestao_utc"), errors="coerce").max() if "ingestao_utc" in players else None
     out = {"universe": universe, "clubs": clubs, "status": "carregado", "identidade": IDENTITY_VERSION, "montagem": joined,
@@ -370,8 +372,10 @@ def load() -> Optional[Dict[str, Any]]:
                 if col in u:
                     m = {x: canonical_league(x) for x in u[col].dropna().unique()}
                     u[col] = u[col].map(lambda x, m=m: m.get(x, x))
-            from src.scout.engine import own_contract
+            from src.scout.engine import own_contract, with_club_size
 
+            if "clube_valor_soma_eur" not in u:
+                u = with_club_size(u)
             data["universe"] = own_contract(u)         # rodada 34: fotografia feita antes da regra (sem a lista de empréstimos)
     except Exception:
         pass

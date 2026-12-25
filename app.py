@@ -237,7 +237,7 @@ def top_bar(focused: bool = False) -> None:
     # rodada 30: menu simples de volta (pedido do usuário) — Escalação, Scout, Chat, Buscar e Comparar, nesta ordem.
     # Os "produtos" da rodada 29 saíram do topo; as páginas e os links (?v=…) continuam os mesmos.
     menu = _aiv0.main_menu(menu_order(MAIN))
-    cols = st.columns([2.3] + [1.15] * len(menu) + [1.35])
+    cols = st.container(key="til_menu").columns([2.3] + [1.15] * len(menu) + [1.35])
     _logo(cols[0])
     for col, page in zip(cols[1:], menu):
         col.page_link(page, label=t(MENU_LABELS.get(page_key(page), page.title)), icon=page.icon, width="stretch")

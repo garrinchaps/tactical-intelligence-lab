@@ -1629,7 +1629,7 @@ def add_quality_scores(players: pd.DataFrame, min_minutes: int = 450) -> pd.Data
         for metric, weight, high in specs:
             if metric not in d:
                 continue
-            values = pd.to_numeric(rows[metric], errors="coerce")
+            values = pd.to_numeric(rows[metric], errors="coerce").replace([np.inf, -np.inf], np.nan)      # infinito não é medição
             valid = values.notna()
             if int(valid.sum()) < 5:
                 continue
@@ -2423,6 +2423,24 @@ def nationality_market(pool: pd.DataFrame, buyer_country: Any, roster: Optional[
     return out
 
 
+CLUB_SIZE_MIN = 11           # com menos de 11 atletas de valor conhecido a soma não descreve o elenco
+
+
+def with_club_size(u: pd.DataFrame) -> pd.DataFrame:
+    """Porte do clube = soma dos valores conhecidos do elenco (`clube_valor_soma_eur`), para as regras de patamar: o total do cadastro
+    vem vazio. É piso (quem não tem valor fica de fora), a mesma conta do elenco comprador, e NÃO entra na nota."""
+    if u is None or u.empty or not {"clube", "valor_mercado_eur"} <= set(u.columns):
+        return u
+    v = pd.to_numeric(u["valor_mercado_eur"], errors="coerce").where(lambda x: x > 0)
+    g = v.groupby(u["clube"].where(u["clube"].fillna("").astype(str).str.strip().ne("")))
+    return u.assign(clube_valor_soma_eur=g.transform("sum").where(g.transform("count") >= CLUB_SIZE_MIN))
+
+
+def _club_size(candidate: Dict[str, Any]) -> Optional[float]:
+    """Total publicado do clube de origem; sem ele, a soma dos valores conhecidos; sem nenhum dos dois, None."""
+    return _num(candidate.get("clube_valor_total_eur")) or _num(candidate.get("clube_valor_soma_eur"))
+
+
 def career_context(candidate: Dict[str, Any], buyer: Dict[str, Any]) -> Tuple[int, str]:
     """
     Rodada 11 — contexto de carreira: titular no auge num clube muito mais rico raramente desce de patamar (Vini Jr.,
@@ -2430,7 +2448,7 @@ def career_context(candidate: Dict[str, Any], buyer: Dict[str, Any]) -> Tuple[in
     """
     age = _num(candidate.get("idade"))
     mins = _num(candidate.get("minutos_12m")) or _num(candidate.get("minutos")) or 0
-    seller = _num(candidate.get("clube_valor_total_eur"))
+    seller = _club_size(candidate)
     buyer_v = _num(buyer.get("valor_elenco_eur"))
     if not seller or not buyer_v:
         return 60, "porte dos clubes indisponível; contexto de carreira neutro"
@@ -2523,7 +2541,7 @@ def star_gap(candidate: Dict[str, Any], buyer: Dict[str, Any]) -> Tuple[Optional
     # elenco do clube dele × do comprador, e o maior valor da carreira × o jogador mais valioso do comprador.
     mins = _num(candidate.get("minutos_12m")) or 0
     age = _num(candidate.get("idade"))
-    cv, bv = _num(candidate.get("clube_valor_total_eur")), _num(buyer.get("valor_elenco_eur"))
+    cv, bv = _club_size(candidate), _num(buyer.get("valor_elenco_eur"))
     starter = mins >= 1500
     prime = age is not None and 21 <= age <= 30
     big = (cv and bv and cv / max(bv, 1.0) >= 2.5) or (peak and top and peak / max(top, 1.0) >= 2.5 and peak >= 25e6)
@@ -2653,7 +2671,7 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
     elif foreign_status is None:
         foreign_note = "nacionalidade não confirmada; não foi aplicada penalidade de estrangeiro"
     # Distância entre o porte de quem vende e o comprador, usada como sinal e não como veto.
-    seller_value = _num(candidate.get("clube_valor_total_eur"))
+    seller_value = _club_size(candidate)
     buyer_value = _num(buyer.get("valor_elenco_eur"))
     tier = 58.0
     tier_note = "porte dos clubes não comparável com os dados disponíveis"
@@ -3138,7 +3156,7 @@ def young_gems(pool: pd.DataFrame, financial: Dict[str, Any], cap_eur: Optional[
     own_value = float(financial.get("valor_elenco_eur") or 0) or None
     nm = financial.get("nat_market") or {}
     pot, ages, mv, cv = col("potencial").combine_first(col("potencial_teto")), np.floor(col("idade")), \
-        col("valor_mercado_eur"), col("clube_valor_total_eur")
+        col("valor_mercado_eur"), col("clube_valor_total_eur").combine_first(col("clube_valor_soma_eur"))
     aff = pool["nacionalidade"].map(lambda n: (nm.get(_first_nat(n)) or (50, ""))[0]).astype(float) \
         if "nacionalidade" in pool else pd.Series(50.0, index=pool.index)
     rules = [("idade_desconhecida", ages.notna()), ("idade", ages.le(GEM_AGE)), ("sem_potencial", pot.notna()),

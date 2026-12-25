@@ -14,9 +14,9 @@ competem em pé de igualdade) e encolhido pela DISPONIBILIDADE (minutos do ano /
 GLOBAL nessa régua: só ~10 jogadores do mundo passam de 90, ~40 de 87, ~80 de 85, ~400 de 80; o resto segue uma curva
 tipo FC (mediana ≈ 62). Teto por posição (lateral ≤ 90, goleiro ≤ 91…).
 
-Calibração: grade de pesos (wR, wP, wT, wL) escolhida para (1) pôr os CRAQUES DE REFERÊNCIA no alto e (2) respeitar os
-TETOS de referência (jogadores que o usuário apontou como 83–85/85–88 no máximo), mantendo correlação ≥ 0,55 com o
-desempenho de quem joga muito. Relatório em data/processed/overall_calibration.json e no Scout.
+Pesos: FIXOS e versionados em `src/scout/note_method.py` (60/10/20/10). A grade (wR, wP, wT, wL) continua sendo medida para
+auditoria — erro contra as referências, tetos e correlação com o desempenho —, mas nunca troca os pesos. A cada montagem só se
+aprende a correção de vieses. Relatório em data/processed/overall_calibration.json e no Scout.
 """
 
 from __future__ import annotations
@@ -30,8 +30,10 @@ import unicodedata
 import numpy as np
 import pandas as pd
 
+from src.scout import note_method
+
 CALIB_PATH = Path("data/processed/overall_calibration.json")
-DEFAULT_WEIGHTS = {"wR": .5, "wP": .2, "wT": .2, "wL": .1}
+DEFAULT_WEIGHTS = dict(note_method.WEIGHTS)      # a configuração oficial mora em note_method
 
 REFERENCE_STARS: List[str] = [
     "Kylian Mbappé", "Erling Haaland", "Harry Kane", "Michael Olise", "Vinicius Junior", "Raphinha", "Jude Bellingham",
@@ -356,9 +358,13 @@ def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFram
                 st["nao_encontradas"] += 1
         audit[lab] = st
     LAST_ANCHOR_AUDIT = audit
+    limit = pd.Series(np.nan, index=d.index)       # até onde a BOA fase pode levar quem tem referência do dono (ver form_adjust)
     for name, target in REFERENCE_TARGETS.items():
         for i in rows_for(name):
-            if pd.isna(q[i]) or abs(float(q[i]) - target) <= 1:
+            if pd.isna(q[i]):
+                continue
+            limit[i] = max(float(q[i]), target) if abs(float(q[i]) - target) <= 1 else target
+            if abs(float(q[i]) - target) <= 1:
                 continue
             w = ANCHOR_WEIGHT_CLUB if "|" in name else ANCHOR_WEIGHT
             q[i] = round((1 - w) * float(q[i]) + w * target)
@@ -367,7 +373,9 @@ def anchor_to_references(u: pd.DataFrame, potential: bool = True) -> pd.DataFram
         for i in rows_for(name):
             if pd.notna(q[i]) and q[i] > cap:
                 q[i] = float(cap)
+            limit[i] = np.fmin(limit[i], cap)
     d["qualidade"] = q
+    d["_ref_limite"] = np.fmax(limit, q.where(limit.notna()))
     if pot is not None:
         for name, target in POTENTIAL_TARGETS.items():
             for i in rows_for(name):
@@ -596,6 +604,11 @@ def rep_z(c: pd.DataFrame) -> pd.Series:
 def zscore(c: pd.DataFrame, w: Dict[str, float]) -> pd.Series:
     """Média ponderada dos componentes disponíveis, em DESVIOS (rodada 27; antes em percentil 0–100). A reputação pesa
     menos para quem jogou pouco."""
+    return _weighted(c, w)[0]
+
+
+def _weighted(c: pd.DataFrame, w: Dict[str, float]) -> tuple:
+    """(Z, {peso efetivo de cada parte, em %}). Parte ausente tem peso 0 e as outras dividem os 100%."""
     has_r, has_t, has_p = c["R"].notna(), c["T"].notna() if "T" in c else pd.Series(False, index=c.index), c["P"].notna()
     zr = rep_z(c)
     has_r = has_r & zr.notna()
@@ -623,7 +636,10 @@ def zscore(c: pd.DataFrame, w: Dict[str, float]) -> pd.Series:
     num = wr * zr.fillna(0) + wt * zt.fillna(0) + wp * zp.fillna(0) + w.get("wL", 0) * zl
     den = wr + wt + wp + w.get("wL", 0)
     z = num / den.replace(0, np.nan)
-    return z.where(c["_elig"] & (has_p | has_r | has_t))
+    ok = c["_elig"] & (has_p | has_r | has_t)
+    shares = {k: (100 * v / den.replace(0, np.nan)).where(ok).round(1)
+              for k, v in (("wR", wr), ("wP", wp), ("wT", wt), ("wL", pd.Series(float(w.get("wL", 0)), index=c.index)))}
+    return z.where(ok), shares
 
 
 def standardize(z: pd.Series, comps: pd.DataFrame, fam_stats: Optional[Dict[str, Any]] = None) -> tuple:
@@ -793,7 +809,8 @@ def all_targets() -> Dict[str, int]:
 
 def calibrate(u: pd.DataFrame, comps: pd.DataFrame, anchors: Sequence[str] = REFERENCE_STARS,
               ceilings: Optional[Dict[str, int]] = None, targets: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
-    """Grade de pesos (rodada 22): para cada combinação, aprende a correção nos jogadores de referência e mede o ERRO
+    """Os pesos são os de `note_method` (fixos); aqui se aprende a CORREÇÃO com eles e se mede a grade só para auditoria.
+    Grade (rodada 22): para cada combinação, aprende a correção nos jogadores de referência e mede o ERRO
     MÉDIO contra as notas-alvo (com validação: a correção é aprendida em metade e medida na outra, e vice-versa) +
     3 × o quanto os nomes com TETO passam do teto; exige correlação ≥ 0,55 com o desempenho de quem joga muito."""
     ceilings = REFERENCE_CEILINGS if ceilings is None else ceilings
@@ -806,7 +823,7 @@ def calibrate(u: pd.DataFrame, comps: pd.DataFrame, anchors: Sequence[str] = REF
     regulars = comps.index[(m12 >= 1800) & comps["P"].notna()]
     names = sorted(tidx)
     half_a, half_b = set(names[0::2]), set(names[1::2])
-    best, best_obj, grid, best_corr = dict(DEFAULT_WEIGHTS), -1e9, [], None
+    fixed, best_obj, grid, fixed_corr = dict(note_method.WEIGHTS), -1e9, [], None
     for wR in (.3, .4, .5, .6):
         for wT in (.1, .2, .3):
             for wL in (.10, .15):
@@ -840,11 +857,13 @@ def calibrate(u: pd.DataFrame, comps: pd.DataFrame, anchors: Sequence[str] = REF
                              "craques_overall_medio": round(float(np.mean(stars)), 1) if stars else None,
                              "tetos_estourados_medio": round(float(np.mean(excess)), 2) if excess else 0.0,
                              "correlacao_desempenho": round(corr, 3) if np.isfinite(corr) else None, "aceito": bool(ok)})
+                if w == fixed:
+                    fixed_corr = corr_full
                 if obj > best_obj:
-                    best, best_obj, best_corr = w, obj, corr_full
-    cv = next((g.get("erro_medio_alvos") for g in grid if best and all(g.get(k) == v for k, v in best.items())), None)
-    return {"pesos": best, "correcao": best_corr, "grade": grid, "encontrados": found, "tetos": capped, "alvos": tidx,
-            "erro_cv": cv}
+                    best_obj, best = obj, w
+    cv = next((g.get("erro_medio_alvos") for g in grid if all(g.get(k) == v for k, v in fixed.items())), None)
+    return {"pesos": fixed, "correcao": fixed_corr, "grade": grid, "grade_preferiria": best, "encontrados": found, "tetos": capped,
+            "alvos": tidx, "erro_cv": cv}
 
 
 def _blend_goalkeeper_attribute_performance(comps: pd.DataFrame, engine: Optional[pd.DataFrame],
@@ -940,6 +959,9 @@ def finalize_overall(u: pd.DataFrame, calibrate_now: bool = True, reference: Opt
     out["ovr_nota_fotmob"] = comps["T"].round(0)
     out["ovr_nivel"] = comps["L"]
     out["ovr_disponibilidade"] = (comps["_avail"] * 100).round(0)
+    for k, share in _weighted(comps, weights)[1].items():      # quanto cada parte pesou PARA ESTE atleta (ausente = 0, nunca nota zero)
+        out[note_method.SHARES[k][0]] = share
+    out["ovr_metodologia"] = note_method.VERSION if weights == dict(note_method.WEIGHTS) else "pesos de teste"
     out["_ovr_z"] = z
     out["_ovr_s"] = s
     out["_fam"] = comps["_fam"]
@@ -948,7 +970,7 @@ def finalize_overall(u: pd.DataFrame, calibrate_now: bool = True, reference: Opt
     src = out.get("fonte_qualidade", pd.Series("", index=out.index)).fillna("").astype(str)
     out["fonte_qualidade"] = np.where(
         out["qualidade"].notna() & ~out.get("so_base", pd.Series(False, index=out.index)).fillna(False).astype(bool),
-        f"overall: reputação ajustada pela idade ({weights.get('wR', 0):.0%}) + desempenho na função "
+        f"overall {note_method.VERSION}: reputação ajustada pela idade ({weights.get('wR', 0):.0%}) + desempenho na função "
         f"({weights.get('wP', 0):.0%}) + nota FotMob ajustada pela liga ({weights.get('wT', 0):.0%}) + nível "
         f"({weights.get('wL', 0):.0%}), padronizado por posição e pelos minutos do ano; teto pela minutagem", src)
     layers.append(("so_base", out["qualidade"].copy()))
@@ -960,6 +982,11 @@ def finalize_overall(u: pd.DataFrame, calibrate_now: bool = True, reference: Opt
     layers.append(("ancora_referencia", out["qualidade"].copy()))
     out = form_adjust(out)
     layers.append(("fase_recente", out["qualidade"].copy()))
+    gap = pd.to_numeric(out["qualidade"], errors="coerce").isna()
+    why = pd.Series(None, index=out.index, dtype=object)
+    cols = [c for c in ("papel", "minutos_12m") if c in out]
+    why.loc[gap] = [note_method.missing_reason(r) for r in out.loc[gap, cols].to_dict("records")]
+    out["motivo_sem_nota"] = why
     global LAST_LAYER_AUDIT
     LAST_LAYER_AUDIT = layer_audit(layers)
     if report:
@@ -1006,10 +1033,11 @@ def target_errors(u: pd.DataFrame, before: Optional[pd.Series], after: Optional[
 def form_adjust(u: pd.DataFrame, max_down: float = 3.0, max_up: float = 2.0) -> pd.DataFrame:
     """Rodada 27t — a FASE ATUAL mexe na nota (um pouco): média das notas dos últimos 5 jogos × média dos 12 meses.
     Dois meses muito ruins tiram até 3 pontos, muito bons dão até 2 — vale também para quem está ancorado na lista de
-    referência (o ajuste entra DEPOIS da âncora). Só com 3+ jogos recentes e último jogo nos 90 dias do último jogo da
+    referência (o ajuste entra DEPOIS da âncora): a má fase desconta, mas a boa fase não passa por cima da referência nem do
+    teto que o dono indicou (`_ref_limite`). Só com 3+ jogos recentes e último jogo nos 90 dias do último jogo da
     base (forma antiga não é forma). Nota da FotMob: ~6,5 é jogo comum; 1 ponto de diferença é muito."""
     if "qualidade" not in u or "forma_5" not in u:
-        return u
+        return u.drop(columns="_ref_limite", errors="ignore")
     out = u.copy()
     forms = out["forma_5"].map(lambda v: [float(x) for x in v] if isinstance(v, (list, tuple)) else [])
     n = forms.map(len)
@@ -1021,6 +1049,10 @@ def form_adjust(u: pd.DataFrame, max_down: float = 3.0, max_up: float = 2.0) -> 
     delta = (mean5 - base).where((n >= 3) & recent & base.notna())
     adj = (1.6 * delta * (n.clip(upper=5) / 5)).clip(-max_down, max_up).fillna(0).round(1)
     q = pd.to_numeric(out["qualidade"], errors="coerce")
+    if "_ref_limite" in out:
+        room = (_col(out, "_ref_limite") - q).clip(lower=0)
+        adj = adj.where(room.isna(), np.fmin(adj, room))
+        out = out.drop(columns="_ref_limite")
     out["ajuste_forma"] = adj.where(q.notna())
     out["qualidade"] = (q + adj).clip(lower=1, upper=99).round().where(q.notna())
     if "potencial" in out:
@@ -1357,7 +1389,8 @@ def save_report(u: pd.DataFrame, report: Dict[str, Any]) -> None:
     la = LAST_LAYER_AUDIT or {}
     errs = target_errors(u, la.get("_antes_ancora"), la.get("_depois_ancora"), report.get("alvos") or {})
     doc = {"ancoras": LAST_ANCHOR_AUDIT, "camadas": la.get("camadas", []), "erro_cv": report.get("erro_cv"), **errs,
-           "pesos": report["pesos"], "correcao": report.get("correcao"), "grade": report["grade"], "craques": rows,
+           "pesos": report["pesos"], "metodologia": note_method.VERSION, "pesos_escolhidos_por": "configuração fixa",
+           "grade_preferiria": report.get("grade_preferiria"), "correcao": report.get("correcao"), "grade": report["grade"], "craques": rows,
            "tetos": caps, "alvos": tgt_rows, "erro_medio_alvos": round(float(np.mean(diffs)), 2) if diffs else None,
            "distribuicao": dist, "nao_encontrados": missing, "universo_n": int(len(u)),
            "referencias_encontradas": len(rows), "referencias_total": len(REFERENCE_STARS),
@@ -1370,10 +1403,8 @@ def save_report(u: pd.DataFrame, report: Dict[str, Any]) -> None:
 
 
 def load_weights() -> Dict[str, float]:
-    try:
-        return dict(json.loads(CALIB_PATH.read_text(encoding="utf-8"))["pesos"])
-    except Exception:
-        return dict(DEFAULT_WEIGHTS)
+    """Sempre a configuração oficial: um relatório antigo no disco não traz pesos de volta."""
+    return dict(note_method.WEIGHTS)
 
 
 def load_correction() -> Optional[Dict[str, Any]]:

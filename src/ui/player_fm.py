@@ -51,9 +51,10 @@ def key_line(row: Dict[str, Any]) -> str:
     """Valor, contrato, minutos e nota média; o que não se sabe aparece como lacuna, nunca como zero."""
     import html
 
+    rating = _num(row.get("rating_12m"))
     mins, note = _num(row.get("minutos_12m")), html.escape(_txt(row.get("contrato_obs")) or "")
     return (f'Valor {_money(row.get("valor_mercado_eur"))} · contrato até {_date(row.get("fim_contrato"))}{f" ({note})" if note else ""} · minutos no ano '
-            f'{"sem dado" if mins is None else int(mins)} · nota média {row.get("rating_12m") if _num(row.get("rating_12m")) else "—"}')
+            f'{"sem dado" if mins is None else int(mins)} · nota média {f"{rating:.2f}".replace(".", ",") if rating else "—"}')
 
 
 def header(row: Dict[str, Any]) -> None:
@@ -95,6 +96,28 @@ def header(row: Dict[str, Any]) -> None:
     with c3:
         fm.stars_line("Capacidade potencial", AT.stars(pot, ref),
                       str(row.get("potencial_porque") or "")[:90], int(pot) if _num(pot) is not None else None)
+
+
+def note_panel(row: Dict[str, Any]) -> None:
+    """A nota por dentro: o que foi medido em campo e o que é mercado, separados; o peso de cada parte para este atleta e os avisos."""
+    from src.scout import note_method as M
+
+    e = M.explain(row)
+    if e["nota"] is None:
+        st.info(f"Sem nota: {e['sem_nota']}.")
+        return
+    fm.panel("A nota por dentro", fm.CYAN, "a nota geral mistura campo e mercado; aqui os dois aparecem separados")
+    dash = lambda v: "sem dado" if v is None else f"{v:.0f}"          # noqa: E731
+    a, b, c = st.columns(3)
+    a.metric("Nota geral", dash(e["nota"]))
+    b.metric("Qualidade esportiva medida", dash(e["qualidade_esportiva"]),
+             help="Só os números por 90 e percentuais da função, puxados para 50 quando há poucos minutos. Sem valor de mercado e sem nível da liga.")
+    c.metric("Índice de mercado", dash(e["indice_mercado"]), help="Colocação do valor de mercado dele (ajustado pela idade) entre os jogadores da mesma posição.")
+    if any(p["peso"] is not None for p in e["partes"]):
+        st.caption("Peso de cada parte nesta nota: " + " · ".join(f"{p['parte']} {p['peso']:.0f}%" if p["peso"] else f"{p['parte']} fora (sem dado)" for p in e["partes"])
+                   + f". Metodologia {e['versao']}.")
+    for w in e["avisos"]:
+        st.caption(f"⚠️ {w}")
 
 
 def overall_breakdown(row: Dict[str, Any]) -> None:
@@ -150,6 +173,7 @@ def overview(row: Dict[str, Any], key: str, form: Optional[pd.DataFrame] = None)
     from src.scout import attributes as AT
 
     header(row)
+    note_panel(row)
     overall_breakdown(row)
     roles_panel(row)
     scout_report_panel(row)

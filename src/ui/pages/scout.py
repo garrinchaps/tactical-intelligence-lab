@@ -16,6 +16,7 @@ import streamlit as st
 from src.ui.perf import timed as _perf_timed
 
 from src.scout import engine as E
+from src.scout import suggestion_log
 from src.scout.ordering import rank_by
 from src.ui.context import heavy_cache as _heavy_cache
 from src.squad import data as D
@@ -66,54 +67,6 @@ def _known_clubs() -> pd.DataFrame:
 
     clubs = (S.cached_data() or {}).get("clubs")
     return clubs if clubs is not None and not clubs.empty else D.table("tm_clubes")
-
-
-def _market_data_legacy(version: str):
-    from src.ui.context import get_service
-
-    players, clubs = D.table("tm_jogadores"), D.table("tm_clubes")
-    last = (pd.to_numeric(players["ultima_temporada"], errors="coerce")
-            if "ultima_temporada" in players else pd.Series(dtype=float))
-
-    # Mantém o universo de mercado já utilizado pela interface, inclusive jogadores com
-    # clube_id e temporadas antigas. O carregamento estatístico pesado recebe apenas
-    # atletas com temporada recente; os demais ativos são descobertos pelo histórico local
-    # (450 minutos e 4 jogos nos últimos 180 dias) dentro de load_player_history.
-    history_players = players
-    if not players.empty and last.notna().any():
-        history_players = players.loc[last >= last.max() - 2].copy()
-        players = players[(last >= last.max() - 2) |
-                          players.get("clube_id", pd.Series("", index=players.index)).astype(str).str.strip().ne("")]
-
-    history = E.load_player_history(
-        get_service().db, days=1825,
-        player_names=history_players.get("nome", pd.Series(dtype=str))
-    )
-    valuations = D.table("tm_valores", ["transfermarkt_id", "data", "valor_mercado_eur"])
-    universe = E.add_quality_scores(E.build_market_universe(players, history, valuations))
-    # Notas externas (ex.: Simonetti) corroboram a qualidade sem substituir métricas observadas.
-    universe = E.merge_external_ratings(universe, D.external_ratings())
-    if not clubs.empty:
-        from src.data_lake.ids import team_core
-        club_rows = clubs.copy()
-        if {"transfermarkt_id", "valor_total_eur"} <= set(club_rows.columns):
-            cv_id = club_rows.drop_duplicates("transfermarkt_id").set_index(
-                club_rows["transfermarkt_id"].astype(str))["valor_total_eur"].to_dict()
-            universe["clube_valor_total_eur"] = universe["clube_id"].astype(str).map(cv_id)
-        if "nome" in club_rows:
-            club_rows["_club_core"] = club_rows["nome"].map(team_core)
-            if "valor_total_eur" in club_rows:
-                cv_name = club_rows.drop_duplicates("_club_core").set_index("_club_core")["valor_total_eur"].to_dict()
-                by_name = universe["clube"].map(team_core).map(cv_name)
-                universe["clube_valor_total_eur"] = by_name.combine_first(
-                    universe.get("clube_valor_total_eur", pd.Series(index=universe.index, dtype=float)))
-            for source, target in (("liga", "clube_liga"), ("pais", "clube_pais")):
-                if source in club_rows:
-                    mapping = club_rows.drop_duplicates("_club_core").set_index("_club_core")[source].to_dict()
-                    universe[target] = universe["clube"].map(team_core).map(mapping)
-    stamp = pd.to_datetime(players.get("ingestao_utc"), errors="coerce").max() if "ingestao_utc" in players else None
-    return {"universe": universe, "clubs": clubs, "status": "carregado",
-            "atualizacao": str(stamp) if stamp is not None and pd.notna(stamp) else "sem carimbo"}
 
 
 @_perf_timed("scout._rank_candidates")
@@ -419,13 +372,14 @@ def _completeness_banner(state: dict) -> None:
 
 def _overall_explainer(state: dict | None = None):
     """Rodada 20: como a nota 0–100 é feita + conferência com os craques de referência."""
+    from src.scout import note_method as M
     from src.scout import overall as O
 
     rep = O.load_report()
     complete = (state or {}).get("completo", True)
     head = "" if not rep else (f" — {rep['resumo']}" if complete else " — universo incompleto (sem conclusão sobre a escala)")
     with st.expander("ℹ️ Como a nota (overall 0–100) é feita" + head, expanded=False):
-        w = (rep or {}).get("pesos") or O.DEFAULT_WEIGHTS
+        w = O.DEFAULT_WEIGHTS
         st.markdown("\n".join([
             f"- **Reputação ajustada pela idade ({w.get('wR', 0):.0%})** — valor de mercado (ou 80% do pico de 3 anos), "
             "corrigido pela idade; vale bem menos para quem jogou pouco no ano.",
@@ -437,8 +391,11 @@ def _overall_explainer(state: dict | None = None):
             "chega ao topo, por melhor que seja o nome.",
             "- **Escala pela colocação no mundo**: só ~10 jogadores passam de 90, ~40 de 87, ~80 de 85, ~400 de 80; "
             "mediana ≈ 62. As posições são padronizadas (competem em pé de igualdade) e têm teto (lateral ≤ 90, goleiro ≤ 91).",
-            "- **Calibração**: os pesos são escolhidos para pôr os craques de referência no alto e respeitar os TETOS que "
-            "você apontou (ex.: Maddison, Isak, Gnabry, Ekitiké ≤ 85; Lacroix ≤ 87), sem perder a ligação com o desempenho.",
+            f"- **Pesos fixos** (metodologia {M.VERSION}): o aplicativo não troca os pesos sozinho. Quando falta uma parte, "
+            "ela sai da conta e as outras dividem os 100% — nunca vira zero.",
+            "- **É uma nota que mistura campo e mercado.** Para ver só o que foi medido em campo, use a *qualidade esportiva "
+            "medida*, no dossiê e na página do jogador.",
+            "- **Referências suas**: tetos e notas indicadas por você (ex.: Maddison, Isak ≤ 85) prendem a nota desses nomes.",
             "- **Correção aprendida (rodada 22)**: ~130 jogadores com nota-alvo de REFERÊNCIA (aproximação de consenso, "
             "editável em `REFERENCE_TARGETS`) ensinam onde a régua erra de forma sistemática — idade, liga, minutos, "
             "posição. A correção vale para TODOS (não é ajuste nome a nome) e é testada fora da amostra (aprende numa "
@@ -1695,12 +1652,14 @@ def render(_ctx=None):
                         if bool(row.get("_perfil_aproximado") is True):
                             st.caption("≈ mais próximo do perfil")
                         _player_card(row.to_dict(), roster, team, int(idx), plan_key, rejected_key)
+                    suggestion_log.record("perfil", team, df, posicao=title)
                 st.markdown("##### 🎯 Outras opções da IA")
                 rest = within_budget(top5[~top5.index.isin(shown)], budget_m * 1e6, 1.2)
                 if budget_m > 0 and len(rest) < len(top5[~top5.index.isin(shown)]):
                     st.caption(f"Acima de 120% da verba (€ {budget_m * 1.2:.1f} mi) ficaram de fora. Aumente a verba para ver.")
                 for idx, row in rest.head(3).iterrows():
                     _player_card(row.to_dict(), roster, team, int(idx), plan_key, rejected_key)
+                suggestion_log.record("top5", team, rest.head(3))
                 if top5.empty:
                     st.info("Nenhum atleta atende aos filtros atuais. Amplie a faixa ou use a busca manual.")
                 n_stars = len(_apply_ai_filters(ranked, {**f5, "stars": True})) - len(top5)
@@ -2012,6 +1971,7 @@ def render(_ctx=None):
                        "Teto = qualidade atual + crescimento esperado pela idade e nível — projeção, não certeza.")
             # rodada 34: a regra mora em `engine.young_gems` (a bateria dos motores usava uma cópia que já era outra)
             gems = E.young_gems(_not_ours(pool, team, version, roster), financial, cap, keep_unknown)
+            suggestion_log.record("joias", team, gems)
             if gems.empty:
                 empty_state("Nenhuma joia com amostra mínima", "Só aparecem jovens com dados estatísticos suficientes.", "💎")
             else:

@@ -5,6 +5,7 @@ ao adversário, plano de jogo pelos últimos 1/3/5/10/20 jogos e cadastro de atl
 
 from __future__ import annotations
 
+import html
 from src.data_hub.gender import comp_sql
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
@@ -1086,7 +1087,7 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
                     st.markdown("**Fragilidades por setor (dados dos últimos jogos)**")
                     for wk in weak[:6] or []:
                         st.markdown(f'<div class="fm-card" style="border-left:4px solid #F59E0B;border-radius:14px;padding:.55rem .9rem;'
-                                    f'margin-bottom:.45rem">⚠️ {wk["texto"]}</div>', unsafe_allow_html=True)
+                                    f'margin-bottom:.45rem">⚠️ {html.escape(wk["texto"])}</div>', unsafe_allow_html=True)
                     if not weak:
                         st.caption("Nenhuma fragilidade clara por setor nos jogos recentes (sem desfalques, posições estáveis).")
                 with k2:
