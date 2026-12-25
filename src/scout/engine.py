@@ -2720,22 +2720,35 @@ def _first_of_each_person(ranked: pd.DataFrame) -> List[bool]:
 def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dict[str, Any],
               buyer_country: str = "", competition: str = "", roster: Optional[pd.DataFrame] = None,
               rejected: Optional[Iterable[str]] = None, feedback_reason: str = "",
-              season: Optional[int] = None, max_per_position: int = 120) -> pd.DataFrame:
+              season: Optional[int] = None, max_per_position: int = 120, trace: Optional[Any] = None) -> pd.DataFrame:
+    """Top 5 / Três melhores por posição. `trace` (rodada 34, `scout.trace.Trace`): registro opcional de quem saiu em
+    cada etapa — com ele o resultado é o mesmo."""
     if players is None or players.empty or not needs:
         return pd.DataFrame()
+    if trace is not None:
+        trace.start(players.index)
     rejected_cores = {player_core(x) for x in (rejected or [])}
     target_roles = {_safe_str(n.get("papel")) for n in needs if _safe_str(n.get("papel"))}
     allowed_roles = {role for role in ROLE_LABELS if any(fit(target, role) >= .60 for target in target_roles)}
     eligible = players[players["papel"].isin(allowed_roles)].copy() if "papel" in players else players.iloc[0:0]
+    if trace is not None:
+        trace.drop("posicao", players.index, eligible.index)
     if eligible.empty:
         return pd.DataFrame()
     own_cores = {team_core(x) for x in (buyer.get("club_aliases") or [])}
+    stages = [("posicao", eligible.index)]
     if own_cores and "clube" in eligible:
         eligible = eligible[~eligible["clube"].map(team_core).isin(own_cores)]
+        stages.append(("proprio_clube", eligible.index))
     if "historico_ambiguo" in eligible:
         eligible = eligible.loc[~_boolean_mask(eligible["historico_ambiguo"])]
+        stages.append(("historico_ambiguo", eligible.index))
     if rejected_cores and "_core" in eligible:
         eligible = eligible[~eligible["_core"].astype(str).isin(rejected_cores)]
+        stages.append(("recusado", eligible.index))
+    if trace is not None:
+        for (_, before), (stage, after) in zip(stages, stages[1:]):
+            trace.drop(stage, before, after)
     if eligible.empty:
         return pd.DataFrame()
 
@@ -2797,11 +2810,19 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
             age_c = pd.to_numeric(candidates.get("idade", pd.Series(np.nan, index=candidates.index)), errors="coerce")
             pot = pd.to_numeric(candidates.get("potencial_teto", pd.Series(np.nan, index=candidates.index)), errors="coerce")
             keep = (q >= starter_q - 2) | ((age_c <= 21) & (pot.fillna(q) >= starter_q)) | (contract_score >= 83)
+            if trace is not None:
+                known = pd.to_numeric(candidates.get("qualidade", pd.Series(np.nan, index=candidates.index)),
+                                      errors="coerce").notna()
+                trace.out("sem_nota", candidates.index[~keep & ~known], "sem nota: entrou na conta como 48")
+                trace.out("nivel", candidates.index[~keep & known], f"mais de 2 abaixo do titular ({starter_q:.0f})")
             candidates = candidates[keep]
             if candidates.empty:
                 continue
+        before_cut = candidates.index
         candidates = rank_by(candidates, "_scout_pre").head(max(60, int(max_per_position)))
-        for c in candidates.drop(columns=["_scout_pre"]).to_dict("records"):
+        if trace is not None:
+            trace.drop("pre_selecao", before_cut, candidates.index, f"fora dos {len(candidates)} da pré-seleção")
+        for line, c in zip(candidates.index, candidates.drop(columns=["_scout_pre"]).to_dict("records")):
             role_fit = float(c.pop("_scout_role_fit", 0))
             realism = transfer_realism(c, buyer, buyer_country, competition, season,
                                        foreign_count=int(buyer.get("estrangeiros_atual", 0) or 0))
@@ -2849,6 +2870,7 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
                 "potencial_revenda": _num(c.get("potencial_revenda")),
                 "projecao_valorizacao_24m_pct": _num(c.get("projecao_valorizacao_24m_pct")),
                 "motivo_principal": need.get("motivo", ""),
+                **({"_linha": line} if trace is not None else {}),
             })
     if not rows:
         return pd.DataFrame()
@@ -2858,7 +2880,60 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
     out["_realismo_score"] = [float((r or {}).get("score") or 0) if isinstance(r, dict) else 0.0 for r in out["realismo"]]
     # rodada 34 (3ª conferência): persistindo o empate, a regra declarada em `ordering` (antes, a ordem das linhas)
     out = rank_by(out, ["score_scout", "_realismo_score"]).drop(columns=["_realismo_score"])
-    return out[_first_of_each_person(out)].reset_index(drop=True)
+    unique = out[_first_of_each_person(out)].reset_index(drop=True)
+    if trace is not None:
+        trace.ordem = unique["_linha"].tolist()
+        trace.out("mesma_pessoa", [i for i in out["_linha"] if i not in set(trace.ordem)], "outra linha da mesma pessoa")
+        unique = unique.drop(columns=["_linha"])
+    return unique
+
+
+# ------------------------------------------------------------------ joias (rodada 34: UMA regra para a aba e a bateria)
+def gem_capacity(financial: Dict[str, Any]) -> Tuple[float, float]:
+    """(capacidade estimada do clube, valor máximo padrão das joias), em euros. Capacidade = maior compra dos últimos 5
+    anos, topo da faixa estimada ou 1,5× a verba; o padrão é 75% dela (no mínimo € 2 mi), arredondado a € 0,1 mi."""
+    budget = float(financial.get("orcamento_proxy_eur") or 0) or None
+    fx = financial.get("faixa_proxy_eur") or [None, None]
+    capacity = max([x for x in (financial.get("maior_taxa_5_anos_eur"), fx[1], (budget or 0) * 1.5) if x] or [8e6])
+    return capacity, round(max(capacity * .75, 2e6) / 1e6, 1) * 1e6
+
+
+def young_gems(pool: pd.DataFrame, financial: Dict[str, Any], cap_eur: Optional[float] = None, keep_unknown: bool = True,
+               limit: int = 60, trace: Optional[Any] = None) -> pd.DataFrame:
+    """Joias U23 (rodadas 11/20/27i): até 23 anos, potencial conhecido, valor até `cap_eur` (ou não publicado, se
+    `keep_unknown`), nacionalidade comum na liga e clube de origem de porte até 1,5× o comprador. Ordem: 60% potencial,
+    25% qualidade, 15% adaptação; empate pela confiança. `pool` já sem o elenco e os emprestados do clube."""
+    if trace is not None and pool is not None:
+        trace.start(pool.index)
+    if pool is None or pool.empty or not ("potencial" in pool or "potencial_teto" in pool):
+        return pool.iloc[0:0] if pool is not None else pd.DataFrame()
+
+    def col(name):
+        return pd.to_numeric(pool[name], errors="coerce") if name in pool else pd.Series(np.nan, index=pool.index)
+
+    cap = gem_capacity(financial)[1] if cap_eur is None else float(cap_eur)
+    own_value = float(financial.get("valor_elenco_eur") or 0) or None
+    nm = financial.get("nat_market") or {}
+    pot, ages, mv, cv = col("potencial").combine_first(col("potencial_teto")), np.floor(col("idade")), \
+        col("valor_mercado_eur"), col("clube_valor_total_eur")
+    aff = pool["nacionalidade"].map(lambda n: (nm.get(_first_nat(n)) or (50, ""))[0]).astype(float) \
+        if "nacionalidade" in pool else pd.Series(50.0, index=pool.index)
+    rules = [("idade_desconhecida", ages.notna()), ("idade", ages.le(23)), ("sem_potencial", pot.notna()),
+             ("valor_desconhecido", mv.notna() | keep_unknown), ("preco", mv.isna() | mv.le(cap)),
+             ("adaptacao", aff >= 45), ("porte", cv.isna() | (own_value is None) | (cv <= (own_value or 0) * 1.5))]
+    ok = pd.Series(True, index=pool.index)
+    for stage, passes in rules:
+        if trace is not None:
+            trace.out(stage, pool.index[ok & ~passes])
+        ok &= passes
+    gems = pool[ok].assign(potencial_teto=pot[ok], _aff=aff[ok])
+    gems = gems.assign(_rank=gems["potencial_teto"] * .6 + pd.to_numeric(gems["qualidade"], errors="coerce").fillna(40) * .25
+                       + gems["_aff"] * .15)
+    top = rank_by(gems, ["_rank", "confianca_pct"]).head(limit)
+    if trace is not None:
+        trace.drop("pre_selecao", gems.index, top.index, f"fora das {limit} da lista")
+        trace.ordem = top.index.tolist()
+    return top
 
 
 # Rodada 28u (TIL-SCOUT-058): pesos da nota da INDICAÇÃO (não é o overall do jogador). Regra de negócio calibrada à

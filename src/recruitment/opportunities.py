@@ -126,8 +126,9 @@ def _num(df: pd.DataFrame, col: str) -> pd.Series:
 def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict[str, Any],
          all_notes: Optional[List[Dict]] = None, club_aliases: Optional[List[str]] = None,
          refs: Optional[Dict] = None, today: Optional[_dt.date] = None, per_band: int = PER_BAND,
-         age_max: Optional[float] = None, price_max: Optional[float] = None) -> Dict[str, Any]:
-    """Candidatos da posição `group` (saída de `squad_intel.classify`) por faixa, com o porquê de cada um."""
+         age_max: Optional[float] = None, price_max: Optional[float] = None, trace: Optional[Any] = None) -> Dict[str, Any]:
+    """Candidatos da posição `group` (saída de `squad_intel.classify`) por faixa, com o porquê de cada um.
+    `trace` (rodada 34, `scout.trace.Trace`): registro opcional de quem saiu em cada etapa, sem mudar nada."""
     from src.data_lake.ids import team_core
 
     today = today or _dt.date.today()
@@ -138,12 +139,24 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
     if universe is None or universe.empty or "papel" not in universe:
         return {"faixas": {}, "fora": [], "avisos": ["mercado vazio"], "posicao": group["rotulo"]}
     pool = universe[universe["papel"].isin(natural)].copy()
+
+    def gone(stage, before, why=""):
+        if trace is not None:
+            trace.drop(stage, before, pool.index, why)
+
+    if trace is not None:
+        trace.start(universe.index)
+    gone("posicao", universe.index)
     own = {team_core(a) for a in aliases if a}
     country = buyer_country(universe, own)
+    before = pool.index
     if "clube" in pool:
         pool = pool[~pool["clube"].map(lambda c: team_core(str(c)) in own)]
+    gone("proprio_clube", before)
+    before = pool.index
     if "pid" in pool:
         pool = pool.drop_duplicates("pid")
+    gone("mesma_pessoa", before)
     target = group["alvo"]
     best = group.get("melhor")
     staying = [p for p in group["jogadores"] if p["fica"]]
@@ -161,33 +174,48 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
         pot, age = _num(pool, "potencial"), _num(pool, "idade")    # r34: coluna ausente = vazio, não escalar
         young_age = 24 if target.get("jovem_prioridade") else SI.YOUNG
         keep = (q >= floor - 1) | ((age <= young_age) & (pot >= min(young_best or floor, floor) + 2))
-        pool = pool[keep.fillna(False).astype(bool)]
+        keep = keep.fillna(False).astype(bool)
+        if trace is not None:
+            trace.out("sem_nota", pool.index[~keep & q.isna()], "sem nota no Scout")
+            trace.out("sem_potencial", pool.index[~keep & (age <= young_age) & pot.isna()], "jovem sem potencial calculado")
+            trace.out("nivel", pool.index[~keep], f"abaixo do mínimo para disputar a posição ({floor:.0f})")
+        pool = pool[keep]
     # rodada 34 (3ª conferência): desempate declarado — antes, entre empatados na qualidade, quem entrava na faixa
     # dependia do processador
+    before = pool.index
     pool = rank_by(pool.assign(_q=pd.to_numeric(pool.get("qualidade"), errors="coerce")), "_q").head(600)
+    gone("pre_selecao", before, "fora dos 600 da pré-seleção")
     bands: Dict[str, List[Dict[str, Any]]] = {k: [] for k, _, _ in BANDS}
     out_list: List[Dict[str, Any]] = []
-    for row in pool.to_dict("records"):
+    left = list(pool.index)
+    note = (lambda stage, line, why="": trace.out(stage, [line], why)) if trace is not None else (lambda *a: None)
+    for line, row in zip(pool.index, pool.to_dict("records")):
+        left.pop(0)
         name = row.get("nome")
         qq, age, pot, val = _n(row.get("qualidade")), _n(row.get("idade")), _n(row.get("potencial")), \
             _n(row.get("valor_mercado_eur"))
         if qq is None:
+            note("sem_nota", line, "sem nota no Scout")
             continue
         if age_max is not None and (age is None or age > age_max):
+            note("idade_desconhecida" if age is None else "idade", line)
             continue
         pn = MI.player_notes(all_notes, name)
         if any(n.get("tipo") == "idolo_rival" for n in pn):
             out_list.append({"nome": name, "clube": row.get("clube"), "motivo": "ídolo/identificado com rival: " +
                              "; ".join(str(n.get("texto")) for n in pn if n.get("tipo") == "idolo_rival")})
+            note("rivalidade", line, "ídolo/identificado com rival")
             continue
         fr = _friction(row, club)
         if fr.get("friccao") is not None and fr["friccao"] >= RIVAL_BLOCK:
             out_list.append({"nome": name, "clube": row.get("clube"),
                              "motivo": "rivalidade: " + "; ".join(fr.get("fatores") or [])})
+            note("rivalidade", line, "; ".join(fr.get("fatores") or []))
             continue
         flow_cap, flow_why = _flow(row, country)
         if flow_cap is not None and flow_cap <= FLOW_BLOCK:
             out_list.append({"nome": name, "clube": row.get("clube"), "motivo": "fora da realidade do mercado: " + flow_why})
+            note("fluxo", line, flow_why)
             continue
         months = _months_left(row, today)
         free = (months is not None and 0 < months <= FREE_MONTHS) or any(
@@ -195,8 +223,10 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
         if val is not None and cap and val > 2 * cap and not free:
             out_list.append({"nome": name, "clube": row.get("clube"),
                              "motivo": f"muito acima da verba (valor € {val / 1e6:.1f} mi × teto € {cap / 1e6:.1f} mi)"})
+            note("preco", line, "acima de 2× o teto da janela")
             continue
         if price_max is not None and not free and (val is None or val > price_max):
+            note("valor_desconhecido" if val is None else "preco", line)
             continue
         dims = SI._dims(row, refs)
         # "melhor que os atuais" só onde os atuais TÊM número (sem número do elenco não há comparação)
@@ -234,9 +264,17 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
         if band and len(bands[band]) < per_band:
             cand["faixa"] = band
             cand["score"] = _score(cand, band)
+            if trace is not None:
+                cand["_linha"] = line
             bands[band].append(cand)
+        elif band:
+            note("faixa_cheia", line, f"a faixa já tem {per_band} de qualidade igual ou maior")
+        elif trace is not None:
+            note(*_no_band(cand, free, target, best, young_best, cap, cheap, restricted, line))
         if all(len(v) >= per_band for v in bands.values()):
             break
+    if trace is not None:
+        trace.out("faixa_cheia", left, "todas as faixas já estavam cheias")
     for k in bands:
         bands[k].sort(key=lambda c: -c["score"])
     return {"posicao": group["rotulo"], "chave": group["chave"], "situacao": group["situacao"], "faixas": bands,
@@ -278,6 +316,30 @@ def _band(c, free, target, best, young_best, cap, cheap, restricted) -> Optional
     if best is not None and qq >= best + 6 and (age is None or age <= 30):
         return "alto"
     return None
+
+
+def _no_band(c, free, target, best, young_best, cap, cheap, restricted, line):
+    """Por que o nome não coube em faixa nenhuma: a PRIMEIRA condição que, mudada sozinha, o faria caber (a própria
+    `_band` responde). Dado ausente vem antes de idade, idade antes de preço; se nada resolve sozinho, é nível."""
+    def fits(change=None, **kw):
+        a = {"free": free, "cap": cap, "restricted": restricted, **kw}
+        return _band({**c, **(change or {})}, a["free"], target, best, young_best, a["cap"], cheap, a["restricted"])
+
+    if c["valor_mercado_eur"] is None and fits({"valor_mercado_eur": 0.0}):
+        return "valor_desconhecido", line, "sem valor publicado: não dá para dizer que é barato"
+    if c["potencial"] is None and fits({"potencial": 99.0}):
+        return "sem_potencial", line, "jovem sem potencial calculado"
+    if c["idade"] is None and fits({"idade": 20.0}):
+        return "idade_desconhecida", line, "sem idade: não dá para dizer que é jovem"
+    if c["idade"] is not None and fits({"idade": 26.0}):
+        return "idade", line, f"{c['idade']:.0f} anos: fora do limite das faixas"
+    if fits({"valor_mercado_eur": 0.0}, cap=None):
+        return "preco", line, "acima do que as faixas aceitam pagar"
+    if restricted and fits(restricted=False):
+        return "preco", line, "finanças restritas: só sem custo, barato ou jovem"
+    if c["idade"] is not None and fits({"idade": 26.0, "valor_mercado_eur": 0.0}, cap=None, restricted=False):
+        return "idade", line, f"{c['idade']:.0f} anos e preço fora do limite das faixas"
+    return "nivel", line, "não melhora o elenco o bastante"
 
 
 def _score(c, band) -> float:

@@ -153,8 +153,9 @@ def _human_note(core: str, votes: Optional[Dict[str, Tuple[int, int]]]) -> str:
 
 
 def candidate_pool(universe: pd.DataFrame, profile: SearchProfile, buyer: Optional[Dict[str, Any]] = None,
-                   limit: int = 300) -> Tuple[pd.DataFrame, Dict[str, int]]:
-    """Pré-seleção vetorial (barata): posição compatível, fora do próprio clube, idade, verba grosseira, sem duplicata."""
+                   limit: int = 300, trace: Optional[Any] = None) -> Tuple[pd.DataFrame, Dict[str, int]]:
+    """Pré-seleção vetorial (barata): posição compatível, fora do próprio clube, idade, verba grosseira, sem duplicata.
+    `trace` (rodada 34, `scout.trace.Trace`): registro opcional de quem saiu em cada etapa, sem mudar nada."""
     from src.data_lake.ids import team_core
     from src.squad.formations import fit as pos_fit
 
@@ -163,15 +164,24 @@ def candidate_pool(universe: pd.DataFrame, profile: SearchProfile, buyer: Option
     if universe is None or universe.empty or "papel" not in universe:
         return pd.DataFrame(), stats
     u = universe
+
+    def gone(stage, before):
+        if trace is not None:
+            trace.drop(stage, before.index, u.index)
+
+    if trace is not None:
+        trace.start(u.index)
     stats["universo"] = len(u)
     ok = u["papel"].map(lambda p: pos_fit(profile.posicao, p) >= .60)
     stats["posicao"] = int((~ok).sum())
     u = u[ok]
+    gone("posicao", universe)
     own = {team_core(x) for x in ([profile.clube] + list((buyer or {}).get("club_aliases") or [])) if x}
     if own and "clube" in u:
         mine = u["clube"].map(lambda x: team_core(str(x or ""))).isin(own)
         stats["proprio_clube"] = int(mine.sum())
-        u = u[~mine]
+        before, u = u, u[~mine]
+        gone("proprio_clube", before)
     age = pd.to_numeric(u["idade"], errors="coerce") if "idade" in u else pd.Series(np.nan, index=u.index)
     bad = pd.Series(False, index=u.index)
     if profile.idade_min is not None:
@@ -179,15 +189,18 @@ def candidate_pool(universe: pd.DataFrame, profile: SearchProfile, buyer: Option
     if profile.idade_max is not None:
         bad |= age.notna() & (age > profile.idade_max)
     stats["idade"] = int(bad.sum())
-    u = u[~bad]
+    before, u = u, u[~bad]
+    gone("idade", before)
     if profile.orcamento_eur and profile.negociacao == "compra" and "valor_mercado_eur" in u:
         # o menor fator de preço do Scout é 0,28 (contrato perto do fim) → acima de 1,2 / 0,28 da verba não cabe nunca
         mv = pd.to_numeric(u["valor_mercado_eur"], errors="coerce")
         far = mv.notna() & (mv > profile.orcamento_eur * Dm.BUDGET_HARD_CAP / .28)
         stats["verba_grosseira"] = int(far.sum())
-        u = u[~far]
+        before, u = u, u[~far]
+        gone("preco", before)
     n0 = len(u)
-    u = dedupe_people(u)
+    before, u = u, dedupe_people(u)
+    gone("mesma_pessoa", before)
     stats["duplicados"] = n0 - len(u)
     q = pd.to_numeric(u["qualidade"], errors="coerce") if "qualidade" in u else pd.Series(np.nan, index=u.index)
     p = pd.to_numeric(u["potencial"], errors="coerce") if "potencial" in u else pd.Series(np.nan, index=u.index)
@@ -195,14 +208,15 @@ def candidate_pool(universe: pd.DataFrame, profile: SearchProfile, buyer: Option
     # auditoria r29: o corte da pré-seleção é por overall/potencial, ANTES do encaixe na função — quem encaixa bem mas
     # tem overall menor pode ficar de fora; a contagem é dita na tela (nunca um corte calado)
     stats["fora_pre_selecao"] = max(0, len(u) - int(limit))
-    u = rank_by(u.assign(_pre=key.values), "_pre").head(limit).drop(columns=["_pre"])   # r34: desempate declarado
+    before, u = u, rank_by(u.assign(_pre=key.values), "_pre").head(limit).drop(columns=["_pre"])   # r34: desempate declarado
+    gone("pre_selecao", before)
     return u, stats
 
 
 def evaluate(universe: pd.DataFrame, profile: SearchProfile, buyer: Optional[Dict[str, Any]] = None,
              buyer_country: str = "", roster: Optional[pd.DataFrame] = None,
              votes: Optional[Dict[str, Tuple[int, int]]] = None, refs=None, limit: int = 300,
-             competition: str = "", buyer_league: str = "") -> Dict[str, Any]:
+             competition: str = "", buyer_league: str = "", trace: Optional[Any] = None) -> Dict[str, Any]:
     """Avalia os candidatos do perfil. Devolve ranking, fora do perfil, sem base, sensibilidade e o que foi usado."""
     from src.scout import roles as R
 
@@ -214,7 +228,7 @@ def evaluate(universe: pd.DataFrame, profile: SearchProfile, buyer: Optional[Dic
     if refs is None:
         refs = R.reference(universe) if universe is not None and not universe.empty else {}
     w = weights_for(profile.objetivo, profile.posicao)
-    pool, stats = candidate_pool(universe, profile, buyer, limit)
+    pool, stats = candidate_pool(universe, profile, buyer, limit, trace)
     starter_q = None
     if roster is not None and not roster.empty and "papel" in roster and "qualidade" in roster:
         from src.squad.formations import fit as pos_fit
@@ -224,7 +238,7 @@ def evaluate(universe: pd.DataFrame, profile: SearchProfile, buyer: Optional[Dic
         starter_q = float(qq.max()) if not qq.empty else None
     rows, out_rows, nobase = [], [], []
     ceiling = RISK_CEILING.get(profile.risco, 1.0)
-    for c in pool.to_dict("records"):
+    for line, c in zip(pool.index, pool.to_dict("records")):
         A = Dm.quality(c, refs, profile.funcao)
         B = Dm.tactical(c, refs, profile.posicao, profile.funcao)
         C = Dm.potential(c)
@@ -244,36 +258,46 @@ def evaluate(universe: pd.DataFrame, profile: SearchProfile, buyer: Optional[Dic
                 "dimensoes": dims, "preco": D.get("preco") or {}, "aceitacao": Dm.acceptance(c, buyer_country,
                                                                                                buyer_league, D.get("mercado")),
                 "disponibilidade": Dm.availability(c), "nota_humana": _human_note(str(c.get("_core") or ""), votes),
-                "avisos": []}
+                "avisos": [], **({"_linha": line} if trace is not None else {})}
         if A["valor"] is None or mins is None or mins < MIN_MINUTES_BASE:
             base["faixa"] = "sem_base"
             base["motivo_sem_base"] = ("sem overall no Scout" if A["valor"] is None else
                                        "minutagem desconhecida" if mins is None else
                                        f"só {mins:.0f} min no ano (mínimo {MIN_MINUTES_BASE:.0f})")
+            if trace is not None:
+                trace.out("sem_nota" if A["valor"] is None else "amostra", [line], base["motivo_sem_base"])
             nobase.append(base)
             continue
         why_out: List[str] = []
+        stage_out: List[str] = []                        # a etapa de cada motivo, na mesma ordem (só para o registro)
         ratio = D.get("razao_verba")
         if ratio is not None and ratio > Dm.BUDGET_HARD_CAP:
             why_out.append(f"preço-base estimado {ratio:.0%} da verba (acima de {Dm.BUDGET_HARD_CAP:.0%})")
+            stage_out.append("preco")
         if "fim de contrato não confirmado" in (base["preco"].get("avisos") or []):
             why_out.append("fim de contrato não confirmado")
+            stage_out.append("contrato")
         if (profile.idade_min is not None or profile.idade_max is not None) and Dm._num(c.get("idade")) is None:
             # auditoria r29: idade desconhecida passa pelo filtro (não vira exclusão), mas nunca calada
             base["avisos"].append("idade desconhecida: o filtro de idade não pôde ser conferido")
         t_out, t_unk = _traits_check(c, refs, profile.obrigatorias, profile.proibidas)
         why_out += t_out
+        stage_out += ["caracteristicas"] * len(t_out)
         if t_unk:
             base["avisos"].append("não verificável pelos números: " + ", ".join(t_unk))
         if profile.papel_no_elenco == "titular" and starter_q is not None and A["valor"] < starter_q - BELOW_STARTER:
             why_out.append(f"qualidade {A['valor']:.0f} abaixo do titular atual ({starter_q:.0f}) — não é para titular")
+            stage_out.append("nivel")
         if rk > ceiling:
             why_out.append(f"risco {rk:.2f} acima do aceitável ({profile.risco})")
+            stage_out.append("risco")
         if (profile.salario_max_eur or profile.salario_min_eur) and base["preco"].get("salario") == "indeterminado":
             base["avisos"].append("faixa salarial não conferida: salário indeterminado")
         if why_out:
             base["faixa"] = "fora_do_perfil"
             base["motivo_fora"] = "; ".join(why_out)
+            if trace is not None:
+                trace.out(stage_out[0], [line], base["motivo_fora"])
             out_rows.append(base)
             continue
         base["faixa"] = "recomendavel" if conf >= CONF_RECOMMEND else "baixa_confianca"
@@ -286,6 +310,12 @@ def evaluate(universe: pd.DataFrame, profile: SearchProfile, buyer: Optional[Dic
         ranked["posicao_ranking"] = np.arange(1, len(ranked) + 1)
         ranked, sens = sensitivity(ranked, w)
         ranked["por_que"] = explain_positions(ranked)
+        if trace is not None:
+            trace.ordem = ranked["_linha"].tolist()
+            ranked = ranked.drop(columns=["_linha"])
+    if trace is not None:
+        for r in out_rows + nobase:
+            r.pop("_linha", None)
     return {"ranking": ranked, "fora_do_perfil": pd.DataFrame(out_rows), "sem_base": pd.DataFrame(nobase),
             "pesos": w, "filtros": stats, "erros": [], "sensibilidade": sens, "titular_atual": starter_q}
 

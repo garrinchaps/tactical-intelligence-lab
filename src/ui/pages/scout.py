@@ -989,6 +989,50 @@ def _add_player(player, plan_key):
     st.session_state[plan_key] = current
 
 
+def buyer_context(team: str, aliases, club: Optional[Dict[str, Any]], roster: pd.DataFrame, transfers: pd.DataFrame,
+                  universe: pd.DataFrame, version, style: Optional[Dict[str, Any]], db, season: int) -> Dict[str, Any]:
+    """Quem compra, como TODAS as abas do Scout o veem: verba, estilo e modelo de jogo, estrangeiros no elenco, mercado
+    de nacionalidades e nome do clube. Rodada 34: uma função só — a bateria dos motores montava um comprador sem estilo,
+    sem nacionalidades e sem o nome (sem rivalidade), e media outra coisa que não a tela."""
+    from src.data_lake.ids import team_core
+
+    country = str((club or {}).get("pais") or "")
+    financial = E.buyer_financial_profile(db, club, roster, transfers, season=season)
+    financial["estilo"] = dict(style or {})
+    try:                                   # rodada 22: o MODELO DE JOGO (identidade tática) entra no encaixe tático
+        from src.ui import identity_view
+
+        _idn = identity_view._data(tuple(aliases), db.team_version(aliases), 20)
+        words = set((_idn.get("estatisticas") or {}).get("estilo") or [])
+        extra = (["posse e construção"] if "propõe o jogo (gosta da bola)" in words else []) + \
+                (["transição e ataque vertical"] if ("reativo (abre mão da bola)" in words or "jogo direto" in words) else []) + \
+                (["amplitude e cruzamentos"] if "ataque pelos lados com cruzamento" in words else [])
+        if extra:
+            financial["estilo"]["tracos"] = list(dict.fromkeys(list(financial["estilo"].get("tracos") or []) + extra))
+        financial["modelo_de_jogo"] = _idn.get("contratacao") or []
+    except Exception:
+        pass
+    financial["club_aliases"] = aliases
+    foreign_count = 0
+    if not roster.empty and country and "nacionalidade" in roster:
+        likely = roster.copy()
+        likely["_selection_score"] = (
+            pd.to_numeric(likely.get("qualidade"), errors="coerce").fillna(45) * .65 +
+            pd.to_numeric(likely.get("minutos_12m", pd.Series(0, index=likely.index)), errors="coerce").fillna(0).clip(0, 2500) / 2500 * 35
+        )
+        likely = rank_by(likely, "_selection_score").head(23)
+        foreign_count = int(sum(1 for n in likely["nacionalidade"].dropna().astype(str)
+                                if E.is_foreign_player(n, country) is True))
+    financial["estrangeiros_atual"] = foreign_count
+    financial["clube"] = team                                   # r28i: fricção por rivalidade (SCOUT-AFFINITY-001)
+    financial["nat_market"] = _nat_market(version, country, team_core(team), universe, roster)   # rodada 11
+    return financial
+
+
+# filtros de fábrica da lista "Três melhores por posição" (a bateria dos motores usa os mesmos)
+TOP3_DEFAULTS = {"age": (18, 30), "q": 55, "fee": 30.0}
+
+
 def _ai_filter_form(key: str, nations: List[str], aff: Dict[str, Any], role_choices: Optional[List[str]] = None,
                     need_roles: Optional[List[str]] = None, defaults: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Rodada 22: os MESMOS filtros nas duas listas da IA (Top 5 e Três melhores): idade, qualidade, valor, nacionalidade
@@ -1486,35 +1530,8 @@ def render(_ctx=None):
     country, competition = str((club or {}).get("pais") or ""), str((club or {}).get("liga") or "")
     next_season = st.selectbox("Temporada do planejamento",
         [date.today().year + 1, date.today().year], index=0, key="scout_target_season")
-    financial = E.buyer_financial_profile(service.db, club, roster, transfers, season=next_season)
-    financial["estilo"] = dict(diagnosis.get("estilo") or {})
-    try:                                   # rodada 22: o MODELO DE JOGO (identidade tática) entra no encaixe tático
-        from src.ui import identity_view
-
-        _idn = identity_view._data(tuple(aliases), service.db.team_version(aliases), 20)
-        words = set((_idn.get("estatisticas") or {}).get("estilo") or [])
-        extra = (["posse e construção"] if "propõe o jogo (gosta da bola)" in words else []) + \
-                (["transição e ataque vertical"] if ("reativo (abre mão da bola)" in words or "jogo direto" in words) else []) + \
-                (["amplitude e cruzamentos"] if "ataque pelos lados com cruzamento" in words else [])
-        if extra:
-            financial["estilo"]["tracos"] = list(dict.fromkeys(list(financial["estilo"].get("tracos") or []) + extra))
-        financial["modelo_de_jogo"] = _idn.get("contratacao") or []
-    except Exception:
-        pass
-    financial["club_aliases"] = aliases
-    foreign_count = 0
-    if not roster.empty and country and "nacionalidade" in roster:
-        likely = roster.copy()
-        likely["_selection_score"] = (
-            pd.to_numeric(likely.get("qualidade"), errors="coerce").fillna(45) * .65 +
-            pd.to_numeric(likely.get("minutos_12m", pd.Series(0, index=likely.index)), errors="coerce").fillna(0).clip(0, 2500) / 2500 * 35
-        )
-        likely = rank_by(likely, "_selection_score").head(23)
-        foreign_count = int(sum(1 for n in likely["nacionalidade"].dropna().astype(str)
-                                if E.is_foreign_player(n, country) is True))
-    financial["estrangeiros_atual"] = foreign_count
-    financial["clube"] = team                                   # r28i: fricção por rivalidade (SCOUT-AFFINITY-001)
-    financial["nat_market"] = _nat_market(version, country, team_core(team), universe, roster)   # rodada 11
+    financial = buyer_context(team, aliases, club, roster, transfers, universe, version, diagnosis.get("estilo"),
+                              service.db, next_season)
     rejected_key = "scout_rejected_" + _slug(team_core(team))
     st.session_state.setdefault(rejected_key, [])
     feedback = E.rejection_preferences(service.db, team)
@@ -1691,7 +1708,7 @@ def render(_ctx=None):
                 roles = need_roles + [r for r in E.ROLE_LABELS if r not in need_roles]
                 # rodada 11/22: tudo num formulário, com os MESMOS filtros do Top 5 + a posição
                 f3 = _ai_filter_form("scout_top3", nations, aff, role_choices=roles, need_roles=need_roles,
-                                     defaults={"age": (18, 30), "q": 55, "fee": 30.0})
+                                     defaults=TOP3_DEFAULTS)
                 role, age_band, quality_floor, maximum_fee, nation = f3["role"], f3["age"], f3["q"], f3["fee"], f3["nation"]
                 if False:
                     base_rank = ranked
@@ -1815,7 +1832,7 @@ def render(_ctx=None):
                               age=int(selected_age) if pd.notna(selected_age) else None)
             else:
                 st.warning("O elenco atual não pôde ser confirmado. As sugestões serão limitadas à cobertura do catálogo.")
-            st.caption(f"Regra de estrangeiros: estimativa feita sobre até 23 atletas mais prováveis por qualidade/minutagem ({foreign_count} nacionalidade(s) estrangeira(s) identificada(s)); não equivale à lista oficial de relacionados.")
+            st.caption(f"Regra de estrangeiros: estimativa feita sobre até 23 atletas mais prováveis por qualidade/minutagem ({financial['estrangeiros_atual']} nacionalidade(s) estrangeira(s) identificada(s)); não equivale à lista oficial de relacionados.")
             if financial.get("faixa_proxy_eur"):
                 lo, hi = financial["faixa_proxy_eur"]
                 st.markdown("#### Capacidade financeira estimada")
@@ -1975,15 +1992,10 @@ def render(_ctx=None):
             st.markdown("#### Joias subvalorizadas e potencial")
             # rodada 11: só jovens que ESTE clube consegue contratar (preço dentro do alcance, nacionalidade viável e clube
             # de origem de porte igual ou menor). Craques de elite (Yamal, Karl…) não são "joia subvalorizada" para o Cruzeiro.
-            budget = float(financial.get("orcamento_proxy_eur") or 0) or None
-            own_value = float(financial.get("valor_elenco_eur") or 0) or None
-            # rodada 20: capacidade = maior compra dos últimos 5 anos ou topo da faixa estimada; padrão = 75% dela
-            fx = financial.get("faixa_proxy_eur") or [None, None]
-            capacity = max([x for x in (financial.get("maior_taxa_5_anos_eur"), fx[1], (budget or 0) * 1.5) if x] or [8e6])
-            default_cap = round(max(capacity * .75, 2e6) / 1e6, 1)
+            capacity, default_cap = E.gem_capacity(financial)
             g1, g2 = st.columns([2, 1])
             cap_m = g1.slider("Valor máximo das joias (€ mi)", 0.5, float(max(60.0, round(capacity / 1e6 * 2, 0))),
-                              float(default_cap), 0.5, key=f"scout_gem_cap_{_slug(team)}",
+                              float(default_cap / 1e6), 0.5, key=f"scout_gem_cap_{_slug(team)}",
                               help=f"Capacidade estimada do clube: {_money(capacity)} (maior compra recente / faixa de "
                                    "investimento). O padrão fica em 75% dela; aumente para incluir nomes mais conhecidos.")
             keep_unknown = g2.toggle("Incluir quem não tem valor publicado", value=True, key="scout_gem_unknown",
@@ -1992,23 +2004,8 @@ def render(_ctx=None):
             st.caption(f"Até 23 anos, com produção observada, valor de mercado até {_money(cap)} (capacidade estimada do "
                        f"clube: {_money(capacity)}), nacionalidade comum na liga e clube de origem de porte igual ou menor. "
                        "Teto = qualidade atual + crescimento esperado pela idade e nível — projeção, não certeza.")
-            gems=_not_ours(pool.copy(), team, version, roster)
-            if not gems.empty and ("potencial" in gems or "potencial_teto" in gems):
-                # rodada 27i: o MESMO potencial do resto do app (antes o teto antigo ordenava e filtrava as joias)
-                gems["potencial_teto"] = _num_col(gems, "potencial").combine_first(
-                    _num_col(gems, "potencial_teto"))
-                ages=np.floor(pd.to_numeric(gems["idade"],errors="coerce"))
-                mv=pd.to_numeric(gems["valor_mercado_eur"],errors="coerce")
-                nm=financial.get("nat_market") or {}
-                affs=gems["nacionalidade"].map(lambda n: (nm.get(E._first_nat(n)) or (50,""))[0])
-                cv=pd.to_numeric(gems.get("clube_valor_total_eur",pd.Series(np.nan,index=gems.index)),errors="coerce")
-                ok=(ages.le(23) & pd.to_numeric(gems["potencial_teto"],errors="coerce").notna()
-                    & ((mv.isna() & keep_unknown) | mv.le(cap))
-                    & (affs >= 45) & (cv.isna() | (own_value is None) | (cv <= (own_value or 0) * 1.5)))
-                gems=gems[ok].assign(_aff=affs[ok])
-                gems=gems.assign(_rank=pd.to_numeric(gems["potencial_teto"],errors="coerce")*.6
-                                 + pd.to_numeric(gems["qualidade"],errors="coerce").fillna(40)*.25 + gems["_aff"]*.15)
-                gems=rank_by(gems,["_rank","confianca_pct"]).head(60)
+            # rodada 34: a regra mora em `engine.young_gems` (a bateria dos motores usava uma cópia que já era outra)
+            gems = E.young_gems(_not_ours(pool, team, version, roster), financial, cap, keep_unknown)
             if gems.empty:
                 empty_state("Nenhuma joia com amostra mínima", "Só aparecem jovens com dados estatísticos suficientes.", "💎")
             else:
