@@ -44,6 +44,12 @@ class _ScoutProvider:
     def roster(self, club):
         return self._r, self._a, self._used
 
+    def not_ours(self, club):
+        from src.scout import snapshot as S
+        from src.ui.pages.scout import _not_ours
+
+        return lambda d: _not_ours(d, club, S.version(), self._r)
+
     def buyer(self, club, roster):
         return self._b
 

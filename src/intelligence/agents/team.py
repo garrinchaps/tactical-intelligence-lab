@@ -147,7 +147,7 @@ class Scout:
         res = []
         for g in groups:
             r = OP.scan(provider.universe(), g, b.pedido["clube"], b.facts["financas"], provider.notes(),
-                        club_aliases=b.facts.get("aliases"), age_max=b.pedido.get("idade_max"),
+                        club_aliases=b.facts.get("aliases"), nossos=provider.not_ours(b.pedido["clube"]), age_max=b.pedido.get("idade_max"),
                         price_max=b.pedido.get("preco_max_eur"), per_band=(10 if b.pedido.get("min_caracteristicas") else 4) if b.facts.get("grupo") else 2)
             res.append(r)
             n = sum(len(v) for v in r["faixas"].values())
@@ -472,12 +472,14 @@ def why_not(question: str, last: Dict[str, Any], universe=None, notes_rows=None)
     name = Q.display_name(Q.named_player(question))
     if not name:
         return ""
+    p = last.get("pedido") or {}
+    club = p.get("clube")
+    nossos = None
     if universe is None:
         from src.intelligence.agents.provider import AppProvider
 
-        universe = AppProvider().universe()
-    p = last.get("pedido") or {}
-    club = p.get("clube")
+        prov = AppProvider()
+        universe, nossos = prov.universe(), (prov.not_ours(club) if club else None)
     groups = [g for g in (last.get("grupos_alvo") or []) if g]
     if notes_rows is None and last.get("notas") is not None:
         notes_rows = last["notas"]
@@ -499,7 +501,7 @@ def why_not(question: str, last: Dict[str, Any], universe=None, notes_rows=None)
         e = OP.explain(universe, name, g, club, last.get("financas") or {}, notes,
                        club_aliases=last.get("aliases") or [club], age_max=p.get("idade_max"),
                        price_max=p.get("preco_max_eur"), realista=bool(p.get("realista")),
-                       min_traits=p.get("min_caracteristicas"),
+                       min_traits=p.get("min_caracteristicas"), nossos=nossos,
                        trait_dims=(Q.DEFENSIVE if p.get("tipo_caracteristica") == "defensiva" else Q.OFFENSIVE
                                    if p.get("tipo_caracteristica") == "ofensiva" else None))
         if e["status"] in ("nao_encontrado", "ambiguo", "sem_mercado"):

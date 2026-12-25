@@ -21,7 +21,7 @@ Transfermarkt; o preço real depende de negociação e fica como faixa.
 from __future__ import annotations
 
 import datetime as _dt
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -128,9 +128,11 @@ def _num(df: pd.DataFrame, col: str) -> pd.Series:
 def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict[str, Any],
          all_notes: Optional[List[Dict]] = None, club_aliases: Optional[List[str]] = None,
          refs: Optional[Dict] = None, today: Optional[_dt.date] = None, per_band: int = PER_BAND,
-         age_max: Optional[float] = None, price_max: Optional[float] = None, trace: Optional[Any] = None) -> Dict[str, Any]:
+         age_max: Optional[float] = None, price_max: Optional[float] = None, trace: Optional[Any] = None,
+         nossos: Optional[Callable[[pd.DataFrame], pd.DataFrame]] = None) -> Dict[str, Any]:
     """Candidatos da posição `group` (saída de `squad_intel.classify`) por faixa, com o porquê de cada um.
-    `trace` (rodada 34, `scout.trace.Trace`): registro opcional de quem saiu em cada etapa, sem mudar nada."""
+    `trace` (rodada 34, `scout.trace.Trace`): registro opcional de quem saiu em cada etapa, sem mudar nada.
+    `nossos` (rodada 34): tira o elenco e os emprestados do clube (`scout.ownership`), que podem estar em outro clube no mercado."""
     from src.data_lake.ids import team_core
 
     today = today or _dt.date.today()
@@ -155,6 +157,9 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
     if "clube" in pool:
         pool = pool[~pool["clube"].map(lambda c: team_core(str(c)) in own)]
     gone("proprio_clube", before)
+    if nossos is not None:
+        before, pool = pool.index, nossos(pool)
+        gone("nosso_elenco", before)
     before = pool.index
     if "pid" in pool:
         pool = pool.drop_duplicates("pid")
@@ -371,7 +376,7 @@ def explain(universe: pd.DataFrame, name: str, group: Dict[str, Any], club: str,
             refs: Optional[Dict] = None, today: Optional[_dt.date] = None, age_max: Optional[float] = None,
             price_max: Optional[float] = None, realista: bool = False,
             min_traits: Optional[int] = None, trait_dims: Optional[List[str]] = None,
-            row_index: Any = None) -> Dict[str, Any]:
+            row_index: Any = None, nossos: Optional[Callable[[pd.DataFrame], pd.DataFrame]] = None) -> Dict[str, Any]:
     """"E o fulano?" — a MESMA régua do `scan` aplicada a UM nome, dizendo a primeira regra que o barra (ou a faixa em
     que ele entra). Nunca inventa: nome fora do mercado do Scout = "não está no mercado".
     `row_index` (rodada 34): linha exata do mercado (quem vem de outra aba já sabe qual é) — sem procurar pelo nome,
@@ -404,8 +409,8 @@ def explain(universe: pd.DataFrame, name: str, group: Dict[str, Any], club: str,
     def no(rule, txt):
         return {"status": "barrado", "regra": rule, "linha": row, "texto": f"{who}: {txt}"}
 
-    if team_core(str(row.get("clube"))) in own:
-        return no("proprio_clube", f"já é do {club}")
+    if team_core(str(row.get("clube"))) in own or (nossos is not None and nossos(universe.loc[[hit]]).empty):
+        return no("proprio_clube", f"já é do {club}" + ("" if team_core(str(row.get("clube"))) in own else " (elenco ou emprestado por ele)"))
     pn0 = MI.player_notes(all_notes, row.get("nome"))
     if any(n.get("tipo") == "idolo_rival" for n in pn0):            # o motivo mais forte vem primeiro
         return no("fora", "ídolo/identificado com rival: " + "; ".join(str(n.get("texto")) for n in pn0

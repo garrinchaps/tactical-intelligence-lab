@@ -7,7 +7,7 @@ Votos 👍/👎 aparecem como nota humana separada (origem: você) e não mudam 
 from __future__ import annotations
 
 import html
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 import pandas as pd
 import streamlit as st
@@ -208,7 +208,7 @@ def _dossier(row: Dict[str, Any], rk: pd.DataFrame) -> None:
 
 def render(team: str, version: str, universe: pd.DataFrame, roster: pd.DataFrame, buyer: Dict[str, Any],
            country: str, competition: str = "", votes: Optional[Dict[str, Any]] = None,
-           used_roles: Optional[set] = None) -> None:
+           used_roles: Optional[set] = None, nossos: Optional[Callable[[pd.DataFrame], pd.DataFrame]] = None) -> None:
     key = "".join(ch for ch in str(team).lower() if ch.isalnum())[:40]
     if roster is None or roster.empty:
         st.info("Sem elenco identificado do clube: o diagnóstico precisa do elenco (escalações/elenco inscrito).")
@@ -222,7 +222,7 @@ def render(team: str, version: str, universe: pd.DataFrame, roster: pd.DataFrame
         return
     with st.spinner("Medindo qualidade, encaixe na função, potencial e viabilidade..."):
         res = Dc.evaluate(universe, prof, buyer=buyer, buyer_country=country, roster=roster, votes=votes,
-                          competition=competition, buyer_league=str((buyer or {}).get("liga") or competition))
+                          competition=competition, buyer_league=str((buyer or {}).get("liga") or competition), nossos=nossos)
     if res["erros"]:
         st.warning("Perfil incompleto: " + "; ".join(res["erros"]))
         return

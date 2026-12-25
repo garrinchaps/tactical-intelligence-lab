@@ -21,6 +21,7 @@ import pandas as pd
 from src.recruitment import market_intel as MI
 from src.recruitment import opportunities as OP
 from src.recruitment import squad_intel as SI
+from src.scout import ownership as OWN
 
 ON = ("1", "true", "sim", "yes", "on")
 
@@ -53,6 +54,7 @@ class Nucleo:
         self.aliases = list(aliases or [club])
         self.notes = list(notes or [])
         self.finance = MI.club_finance(club, buyer or {}, self.notes)
+        self.nossos = lambda d: d[~OWN.mine(d, self.aliases, roster)]
         self.x = xray if xray is not None else SI.xray(roster, self.universe, self.notes, evaluations, club=club,
                                                        club_aliases=self.aliases, used_roles=used_roles)
         self.groups = {g["chave"]: g for g in self.x.get("grupos", [])}
@@ -72,7 +74,7 @@ class Nucleo:
                    "motivo": "posição fora do raio-X deste elenco (o clube não usa ou não há elenco identificado)"}
         else:
             e = OP.explain(self.universe, name, g, self.club, self.finance, self.notes, club_aliases=self.aliases,
-                           refs=self.refs, row_index=row_index)
+                           refs=self.refs, row_index=row_index, nossos=self.nossos)
             first = str(e.get("texto") or "").split("\n")[0]
             out = {"status": e.get("status"), "regra": e.get("regra"),
                    "faixa": OP.band_label(e["candidato"]) if e.get("candidato") else None,

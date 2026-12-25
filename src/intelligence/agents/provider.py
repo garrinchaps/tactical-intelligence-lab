@@ -3,7 +3,7 @@ elenco do clube como na tela do Scout, registro de mercado e avaliações do lab
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 
@@ -23,6 +23,11 @@ class FrameProvider:
 
     def roster(self, club: str) -> Tuple[pd.DataFrame, List[str], Optional[set]]:
         return self._r.get(club, pd.DataFrame()), [club], self._used.get(club)
+
+    def not_ours(self, club: str) -> Callable[[pd.DataFrame], pd.DataFrame]:
+        from src.scout import ownership as OWN
+
+        return lambda d: d[~OWN.mine(d, [club], self._r.get(club))]
 
     def buyer(self, club: str, roster: pd.DataFrame) -> Dict[str, Any]:
         return self._b.get(club, {})
@@ -92,6 +97,14 @@ class AppProvider:
                 used = None
             self._cache[key] = (sq, aliases, used)
         return self._cache[key]
+
+    def not_ours(self, club: str) -> Callable[[pd.DataFrame], pd.DataFrame]:
+        """O mercado sem quem já é do clube (elenco e emprestados), pela mesma regra das outras abas do Scout."""
+        from src.scout import snapshot as S
+        from src.ui.pages.scout import _not_ours
+
+        roster = self.roster(club)[0]
+        return lambda d: _not_ours(d, club, S.version(), roster)
 
     def buyer(self, club: str, roster: pd.DataFrame) -> Dict[str, Any]:
         try:

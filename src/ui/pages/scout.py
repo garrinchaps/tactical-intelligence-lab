@@ -245,20 +245,24 @@ def _loans(team, version):
     return out + [x for x in _manual_loans(team) if (x["name"], x["direction"]) not in known]
 
 
+def _aliases(team):
+    try:
+        from src.ui.pages.clubs import same_team_names
+
+        return same_team_names(team) or [team]
+    except Exception:
+        return [team]
+
+
 def _not_ours(df, team, version, roster=None):
-    """Rodada 20: nunca sugere ao clube quem ele mesmo emprestou (nem quem já é do elenco)."""
+    """Rodada 20: nunca sugere ao clube quem ele mesmo emprestou (nem quem já é do elenco). Rodada 34: pela identidade
+    (`scout.ownership`) — só pelo nome, o goleiro "Otavio Costa" era oferecido ao próprio Cruzeiro (o elenco diz "Otávio") e o Danilo
+    do Botafogo sumia da lista do Flamengo por causa do outro Danilo."""
     if df is None or df.empty:
         return df
-    from src.data_lake.ids import player_core as _pc
+    from src.scout import ownership as OWN
 
-    own = {_pc(x.get("name")) for x in _loans(team, version) if x.get("direction") == "out"}
-    if roster is not None and not roster.empty and "nome" in roster:
-        own |= set(roster["nome"].astype(str).map(_pc))
-    own.discard("")
-    if not own:
-        return df
-    core = df["_core"].astype(str) if "_core" in df else df["nome"].astype(str).map(_pc)
-    return df[~core.isin(own)]
+    return df[~OWN.mine(df, [team, *_aliases(team)], roster, _loans(team, version))]
 
 
 MANUAL_LOANS_DDL = ("CREATE TABLE IF NOT EXISTS scout_manual_loans (club TEXT, name TEXT, direction TEXT, other_club TEXT, "
@@ -1126,11 +1130,11 @@ def _profile_groups(ranked: pd.DataFrame, roster: pd.DataFrame, budget: float, p
             # · 0%" e estrela fora do patamar — Bowen, Kim Min-jae — entrando no Cruzeiro). Só os 300 melhores da posição.
             extra = rank_by(extra, "qualidade").head(300)
             extra = enrich(extra)
-        extra = extra[~extra["nome"].isin(d["nome"])]
         extra.index = [10_000_000 + int(i) if isinstance(i, (int, np.integer)) else 10_000_000 + k
                        for k, i in enumerate(extra.index)]
         d = pd.concat([d, extra], sort=False)
         d = d[~d.index.duplicated(keep="first")]
+        d = d[E._first_of_each_person(d)]                 # rodada 34: uma vez cada PESSOA (antes por nome: o homônimo sumia)
     role = d.get("papel_alvo", d.get("papel")).astype(str)
     tq = _starter_quality(roster)
     starter = role.map(tq).astype(float)
@@ -1645,11 +1649,7 @@ def render(_ctx=None):
                     bc2.caption("Verba desconhecida: a base não tem compras nem valor de mercado do elenco deste "
                                 "clube. Com 0, as sugestões NÃO são cortadas pelo preço — ponha a verba real se souber.")
                 try:
-                    _pool5 = _apply_ai_filters(pool, f5)
-                    if team and "clube" in _pool5:
-                        from src.data_lake.ids import team_core as _tcp
-
-                        _pool5 = _pool5[_pool5["clube"].map(lambda c: _tcp(str(c))) != _tcp(team)]
+                    _pool5 = _not_ours(_apply_ai_filters(pool, f5), team, version, roster)
                 except Exception:
                     _pool5 = None
                 def _enrich(df_, _fin=financial, _c=country, _comp=competition, _stars=bool(f5.get("stars"))):
@@ -1736,7 +1736,8 @@ def render(_ctx=None):
             try:
                 RV.render(team, version, pool, roster, {**financial, "liga": competition}, country, competition,
                           votes=E.player_votes(service.db, team),
-                          used_roles=E.roles_used(service.db, aliases))
+                          used_roles=E.roles_used(service.db, aliases),
+                          nossos=lambda d: _not_ours(d, team, version, roster))
             except Exception as exc:  # noqa: BLE001 — a aba não derruba o Scout
                 from src.ui.components import error_state
 

@@ -16,7 +16,7 @@ Rodada 29 — ÍNDICE DE RECOMENDAÇÃO CONTEXTUAL que não esconde as quatro di
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -153,9 +153,11 @@ def _human_note(core: str, votes: Optional[Dict[str, Tuple[int, int]]]) -> str:
 
 
 def candidate_pool(universe: pd.DataFrame, profile: SearchProfile, buyer: Optional[Dict[str, Any]] = None,
-                   limit: int = 300, trace: Optional[Any] = None) -> Tuple[pd.DataFrame, Dict[str, int]]:
+                   limit: int = 300, trace: Optional[Any] = None,
+                   nossos: Optional[Callable[[pd.DataFrame], pd.DataFrame]] = None) -> Tuple[pd.DataFrame, Dict[str, int]]:
     """Pré-seleção vetorial (barata): posição compatível, fora do próprio clube, idade, verba grosseira, sem duplicata.
-    `trace` (rodada 34, `scout.trace.Trace`): registro opcional de quem saiu em cada etapa, sem mudar nada."""
+    `trace` (rodada 34, `scout.trace.Trace`): registro opcional de quem saiu em cada etapa, sem mudar nada.
+    `nossos` (rodada 34): tira o elenco e os emprestados do clube (`scout.ownership`), que podem estar em outro clube no mercado."""
     from src.data_lake.ids import team_core
     from src.squad.formations import fit as pos_fit
 
@@ -182,6 +184,10 @@ def candidate_pool(universe: pd.DataFrame, profile: SearchProfile, buyer: Option
         stats["proprio_clube"] = int(mine.sum())
         before, u = u, u[~mine]
         gone("proprio_clube", before)
+    if nossos is not None:
+        before, u = u, nossos(u)
+        stats["proprio_clube"] += len(before) - len(u)
+        gone("nosso_elenco", before)
     age = pd.to_numeric(u["idade"], errors="coerce") if "idade" in u else pd.Series(np.nan, index=u.index)
     bad = pd.Series(False, index=u.index)
     if profile.idade_min is not None:
@@ -216,7 +222,8 @@ def candidate_pool(universe: pd.DataFrame, profile: SearchProfile, buyer: Option
 def evaluate(universe: pd.DataFrame, profile: SearchProfile, buyer: Optional[Dict[str, Any]] = None,
              buyer_country: str = "", roster: Optional[pd.DataFrame] = None,
              votes: Optional[Dict[str, Tuple[int, int]]] = None, refs=None, limit: int = 300,
-             competition: str = "", buyer_league: str = "", trace: Optional[Any] = None) -> Dict[str, Any]:
+             competition: str = "", buyer_league: str = "", trace: Optional[Any] = None,
+             nossos: Optional[Callable[[pd.DataFrame], pd.DataFrame]] = None) -> Dict[str, Any]:
     """Avalia os candidatos do perfil. Devolve ranking, fora do perfil, sem base, sensibilidade e o que foi usado."""
     from src.scout import roles as R
 
@@ -228,7 +235,7 @@ def evaluate(universe: pd.DataFrame, profile: SearchProfile, buyer: Optional[Dic
     if refs is None:
         refs = R.reference(universe) if universe is not None and not universe.empty else {}
     w = weights_for(profile.objetivo, profile.posicao)
-    pool, stats = candidate_pool(universe, profile, buyer, limit, trace)
+    pool, stats = candidate_pool(universe, profile, buyer, limit, trace, nossos)
     starter_q = None
     if roster is not None and not roster.empty and "papel" in roster and "qualidade" in roster:
         from src.squad.formations import fit as pos_fit

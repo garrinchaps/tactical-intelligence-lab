@@ -114,7 +114,7 @@ def raio_x(u: pd.DataFrame, cell: Cell, per_band: int = 4) -> Run:
     run = Run("A", regua=_minimum(cell.grupo))
     b = Board({"clube": cell.clube, "posicao": cell.grupo["chave"]})
     r = OP.scan(u, cell.grupo, cell.clube, cell.financas, cell.notas, club_aliases=cell.aliases, refs=cell.refs,
-                per_band=per_band, trace=run.trace)
+                per_band=per_band, trace=run.trace, nossos=cell.nossos)
     b.facts.update(grupo=cell.grupo, xray={"grupos": [cell.grupo]}, financas=cell.financas, varredura=[r])
     for step in (T.Tatico(), T.Desempenho(), T.Fiscalizador(), T.Auditor()):
         step.run(b, None)
@@ -153,7 +153,7 @@ def recrutamento(u: pd.DataFrame, cell: Cell) -> Run:
 
     run = Run("C", regua=_roster_best(cell, exact=False, below=Dc.BELOW_STARTER))
     r = Dc.evaluate(market(u), search_profile(cell), buyer={**cell.comprador, "liga": cell.liga}, buyer_country=cell.pais,
-                    roster=cell.elenco, refs=cell.refs, competition=cell.liga, buyer_league=cell.liga, trace=run.trace)
+                    roster=cell.elenco, refs=cell.refs, competition=cell.liga, buyer_league=cell.liga, trace=run.trace, nossos=cell.nossos)
     if r["erros"]:
         raise ValueError("perfil inválido: " + "; ".join(r["erros"]))
     run.ordem, run.lista = run.trace.ordem, run.trace.ordem[:TOP]
