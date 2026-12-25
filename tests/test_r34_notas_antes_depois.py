@@ -110,6 +110,37 @@ def test_o_texto_publico_nao_leva_nome_nem_valor():
     assert len(names) >= 3 and "Fulano" in names[0] and "1000000" not in "".join(names)
 
 
+def parts(d, **kw):
+    """O mercado como a fotografia do Scout guarda: os pedaços da nota ao lado dela."""
+    base = dict(clube_liga="Argentina — Liga Profesional", idade=22.0, valor_mercado_eur=3e6, ovr_desempenho=60.0, ovr_nivel=70.0)
+    return d.assign(**{k: kw.get(k, [v] * len(d)) for k, v in base.items()})
+
+
+def test_cada_mudanca_de_nota_diz_o_que_mudou():
+    rows = [(i, None, n, "San Lorenzo", "LB", q, 1500) for i, (n, q) in enumerate([("Um", 67), ("Dois", 70), ("Tres", 60), ("Quatro", 60), ("Cinco", 80)], 1)]
+    a = parts(market(rows))
+    b = parts(market(rows).assign(qualidade=[46, 60, 66, 54, 80], papel=["LB", "LB", "CB", "LB", "LB"], minutos_12m=[1500, 1500, 3000, 1500, 1500]),
+              valor_mercado_eur=[np.nan, 3e6, 3e6, 3e6, 3e6], ovr_nivel=[70, 55, 70, 70, 70], clube_liga=["Argentina — Liga Profesional", "Primera B", *["Argentina — Liga Profesional"] * 3])
+    p = RC.pair(a, b)[0]
+    c = RC.causes(a, b, p)
+    assert c["descem"]["n"] == 3 and c["sobem"]["n"] == 1                                   # quem não mudou 5 pontos fica de fora
+    assert c["descem"]["o_que"] == {"valor de mercado": 1, "liga": 1, "nível": 1, "nada dele": 1}
+    assert c["sobem"]["o_que"] == {"função": 1, "minutos": 1}
+    line = next(x for x in RC.movers(a, b, p, 5) if x.startswith("- Um "))
+    assert "mudou: valor de mercado (tinha → não tem)" in line and "3000000" not in line and "3e" not in line
+    assert "liga Argentina — Liga Profesional → Primera B; nível 70 → 55" in next(x for x in RC.movers(a, b, p, 5) if x.startswith("- Dois "))
+    assert "mudou: nada dele (só a régua)" in next(x for x in RC.movers(a, b, p, 5) if x.startswith("- Quatro "))
+
+
+def test_o_que_mudou_vai_para_o_texto_publico_sem_nome():
+    a = parts(market([(i, None, f"Fulano{i}", "Clube", "ST", 60 + i, 900) for i in range(12)]))
+    b = a.assign(qualidade=a["qualidade"] - 7, ovr_nivel=50.0)
+    lists = {"Clube|ST": {"A": []}}
+    s = RC.compare((a, ranking([("fulano1", "L", "26", "Clube", "ST", 900, 60.0)], {}), lists), (b, ranking([("fulano1", "L", "26", "Clube", "ST", 900, 60.0)], {}), lists))
+    text = RC.to_md(s)
+    assert "| nível | 12 de 12 (100%) | — |" in text and "Fulano" not in text
+
+
 def test_quem_perdeu_os_minutos_e_listado_com_quem_pode_ter_ficado_com_eles():
     """Perder os minutos é o sinal de uma pessoa partida em duas: mostra também a linha do mesmo clube com nome parecido, que só existe depois."""
     a = market([(None, 9, "Arnaud Kalimuendo-Muinga", "Forest", "ST", 74, 1537), (2, None, "Bia", "PSV", "GK", 65, 900)])

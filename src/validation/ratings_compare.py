@@ -18,6 +18,7 @@ from src.data_lake.ids import player_core, team_core
 COLUMNS = (("qualidade", "nota do Scout"), ("potencial", "potencial"), ("minutos_12m", "minutos no ano"), ("rating_12m", "nota média dos jogos no ano"))
 STEPS = (1, 3, 5)
 TOPS = (11, 50, 100, 500)
+FAR = 5                   # pontos de nota: daqui para cima a mudança pede explicação
 ENGINES = {"A": "A Raio-X", "B": "B Top 5", "C": "C Recrutamento", "D": "D Joias U23"}
 FAMILIES = {"GK": "goleiro", "CB": "zagueiro", "FB": "lateral", "DM": "volante", "CM": "meia central", "AM": "meia ofensivo", "WIDE": "ponta",
             "ST": "centroavante", "MID": "meio-campo", "": "sem função"}
@@ -173,12 +174,46 @@ def scout(a: pd.DataFrame, b: pd.DataFrame) -> Dict[str, Any]:
     out["familias"] = {f: shift(g["x"], g["y"]) for f, g in q.groupby(q["papel"].map(FAMILY).fillna("")) if f}
     full = q.dropna(subset=["x", "y"])
     out["ordem"] = round(float(full["x"].rank().corr(full["y"].rank())), 3) if len(full) >= 20 else None
+    out["o_que_mudou"] = causes(a, b, p)
     ma, mb = _num(x, "minutos_12m").to_numpy(), _num(y, "minutos_12m").to_numpy()
     ok = (ma > 0) & (mb > 0)
     ratio = mb[ok] / ma[ok]
     out["minutos"] = {"n": int(ok.sum()), "iguais": int((np.abs(ratio - 1) < .02).sum()), "caem_para_metade": int((ratio < .6).sum()),
                       "caem": int(((ratio >= .6) & (ratio <= .98)).sum()), "sobem": int((ratio >= 1.02).sum())}
     return out
+
+
+def changed(x: pd.DataFrame, y: pd.DataFrame) -> Dict[str, pd.Series]:
+    """O que mudou em cada par (linhas na mesma ordem), entre os ingredientes da nota que a fotografia guarda. "" = igual. A base é a mesma nas duas
+    versões: valor de mercado e idade só mudam quando muda o cadastro ligado à pessoa. O valor nunca é escrito."""
+    blank = pd.Series("", index=x.index)
+    text = lambda d, c: d[c].fillna("").astype(str).str.strip() if c in d else blank
+    num = lambda c: (_num(x, c), _num(y, c)) if c in x and c in y else (blank.map(lambda _: np.nan),) * 2
+    g = lambda v: "—" if pd.isna(v) else f"{v:g}"
+
+    def words(c: str) -> pd.Series:
+        u, v = text(x, c), text(y, c)
+        return (u.where(u.ne(""), "—") + " → " + v.where(v.ne(""), "—")).where(u.ne(v), "")
+
+    def numbers(c: str, step: float, ratio: bool = False) -> pd.Series:
+        u, v = num(c)
+        far = (v / u.where(u > 0) - 1).abs() > step if ratio else (v - u).abs() >= step
+        return pd.Series([f"{g(i)} → {g(j)}" for i, j in zip(u, v)], index=x.index).where(far | u.notna().ne(v.notna()), "")
+
+    u, v = (s.where(s > 0) for s in num("valor_mercado_eur"))
+    value = pd.Series(np.select([u.notna() & v.isna(), u.isna() & v.notna(), (v / u - 1).abs() > .01], ["(tinha → não tem)", "(não tinha → tem)", "(de outro cadastro)"], ""), index=x.index)
+    return {"clube": words("clube"), "liga": words("clube_liga"), "função": words("papel"), "idade": numbers("idade", 1), "valor de mercado": value,
+            "minutos": numbers("minutos_12m", .02, ratio=True), "nota dos jogos": numbers("rating_12m", .1), "desempenho na função": numbers("ovr_desempenho", 10),
+            "nível": numbers("ovr_nivel", 3)}
+
+
+def causes(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame) -> Dict[str, Dict[str, Any]]:
+    """Entre quem subiu ou desceu `FAR` pontos ou mais: em quantos cada ingrediente mudou (um atleta pode contar em vários)."""
+    x, y = a.loc[p["a"]].reset_index(drop=True), b.loc[p["b"]].reset_index(drop=True)
+    d, what = _num(y, "qualidade") - _num(x, "qualidade"), changed(x, y)
+    hit = pd.DataFrame({k: v.ne("") for k, v in what.items()})
+    hit["nada dele"] = ~hit.any(axis=1)
+    return {k: {"n": int(m.sum()), "o_que": {c: int(n) for c, n in hit[m].sum().items() if n}} for k, m in (("descem", d <= -FAR), ("sobem", d >= FAR))}
 
 
 def compare(before: tuple, after: tuple) -> Dict[str, Any]:
@@ -214,7 +249,10 @@ def movers(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame, n: int = 40, min_m
     v = lambda s, i: "—" if pd.isna(s[i]) else f"{s[i]:g}"
     qa, qb, ma, mb, ra, rb = (_num(t, c) for c in ("qualidade", "minutos_12m", "rating_12m") for t in (x, y))
     line = lambda i: (f"- {y.at[i, 'nome']} ({y.at[i, 'clube']}, {y.at[i, 'papel']}): nota {v(qa, i)} → {v(qb, i)} · minutos no ano {v(ma, i)} → "
-                      f"{v(mb, i)} · nota dos jogos {v(ra, i)} → {v(rb, i)}")
+                      f"{v(mb, i)} · nota dos jogos {v(ra, i)} → {v(rb, i)} · mudou: "
+                      + ("; ".join(f"{k} {s[i]}" for k, s in what.items() if s[i] and k not in ("minutos", "nota dos jogos"))
+                         or ("só minutos ou nota dos jogos" if what["minutos"][i] or what["nota dos jogos"][i] else "nada dele (só a régua)")))
+    what = changed(x, y)
     up, down = order.index[::-1][:n], order.index[:n]
     return [line(i) for i in up if d[i] > 0] + [line(i) for i in down if d[i] < 0]
 
@@ -273,7 +311,13 @@ def to_md(s: Dict[str, Any]) -> str:
     line = lambda n, v: (f"| {n} | {_i(v['n'])} | {_x(v['mediana'])} | {_x(v['p10'])} e {_x(v['p90'])} | {_of(v['mudou']['1'], v['n'])} | "
                          f"{_of(v['mudou']['3'], v['n'])} | {_of(v['mudou']['5'], v['n'])} | {_i(v['ganhou'])} | {_i(v['perdeu'])} |")
     L += [line(names[k], v) for k, v in c["colunas"].items()] + [line(f"nota do Scout · {FAMILIES.get(f, f)}", v) for f, v in c["familias"].items()]
-    w = c["minutos"]
+    w, why = c["minutos"], c["o_que_mudou"]
+    if why["descem"]["n"] or why["sobem"]["n"]:
+        cell = lambda k, side: _of(why[side]["o_que"][k], why[side]["n"]) if why[side]["o_que"].get(k) else "—"
+        L += ["", f"O que mudou em quem desceu ou subiu {FAR} pontos ou mais (um atleta pode contar em várias linhas; \"nada dele\" = os números dele são "
+                  "os mesmos e a régua, que é feita com todos, se moveu):", "", "| ingrediente | descem | sobem |", "|---|---|---|"]
+        keys = sorted({*why["descem"]["o_que"], *why["sobem"]["o_que"]}, key=lambda k: -why["descem"]["o_que"].get(k, 0) - why["sobem"]["o_que"].get(k, 0))
+        L += [f"| {k} | {cell(k, 'descem')} | {cell(k, 'sobem')} |" for k in keys]
     L += ["", f"Minutos no ano, de quem tem nos dois ({_i(w['n'])}): iguais {_of(w['iguais'], w['n'])}, caem para a metade ou quase "
               f"{_of(w['caem_para_metade'], w['n'])}, caem menos {_of(w['caem'], w['n'])}, sobem {_of(w['sobem'], w['n'])}.",
           f"Ordem da nota do Scout: ρ {_x(c['ordem'])}. Continuam no topo: " + ", ".join(f"{a} dos {n} primeiros" for a, n in c["topo"].values()) + ".", "",
