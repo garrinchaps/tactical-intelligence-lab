@@ -424,12 +424,16 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
         metric_columns[f"{m}_p90"] = np.where(enough[m], tot * 90 / np.clip(cov_m, 1, None), np.nan)
         metric_columns[f"{m}_min_cob"] = cov_m
     out = pd.concat([out, pd.DataFrame(metric_columns, index=out.index)], axis=1)
-    def ratio(a, b, minimum=5):
-        ta, tb = out[f"{a}_tot"], out[f"{b}_tot"]
-        return (100 * ta / tb).where((tb >= minimum) & enough[b])
+    def ratio(a, b, minimum=5, lost=False):
+        """% de `a` em `b` só nas partidas em que a fonte mediu os dois (com `lost`, `b` são os perdidos: o total é a soma)."""
+        both = (cov[a] & cov[b]).to_numpy()
+        t = pd.DataFrame({"a": g[a].fillna(0).where(both, 0), "b": g[b].fillna(0).where(both, 0), "m": g["minutes"].where(both, 0)}
+                         ).groupby([g[c] for c in key], sort=False).sum()
+        ta, tb, m = t["a"].to_numpy(), t["b"].to_numpy() + (t["a"].to_numpy() if lost else 0), t["m"].to_numpy()
+        ok = (tb >= minimum) & (m > 0) & (m >= MIN_COVERED * out["minutes"].to_numpy())
+        return pd.Series(np.where(ok, 100 * ta / np.where(tb > 0, tb, 1), np.nan), index=out.index)
     out["pass_pct"], out["drb_pct"], out["aer_pct"] = ratio("pass", "pass_t"), ratio("drb", "drb_t"), ratio("aer", "aer_t")
-    dsum = out["duel_w_tot"] + out["duel_l_tot"]
-    out["duel_pct"] = (100 * out["duel_w_tot"] / dsum).where((dsum >= 10) & enough["duel_w"] & enough["duel_l"])
+    out["duel_pct"] = ratio("duel_w", "duel_l", 10, lost=True)
     dmin = g["minutes"].where(g["def_adj_g"].notna(), 0)
     g["_dw"] = g["def_adj_g"].fillna(0)
     out["def_min_cob"] = g.assign(_dm=dmin).groupby(key, sort=False)["_dm"].sum().values

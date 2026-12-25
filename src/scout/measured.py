@@ -33,3 +33,8 @@ def per90(total, minutes, played):
     """Total por 90 minutos MEDIDOS; vazio quando a medição cobre pouco do que ele jogou (`MIN_COVERED`, `REPRESENTATIVE`)."""
     enough = (minutes > 0) & ((minutes >= MIN_COVERED * played) | (minutes >= REPRESENTATIVE))
     return total * 90 / minutes.where(enough)
+
+
+def together(ok: pd.Series, tried: pd.Series):
+    """Certos e tentados só das atuações em que a fonte mediu os DOIS: tentativa de um jogo sem o certo medido não é erro."""
+    return ok.where(tried.notna()), tried.where(ok.notna())

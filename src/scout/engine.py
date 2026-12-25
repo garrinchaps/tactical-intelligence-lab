@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from src.data_lake.ids import player_core, team_core
-from src.scout.measured import measured, per90
+from src.scout.measured import measured, per90, together
 from src.scout.ordering import rank_by
 from src.squad.formations import FORMATIONS, fit, natural_role
 
@@ -99,9 +99,28 @@ def _raw_keys(raw_key) -> tuple:
     return tuple(raw_key) if isinstance(raw_key, (tuple, list)) else (raw_key,)
 
 
-def derived_rates(out):
+# taxa → (certos, tentados, mínimo de tentativas); o duelo não tem "disputados": são os ganhos + os perdidos
+RATES = {"pass_rate_pct": ("passes_acc", "passes_tot", 40), "duel_rate_pct": ("duel_won", "duel_lost", 15),
+         "aerial_pct": ("aerials_won", "aerials_tot", 8), "dribble_pct": ("dribbles", "dribbles_tot", 6),
+         "cross_pct": ("crosses_acc", "crosses_tot", 8), "long_ball_pct": ("long_balls", "long_balls_tot", 10),
+         "shot_acc_pct": ("shots_on_target", "shots", 8)}
+
+
+def _same_games(rows: pd.DataFrame, group: np.ndarray, index: pd.Index, weight=1.0) -> Dict[str, tuple]:
+    """Rodada 34: certos e tentados de cada taxa somados só nas atuações em que a fonte mediu os dois (`measured.together`)."""
+    out = {}
+    for rate, (a, b, _) in RATES.items():
+        if a in rows and b in rows:
+            x, y = together(pd.to_numeric(rows[a], errors="coerce") * weight, pd.to_numeric(rows[b], errors="coerce") * weight)
+            t = pd.DataFrame({"a": x, "b": x + y if rate == "duel_rate_pct" else y}).groupby(group).sum(min_count=1).reindex(range(len(index)))
+            out[rate] = (pd.Series(t["a"].to_numpy(), index=index), pd.Series(t["b"].to_numpy(), index=index))
+    return out
+
+
+def derived_rates(out, same: Optional[Dict[str, tuple]] = None):
     """% de acerto a partir das SOMAS (passe, duelo, aéreo, drible, cruzamento, bola longa, chute no alvo). Funciona
-    com dict (um atleta) ou DataFrame (vários). Amostra mínima por taxa; abaixo dela fica vazio (não é zero)."""
+    com dict (um atleta) ou DataFrame (vários). Amostra mínima por taxa; abaixo dela fica vazio (não é zero).
+    `same`: os certos e tentados das mesmas atuações (`_same_games`), quando quem chama tem as linhas."""
     def rate(ok, tot, mn):
         a, b = out.get(ok), out.get(tot)
         if isinstance(out, dict):
@@ -127,6 +146,8 @@ def derived_rates(out):
              "aerial_pct": rate("aerials_won", "aerials_tot", 8), "dribble_pct": rate("dribbles", "dribbles_tot", 6),
              "cross_pct": rate("crosses_acc", "crosses_tot", 8), "long_ball_pct": rate("long_balls", "long_balls_tot", 10),
              "shot_acc_pct": rate("shots_on_target", "shots", 8)}
+    for k, (a, b) in (same or {}).items():
+        rates[k] = (100 * a / b.where(b >= RATES[k][2])).round(1)
     for k, v in rates.items():
         out[k] = v
     if isinstance(out, dict):
@@ -328,7 +349,8 @@ def _history_group_totals(rows: pd.DataFrame, group_keys: List[str],
         out[name] = metric_sums[name]
 
     # rodada 34: divide pelos minutos dos jogos em que o número foi MEDIDO, não por todos (`_metrics` deixa vazio onde não foi)
-    of_metric = _measured_minutes(rows, rows["_minutes_num"], grouped.ngroup().to_numpy(), out.index, P90_KEYS)
+    group = grouped.ngroup().to_numpy()
+    of_metric = _measured_minutes(rows, rows["_minutes_num"], group, out.index, P90_KEYS)
     for name in P90_KEYS:
         out[name + "_p90"] = per90(out[name], of_metric[name], out["minutos"]).round(3)
 
@@ -344,7 +366,7 @@ def _history_group_totals(rows: pd.DataFrame, group_keys: List[str],
         duel_means["_duels_duelsWonPercentage"]
     )
     out["duels_won_pct"] = duels.round(2)
-    derived_rates(out)
+    derived_rates(out, _same_games(rows, group, out.index))
 
     # Uma única ordenação atende forma dos últimos cinco jogos e seleção do registro mais recente.
     chronological = rows.sort_values("match_date", ascending=True, kind="stable")
@@ -787,26 +809,20 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
         weighted = raw["_minutes_num"] * tw
         mins_w = weighted.groupby(raw["_pid"]).sum().reindex(career.index)
         career["minutos_ponderados"] = mins_w.round(0)
-        rate_pairs = {"pass_rate_pct": ("passes_acc", "passes_tot"), "duel_rate_pct": ("duel_won", "_dt"),
-                      "aerial_pct": ("aerials_won", "aerials_tot"), "dribble_pct": ("dribbles", "dribbles_tot"),
-                      "cross_pct": ("crosses_acc", "crosses_tot"), "long_ball_pct": ("long_balls", "long_balls_tot"),
-                      "shot_acc_pct": ("shots_on_target", "shots")}
+        person = career.index.get_indexer(raw["_pid"])
         tmp = pd.DataFrame({"_pid": raw["_pid"]})
-        tmp["_dt"] = (raw["duel_won"].fillna(0) + raw["duel_lost"].fillna(0)) * tw
-        for k in set(P90_KEYS) | {"passes_acc", "passes_tot", "duel_won", "aerials_tot", "dribbles_tot", "crosses_tot",
-                                  "long_balls_tot"}:
+        for k in set(P90_KEYS) | {"passes_acc", "duel_won"}:
             if k in raw:
                 tmp[k] = pd.to_numeric(raw[k], errors="coerce") * tw
         sums = tmp.groupby("_pid").sum(min_count=1).reindex(career.index)
         rates = [k for k in (*P90_KEYS, "passes_acc", "duel_won") if k in sums]
-        of_metric = _measured_minutes(raw, weighted, career.index.get_indexer(raw["_pid"]), career.index, rates)
+        of_metric = _measured_minutes(raw, weighted, person, career.index, rates)
         # rodada 28p: colunas montadas num bloco só (uma a uma deixavam o DataFrame fragmentado — aviso de desempenho)
         new_cols: Dict[str, pd.Series] = {}
         for k in rates:
             new_cols[f"{k}_p90w"] = per90(sums[k], of_metric[k], mins_w).round(3 if k in P90_KEYS else 2)
-        for out_k, (a, b) in rate_pairs.items():
-            if a in sums and b in sums:
-                new_cols[f"{out_k}_w"] = (100 * sums[a] / sums[b].where(sums[b] >= 6)).round(1)
+        for out_k, (a, b) in _same_games(raw, person, career.index, tw).items():
+            new_cols[f"{out_k}_w"] = (100 * a / b.where(b >= 6)).round(1)
         if new_cols:
             career = pd.concat([career.drop(columns=[c for c in new_cols if c in career.columns]),
                                 pd.DataFrame(new_cols, index=career.index)], axis=1)
