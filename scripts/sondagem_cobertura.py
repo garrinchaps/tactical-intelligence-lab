@@ -200,13 +200,30 @@ def linked_md(a: pd.DataFrame, g: pd.DataFrame) -> str:
     # atletas: quem cada fonte escreve de um jeito fica com um nome só (`same_match.athlete_names`)
     one = a[a["written"] != a["core"]]
     one = one.groupby(["written", "core"]).agg(n=("match_id", "size"), t=("team_name", lambda t: t.mode().iat[0])).reset_index()
-    like = [SM._alike(x, y) for x, y in zip(one["written"], one["core"])]
+    ids = {k: set(v) for k, v in a[a["_fid"].notna()].groupby(["core", "written"])["_fid"].unique().items()} if "_fid" in a else {}
+    others = a.groupby("core")["written"].agg(set)
+
+    def why(old: str, new: str) -> str:
+        """A prova da junção: o mesmo id da FotMob com dois nomes, nomes parecidos, uma terceira grafia parecida com as duas, ou só os jogos."""
+        if ids.get((new, old), set()) & set().union(*(ids.get((new, o), set()) for o in others[new] - {old})):
+            return "id"
+        if SM._alike(old, new):
+            return "parecido"
+        return "terceira" if any(SM._alike(old, o) for o in others[new] - {old, new}) else "jogos"
+
+    one["prova"] = [why(x, y) for x, y in zip(one["written"], one["core"])]
+    n = one["prova"].value_counts().to_dict()
     show = lambda t: " · ".join(f"{r.written} = {r.core} ({r.t}, {r.n})" for r in t.itertuples())
     L += ["", f"Atletas com duas grafias que viraram um nome: {len(one)} pares de nomes, {int(one['n'].sum())} atuações renomeadas. Nomes parecidos: "
-              f"{sum(like)}; só pelos jogos e minutos: {len(one) - sum(like)}."]
-    odd = one[[not x for x in like]].sort_values(["n", "written"], ascending=[True, True])      # um engano apareceria aqui, com poucos jogos
-    L += ["", "Só pelos jogos, as de MENOS jogos: " + show(odd.head(60)), "", "Só pelos jogos, as de mais: " + show(odd.iloc[::-1].head(30)),
-          "", "Parecidas, amostra: " + show(one[like].sample(min(40, sum(like)), random_state=7))]
+              f"{n.get('parecido', 0)}; pelo mesmo id da FotMob: {n.get('id', 0)}; por uma terceira grafia parecida: {n.get('terceira', 0)}; "
+              f"só pelos jogos e minutos: {n.get('jogos', 0)}."]
+    part = lambda k: one[one["prova"].eq(k)].sort_values(["n", "written"], ascending=[True, True])   # o número é o de atuações renomeadas
+    odd = part("jogos")                                                                              # um engano apareceria aqui
+    L += ["", "Só pelos jogos e minutos, as com menos atuações renomeadas: " + show(odd.head(60)),
+          "", "Só pelos jogos e minutos, as com mais: " + show(odd.iloc[::-1].head(30)),
+          "", "Pelo mesmo id, amostra: " + show(part("id").sample(min(25, n.get("id", 0)), random_state=7)),
+          "", "Por uma terceira grafia, amostra: " + show(part("terceira").sample(min(15, n.get("terceira", 0)), random_state=7)),
+          "", "Parecidas, amostra: " + show(part("parecido").sample(min(40, n.get("parecido", 0)), random_state=7))]
     twin = a[a["game"].map(size).gt(1)]
     kept = set(zip(g["match_id"], g["core"]))
     twin = twin.assign(usada=[k in kept for k in zip(twin["match_id"], twin["core"])])

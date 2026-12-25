@@ -6,6 +6,7 @@ jogo: quem tem um nome em cada fonte ficava com parte dos jogos em cada grafia. 
 achavam par pelo nome. A prova da pessoa são os jogos: os dois nomes ocupam a mesma vaga, um em cada fonte, e nunca a mesma lista."""
 
 import json
+from pathlib import Path
 from zlib import crc32
 
 import pandas as pd
@@ -236,3 +237,30 @@ def test_a_nota_dos_rankings_chega_pela_outra_grafia():
                       "apelidos_core": ["andy robertson", "hulk", None], "qualidade": [60.0, 50.0, 55.0]})
     out = E.merge_rankings(u, ev)
     assert out["nota_rankings"].tolist()[0] == 70.0 and pd.isna(out["nota_rankings"].tolist()[1]) and out["nota_rankings"].tolist()[2] == 60.0
+
+
+# ------------------------------------------------------------------ a sondagem diz qual foi a prova de cada junção
+def probe(tmp_path, monkeypatch, ms, **k):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import sondagem_cobertura as SC
+
+    tmp_path.mkdir(exist_ok=True)
+    seen = {}
+    g = EV.player_games(store(tmp_path, ms, **k), since="2026-01-01", audit=seen)
+    return SC.linked_md(seen["antes"], g)
+
+
+def test_a_sondagem_separa_a_juncao_pelo_id_da_que_so_tem_os_jogos(tmp_path, registry, monkeypatch):
+    """O mesmo id da FotMob com dois nomes é prova direta: não pode aparecer como "só pelos jogos" (execução 51788651914: nomes de 1 jogo)."""
+    ms = [match(i, "fotmob", *FM, day=d, rating=7, hx=[n, *REST]) for i, (d, n) in enumerate(zip(DAYS, ["Alemão", "Alemão", "Alexandre Zurawski"]), 1)]
+    ms.append(match(9, "espn", *ES, day=DAYS[0], season="2026", hx=["Alemão", *REST]))
+    text = probe(tmp_path, monkeypatch, ms, ids={"Alemão": 9, "Alexandre Zurawski": 9})
+    assert "1 pares de nomes" in text and "pelo mesmo id da FotMob: 1;" in text and "só pelos jogos e minutos: 0." in text
+
+
+def test_a_sondagem_mostra_a_juncao_so_pelos_jogos_e_a_que_passou_por_uma_terceira_grafia(tmp_path, registry, monkeypatch):
+    text = probe(tmp_path, monkeypatch, season("Givanildo Vieira", "Hulk"))
+    assert "só pelos jogos e minutos: 1." in text and "pelo mesmo id da FotMob: 0;" in text
+    ms = season("Givanildo Vieira", "Givanildo Vieira Souza") + [match(40, "fotmob", *FM, day="2026-10-10", rating=7, hx=["Hulk", *REST])]
+    text = probe(tmp_path / "b", monkeypatch, ms, ids={"Givanildo Vieira": 9, "Hulk": 9})
+    assert "pelo mesmo id da FotMob: 1;" in text and "só pelos jogos e minutos: 0." in text
