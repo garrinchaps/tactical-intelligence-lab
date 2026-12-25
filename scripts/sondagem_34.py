@@ -7,61 +7,48 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve()
 CHILD = r'''
-import functools, re, sys, time, traceback, warnings, logging
+import sys, warnings, logging
 sys.path.insert(0, "."); print("base de jogos definida:", bool(__import__("os").getenv("TACTICAL_DB_PATH")))
 warnings.simplefilter("ignore"); logging.disable(logging.WARNING)
-from src.data_hub.db import DataHubDB
-from src.scout import engine as E, snapshot as S
 import pandas as pd
-print("pandas", pd.__version__)
-LOG = []
-def mask(x):
-    return re.sub(r"\d", "#", re.sub(r"'[^']*'|\"[^\"]*\"", "'…'", str(x)))[:200]
-def wrap(mod, name):
-    f = getattr(mod, name, None)
-    if f is None:
-        LOG.append(f"{name}: não existe nesta versão"); return
-    @functools.wraps(f)
-    def g(*a, **k):
-        n = next((len(x) for x in a if isinstance(x, pd.DataFrame)), None); t = time.time()
-        try:
-            r = f(*a, **k)
-        except Exception as e:
-            tb = traceback.extract_tb(e.__traceback__)
-            LOG.append(f"{name}: {n} linhas -> ERRO {type(e).__name__} em " + " < ".join(f"{Path(x.filename).name}:{x.lineno} ({x.name})" for x in tb[::-1] if "/src/" in x.filename)[:300] + f" · {mask(e)}")
-            fr = [x for x in tb if "/src/" in x.filename][-1]; LOG.append("    " + mask(fr.line))
-            loc = e.__traceback__
-            while loc.tb_next: loc = loc.tb_next
-            tb_ = e.__traceback__
-            while tb_:
-                if tb_.tb_frame.f_code.co_name == "_absorb":
-                    v = tb_.tb_frame.f_locals; c = v.get("col"); LOG.append(f"    coluna {c}: tipo {v['d'][c].dtype}, valor do tipo {type(v.get('v')).__name__}")
-                tb_ = tb_.tb_next
-            raise
-        LOG.append(f"{name}: {n} -> {len(r) if isinstance(r, pd.DataFrame) else type(r).__name__} linhas · {time.time() - t:.0f} s")
-        return r
-    setattr(mod, name, g)
-from pathlib import Path
-for n in ("load_player_history", "build_market_universe", "fill_homonyms_from_club", "add_quality_scores", "merge_external_ratings", "merge_rankings", "canonical_clubs", "fix_club_leagues",
-          "youth_caps", "merge_youth", "senior_caps", "merge_senior", "youth_only_players", "merge_club_aliases", "merge_cross_source_duplicates", "merge_verified_player_duplicates",
-          "merge_identity_gaps", "identity_sanity", "drop_stale_cadastro"):
-    wrap(E, n)
-wrap(S, "attach_club_metadata")
-from src.data_hub import gender as G
-wrap(G, "drop_women_players")
-dt = {}
-orig = E.merge_club_aliases
-def spy(u):
-    dt.update({c: str(t) for c, t in u.dtypes.items()}); return orig(u)
-E.merge_club_aliases = spy
-u = S.build_universe(DataHubDB())["universe"]
-print("## Etapas da montagem do Scout")
-print("\n".join("- " + x for x in LOG))
 from collections import Counter
-print("tipos das colunas antes da junção:", dict(Counter(dt.values())))
-print({c: dt.get(c) for c in ("clube_liga", "clube_pais", "clube_valor_total_eur", "clube_id", "clube_tm", "clube", "origem", "liga", "fotmob_id", "transfermarkt_id", "idade", "nascimento")})
-fid = pd.to_numeric(u["fotmob_id"], errors="coerce").dropna() if "fotmob_id" in u else pd.Series(dtype=float); tid = u["transfermarkt_id"].map(lambda x: str(x) if pd.notna(x) else "")
-print("final:", len(u), "linhas; id da FotMob repetido:", int(fid.duplicated().sum()), "; id do cadastro repetido:", int(tid[tid.ne("") & tid.ne("nan")].duplicated().sum()))
+from src.data_hub.db import DataHubDB
+from src.data_lake.ids import team_core
+from src.scout import engine as E, snapshot as S
+from src.squad import data as D
+got = {}
+real = E.identity_sanity
+def spy(u, clubs=None):
+    out = real(u, clubs); got.update(u=u.reset_index(drop=True).copy(), out=out.reset_index(drop=True).copy()); return out
+E.identity_sanity = spy
+S.build_universe(DataHubDB())
+u, out = got["u"], got["out"].iloc[: len(got["u"])]
+was = u["identidade_conflito"] if "identidade_conflito" in u else pd.Series(None, index=u.index)
+hit = out["identidade_conflito"].notna() & was.isna()
+ids = u["transfermarkt_id"].map(E._safe_str)
+print("## Conferência da ficha contra os jogos, na base real")
+print("linhas:", len(u), "· com cadastro e jogos no ano:", int((ids.ne("") & (pd.to_numeric(u["minutos_12m"], errors="coerce").fillna(0) > 0)).sum()), "· separadas:", int(hit.sum()), "· linhas criadas:", len(got["out"]) - len(u))
+t = D.table("tm_transferencias")
+t["transfermarkt_id"] = t["transfermarkt_id"].map(E._safe_str)
+t = t[t["transfermarkt_id"].isin(set(ids[hit]))]
+to = {k: [team_core(E._safe_str(x)) for x in g["para_clube"] if E._safe_str(x)] for k, g in t.groupby("transfermarkt_id")}
+born, fm = (pd.to_datetime(u[c], errors="coerce") for c in ("nascimento", "nascimento_fm"))
+rows = []
+for i in u.index[hit]:
+    r = u.loc[i]; club = team_core(E._safe_str(r["clube"]))
+    a, b = E._country_code(r.get("nacionalidade")), E._country_code(r.get("nacionalidade_fm")) or E._country_code(r.get("nacionalidade_observada"))
+    gap = abs((born[i] - fm[i]).days) if pd.notna(born[i]) and pd.notna(fm[i]) else None
+    rows.append(dict(motivo=out.at[i, "identidade_conflito"], pais=("país de nascença não conferível" if not a or not b else "mesma nacionalidade" if a == b else "nacionalidade diferente"),
+                     data=("data não conferível" if gap is None else "mesma data" if gap <= 3 else "outra data" if gap > 400 else "data em dúvida"),
+                     transf=("o registro de transferências mostra a ida ao clube de hoje" if any(E._club_like(x, club) or E._club_qkey(x) == E._club_qkey(club) for x in to.get(ids[i], [])) else
+                             "tem transferências, nenhuma para o clube de hoje" if to.get(ids[i]) else "sem transferências no registro"), nome=str(r["nome"])))
+x = pd.DataFrame(rows)
+if len(x):
+    for cols in (["motivo"], ["motivo", "transf"], ["motivo", "data"], ["motivo", "pais", "data", "transf"]):
+        print("\npor", " × ".join(cols)); print(x.groupby(cols).size().sort_values(ascending=False).to_string())
+    for name, m in (("nacionalidade diferente e transferência confirmada", x["pais"].eq("nacionalidade diferente") & x["transf"].str.startswith("o registro")),
+                    ("mesma nacionalidade, sem ida ao clube de hoje", x["pais"].eq("mesma nacionalidade") & x["transf"].str.startswith("tem"))):
+        print("\nexemplos,", name, ":", ", ".join(x.loc[m, "nome"].sort_values().head(6)))
 '''
 
 
