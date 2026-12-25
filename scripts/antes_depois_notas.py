@@ -96,7 +96,7 @@ def build() -> None:
     out["rankings_s"], out["jogos"] = round(time.time() - t), res.get("jogos")
     del res
     g = EV.player_games(db, since=SEASON[0], until=SEASON[1])                          # para conferir com a terceira fonte
-    g[["core", "day", "minutes"]].to_parquet("atuacoes.parquet")
+    g[["core", "day", "minutes", "team_name"]].to_parquet("atuacoes.parquet")
     out["atuacoes"] = len(g)
     del g
     t = time.time()
@@ -152,13 +152,13 @@ def run(info: Dict[str, Any], old: Path, new: Path, work: Path) -> Dict[str, Any
     a, b = ((*result(builds[n]), eng[n]["listas"]) for n in roots)
     s = RC.compare(a, b)
     s["montagem"] = made
-    s["terceira"] = third(builds, a[0], b[0])
+    s["terceira"], sample = third(builds, a[0], b[0])
     s["recusa"] = S.validate_candidate({"universe": b[0]}, {"jogadores": len(a[0])})
-    return {"numeros": s, "motores": eng, "nomes": names(RC, a, b)}
+    return {"numeros": s, "motores": eng, "nomes": names(RC, a, b) + sample}
 
 
-def third(builds: Dict[str, Path], before, after) -> Dict[str, Any]:
-    """Os minutos das duas versões conferidos com as aparições do Transfermarkt."""
+def third(builds: Dict[str, Path], before, after) -> tuple:
+    """Os minutos das duas versões conferidos com as aparições do Transfermarkt: os números e, para o artefato, as atuações ainda repetidas."""
     from datetime import date
 
     import pandas as pd
@@ -166,17 +166,18 @@ def third(builds: Dict[str, Path], before, after) -> Dict[str, Any]:
     from src.squad import data as D
     from src.validation import minutes_check as MC
 
-    tm = D.table("tm_aparicoes", ["jogo_id", "transfermarkt_id", "nome", "data", "minutos"])
+    tm, clubs = D.table("tm_aparicoes", ["jogo_id", "transfermarkt_id", "nome", "data", "minutos", "clube_id"]), D.table("tm_clubes", ["transfermarkt_id", "nome"])
     season = tm[tm["data"].astype(str).between(SEASON[0], SEASON[1], inclusive="left")] if not tm.empty else tm
     ours = {n: pd.read_parquet(f / "atuacoes.parquet") for n, f in builds.items()}
-    return {"aparicoes": MC.appearances(ours, season), "ano": MC.totals({"antes": before, "depois": after}, tm, date.today().isoformat())}
+    sample = ["", "## Atuações ainda contadas mais de uma vez (amostra)", *MC.repeated(ours["depois"], season, clubs)]
+    return {"aparicoes": MC.appearances(ours, season, clubs), "ano": MC.totals({"antes": before, "depois": after}, tm, date.today().isoformat())}, sample
 
 
 def names(RC, a: tuple, b: tuple) -> List[str]:
     """Quem mais mudou de nota e quem entra ou sai de cada lista (artefato de 1 dia)."""
     p = RC.pair(a[0], b[0])[0]
     L = ["## Os 30 primeiros do mercado, antes e depois", *RC.leaders(a[0], b[0], p), "", "## Quem mais mudou na nota do Scout (900+ minutos)",
-         *RC.movers(a[0], b[0], p), "", "## Listas dos motores"]
+         *RC.movers(a[0], b[0], p), "", "## Quem perdeu os minutos do ano", *RC.lost(a[0], b[0], p), "", "## Listas dos motores"]
     tag = lambda p: f"{p['nome']} ({p['clube']}, {p['papel']})"
     for cell, engines in a[2].items():
         for m, x in engines.items():

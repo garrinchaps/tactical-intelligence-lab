@@ -4,7 +4,7 @@ As correções da rodada (goleiros sem nota, zero falso da ESPN, atuação conta
 mudam as notas dos Rankings e do Scout quando o PR for integrado. Aqui se mede quanto, para quem decide. Dizer que mudou não é dizer que
 melhorou: a única medida de qualidade daqui é a estabilidade entre metades da temporada; acerto pede desfecho (`validation.backtest`).
 
-O que sai em `compare` e `to_md` é agregado (público). `movers` traz nomes, sem valor de mercado, taxa nem contrato."""
+O que sai em `compare` e `to_md` é agregado (público). `leaders`, `movers` e `lost` trazem nomes, sem valor de mercado, taxa nem contrato."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from src.data_lake.ids import team_core
+from src.data_lake.ids import player_core, team_core
 
 COLUMNS = (("qualidade", "nota do Scout"), ("potencial", "potencial"), ("minutos_12m", "minutos no ano"), ("rating_12m", "nota média dos jogos no ano"))
 STEPS = (1, 3, 5)
@@ -217,6 +217,19 @@ def movers(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame, n: int = 40, min_m
                       f"{v(mb, i)} · nota dos jogos {v(ra, i)} → {v(rb, i)}")
     up, down = order.index[::-1][:n], order.index[:n]
     return [line(i) for i in up if d[i] > 0] + [line(i) for i in down if d[i] < 0]
+
+
+def lost(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame, n: int = 60) -> List[str]:
+    """Quem tinha minutos no ano e ficou sem (com nomes: só no artefato de 1 dia). É o sinal de uma pessoa partida em duas; ao lado, quem é do
+    mesmo clube, tem uma palavra do nome em comum e tem minutos."""
+    ma, mb = _num(a, "minutos_12m"), _num(b, "minutos_12m")
+    out = []
+    gone = p[ma.reindex(p["a"]).notna().to_numpy() & mb.reindex(p["b"]).isna().to_numpy()]
+    for i, j in sorted(zip(gone["a"], gone["b"]), key=lambda t: (-ma[t[0]], t[0]))[:n]:
+        words = {w for w in player_core(str(b.at[j, "nome"])).split() if len(w) >= 3}
+        near = [f"{b.at[k, 'nome']} {mb[k]:g}" for k in b.index[b["clube"].eq(b.at[j, "clube"]) & mb.notna()] if k != j and words & set(player_core(str(b.at[k, "nome"])).split())]
+        out.append(f"- {b.at[j, 'nome']} ({b.at[j, 'clube']}): {ma[i]:g} → sem minutos; no mesmo clube: {', '.join(near) or 'ninguém parecido'}")
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------------- texto

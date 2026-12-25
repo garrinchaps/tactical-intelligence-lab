@@ -110,6 +110,13 @@ def test_o_texto_publico_nao_leva_nome_nem_valor():
     assert len(names) >= 3 and "Fulano" in names[0] and "1000000" not in "".join(names)
 
 
+def test_quem_perdeu_os_minutos_e_listado_com_quem_pode_ter_ficado_com_eles():
+    """Perder os minutos é o sinal de uma pessoa partida em duas: mostra também a linha do mesmo clube com nome parecido, que só existe depois."""
+    a = market([(None, 9, "Arnaud Kalimuendo-Muinga", "Forest", "ST", 74, 1537), (2, None, "Bia", "PSV", "GK", 65, 900)])
+    b = market([(None, 9, "Arnaud Kalimuendo-Muinga", "Forest", "ST", 59, np.nan), (2, None, "Bia", "PSV", "GK", 65, 900), (3, None, "Arnaud Kalimuendo", "Forest", "ST", 75, 1500)])
+    assert RC.lost(a, b, RC.pair(a, b)[0]) == ["- Arnaud Kalimuendo-Muinga (Forest): 1537 → sem minutos; no mesmo clube: Arnaud Kalimuendo 1500"]
+
+
 @pytest.mark.parametrize("bad", [None, pd.DataFrame()])
 def test_mercado_vazio_e_erro_e_nao_zero_mudancas(bad):
     with pytest.raises(ValueError, match="vazio"):

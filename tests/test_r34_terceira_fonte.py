@@ -73,6 +73,39 @@ def test_total_do_ano_no_mercado_do_scout():
     assert r["versoes"]["depois"] == {"com_numero": 10, "perto": 9, "metade_ou_menos": 1, "uma_vez_e_meia_ou_mais": 0, "mediana": 1.0}
 
 
+def test_pacote_que_acaba_meses_antes_nao_confere_o_total_do_ano():
+    """Na base real (51789416163) o pacote acaba em 28/06 e o ano do Scout vai até 22/12: a tabela comparava um ano com meio ano (mediana 1,8) e
+    parecia dizer que as duas versões contavam em dobro."""
+    tm = apps(days=[f"2026-{m:02d}-10" for m in range(1, 7)], minutes=200)
+    r = MC.totals({"antes": market([990] * 11), "depois": market([990] * 11)}, tm, today="2026-12-25")
+    assert r == {"desde": "2025-12-25", "ultima_aparicao": "2026-06-10", "versoes": {}}
+    text = MC.to_md(None, r)
+    assert "Total do ano: sem conferência" in text and "2026-06-10" in text and "| antes |" not in text
+
+
+CLUBS = pd.DataFrame({"transfermarkt_id": [1, 2], "nome": ["Sport Club Internacional", "Olympiacos"]})
+
+
+def test_a_repetida_diz_se_e_contagem_dobrada_ou_homonimo():
+    """Duas linhas do mesmo nome no mesmo dia: no clube dele, a atuação foi contada duas vezes; em outro clube, é um homônimo que o pacote não tem."""
+    tm = apps().assign(clube_id=1)
+    o = ours().assign(team_name="Internacional")
+    twice = pd.concat([o, ours(["atleta aaa"]).assign(team_name="Sport Club Internacional"), ours(["atleta bbb"], days=DAYS[:2]).assign(team_name="Flamengo")])
+    odd = pd.concat([o[o["core"] != "atleta ccc"], ours(["atleta ccc"], days=DAYS[:1]).assign(team_name="Al Hilal"), ours(["atleta ccc"], days=DAYS[:1]).assign(team_name="Bahia")])
+    r = MC.appearances({"antes": twice, "depois": odd}, tm, CLUBS)
+    assert r["repetidas"]["antes"] == {"duas_no_clube_dele": 3, "so_uma_no_clube_dele": 2, "clube_nao_reconhecido": 0}
+    assert r["repetidas"]["depois"] == {"duas_no_clube_dele": 0, "so_uma_no_clube_dele": 0, "clube_nao_reconhecido": 1}
+    text = MC.to_md(r, None)
+    assert "| antes | 3 | 2 | 0 |" in text and "| depois | 0 | 0 | 1 |" in text and "contagem dobrada" in text
+    ex = MC.repeated(twice, tm, CLUBS, n=2)
+    assert len(ex) == 2 and "atleta aaa" in ex[0] and "Internacional" in ex[0] and "Sport Club Internacional" in ex[0]
+
+
+def test_sem_o_clube_no_pacote_nao_inventa_a_causa():
+    r = MC.appearances({"antes": pd.concat([ours(), ours()]), "depois": ours()}, apps())
+    assert "repetidas" not in r and "contagem dobrada" not in MC.to_md(r, None)
+
+
 def test_sem_o_pacote_nao_ha_conferencia():
     assert MC.appearances({"antes": ours(), "depois": ours()}, pd.DataFrame()) is None
     assert MC.totals({"antes": market([1] * 11), "depois": market([1] * 11)}, pd.DataFrame(), today="2026-12-25") is None
@@ -89,6 +122,7 @@ def test_a_comparacao_de_notas_guarda_as_atuacoes_e_confere(tmp_path):
     from pathlib import Path
 
     src = (Path(__file__).resolve().parents[1] / "scripts/antes_depois_notas.py").read_text(encoding="utf-8")
+    assert '"team_name"' in src and "tm_clubes" in src and "MC.repeated(" in src
     assert "atuacoes.parquet" in src and "MC.appearances(" in src and "MC.totals(" in src and "MC.to_md(" in src
 
 
