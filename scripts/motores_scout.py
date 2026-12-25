@@ -104,6 +104,7 @@ def main() -> int:
                "B/C/D barrados pelo Raio-X | s |", "|---|---|---|---|---|---|---|---|---|---|---|"]
     detail, reasons = [], Counter()
     totals = Counter()
+    prof_rows: list = []                                  # 2ª conferência do PR #52: o PERFIL de cada lista
     for club_q in CLUBS:
         club = Q.find_club(f"o {club_q} ", clubs_known)
         if not club:
@@ -150,6 +151,13 @@ def main() -> int:
                 idx.update({n: i for n, i in ((str(pool.at[i, "nome"]), i) for i in pool.index) if n in d})
             except Exception as exc:                    # noqa: BLE001
                 d = [f"(erro {type(exc).__name__})"]
+            bar = _bar(nucleo, role)
+            for engine, names in (("A", a), ("B", b), ("C", c), ("D", d)):
+                for n in names:
+                    if n.startswith("(erro"):
+                        continue
+                    i = idx.get(n) if engine != "A" else _find(u, n, a_club.get(n))
+                    prof_rows.append(_profile_row(u, i, engine, club_q, role, bar))
             group = next((g for g in res.get("grupos_alvo") or [] if g), None)
             barred = []
             for engine, names in (("B", b), ("C", c), ("D", d)):
@@ -178,6 +186,7 @@ def main() -> int:
                 "| Motivo | vezes |", "|---|---|"] + [f"| {k} | {v} |" for k, v in reasons.most_common()]
     summary += ["", "#### Situação de cada nome de B/C/D na régua do Raio-X", "", "| motor_status | nomes |",
                 "|---|---|"] + [f"| {k} | {v} |" for k, v in sorted(totals.items())]
+    summary += profile_table(prof_rows)
     text = "\n".join(summary)
     print(text)
     Path("motores_scout.md").write_text("# 4 motores do Scout\n\n" + text + "".join(detail), encoding="utf-8")
@@ -186,6 +195,62 @@ def main() -> int:
         with open(sp, "a", encoding="utf-8") as fh:
             fh.write(text + "\n")
     return 0
+
+
+def _bar(nucleo, role: str):
+    """Régua da posição no raio-X: o titular MAIS FRACO que fica (2 vagas de zagueiro, etc.)."""
+    from src.recruitment import core as C
+    from src.recruitment import squad_intel as SI
+
+    gk = C.group_key(role)
+    g = nucleo.groups.get(gk) if gk else None
+    if not g:
+        return None
+    stay = [p for p in g.get("jogadores") or [] if p.get("fica") and p.get("qualidade") is not None]
+    n = SI.STARTERS.get(gk, 1)
+    return min(p["qualidade"] for p in stay[:n]) if len(stay) >= 1 else None
+
+
+def _find(u: pd.DataFrame, name: str, club: str):
+    hit = u.index[(u["nome"].astype(str) == name) & (u["clube"].astype(str) == str(club))] if "clube" in u else []
+    return hit[0] if len(hit) else None
+
+
+def _num(u: pd.DataFrame, i, col: str):
+    if i is None or col not in u:
+        return None
+    v = pd.to_numeric(pd.Series([u.at[i, col]]), errors="coerce").iloc[0]
+    return None if pd.isna(v) else float(v)
+
+
+def _profile_row(u: pd.DataFrame, i, engine: str, club: str, role: str, bar) -> dict:
+    q = _num(u, i, "qualidade")
+    return {"motor": engine, "clube": club, "posicao": role, "achado": i is not None, "idade": _num(u, i, "idade"),
+            "qualidade": q, "potencial": _num(u, i, "potencial"), "valor": _num(u, i, "valor_mercado_eur"),
+            "minutos": _num(u, i, "minutos_12m"), "folga": None if q is None or bar is None else q - bar,
+            "posicao_exata": None if i is None or "papel" not in u else str(u.at[i, "papel"]) == role}
+
+
+def profile_table(rows: list) -> list:
+    """Que pergunta cada motor responde: idade, qualidade, potencial, preço, minutos, distância ao titular que fica e
+    posição exata × vizinha das listas — medianas sobre todas as posições e clubes."""
+    if not rows:
+        return []
+    P = pd.DataFrame(rows)
+    names = {"A": "A Raio-X", "B": "B Top 5", "C": "C Recrutamento", "D": "D Joias U23"}
+    out = ["", "#### Perfil das listas de cada motor (2ª conferência do PR #52)", "",
+           "Medianas sobre os 5 clubes × 4 posições. Folga = qualidade − titular mais fraco que fica na posição.", "",
+           "| motor | nomes | achados no mercado | idade | qualidade | potencial | valor (mi €) | minutos 12m | "
+           "folga ao titular | % acima do titular | % posição exata |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    med = lambda s: "—" if s.dropna().empty else f"{s.dropna().median():.1f}"
+    for m, g in P.groupby("motor"):
+        f = g["folga"].dropna()
+        ex = g["posicao_exata"].dropna()
+        out.append(f"| {names.get(m, m)} | {len(g)} | {int(g['achado'].sum())} | {med(g['idade'])} | {med(g['qualidade'])} | "
+                   f"{med(g['potencial'])} | {med(g['valor'] / 1e6)} | {med(g['minutos'])} | {med(g['folga'])} | "
+                   f"{'—' if f.empty else f'{100 * (f >= 0).mean():.0f}%'} | "
+                   f"{'—' if ex.empty else f'{100 * ex.astype(bool).mean():.0f}%'} |")
+    return out
 
 
 def _reason_key(text: str) -> str:
