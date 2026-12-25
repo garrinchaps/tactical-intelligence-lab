@@ -594,14 +594,15 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     """
     report = progress if callable(progress) else (lambda _message: None)
     since = (date.today() - timedelta(days=int(days))).isoformat()
-    # rodada 10: só competições masculinas (o mercado do Transfermarkt é masculino; nomes iguais não se misturam)
+    # rodada 10: só competições masculinas (o mercado do Transfermarkt é masculino; nomes iguais não se misturam) — rodada 34: nos DOIS caminhos
+    men = comp_sql([], "m")
     query = f"""
         SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, p.stats_json,
                m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name, m.home_score, m.away_score,
                COALESCE(m.data_source, '') AS data_source
         FROM match_player_stats p
         JOIN matches m ON m.match_id = p.match_id
-        WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}
+        WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{men}
           AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')
     """
     try:
@@ -637,25 +638,25 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
                     ("idx_pstats_match_player_minutes",),
                 ).fetchone() is not None
                 if has_covering_index:
-                    active_query = """
+                    active_query = f"""
                         SELECT p.player_name, p.match_id, SUM(p.minutes) AS minutes
                         FROM matches AS m
                         CROSS JOIN match_player_stats AS p INDEXED BY idx_pstats_match_player_minutes
                         WHERE p.match_id = m.match_id
                           AND m.match_date >= ?
                           AND p.minutes > 0
-                          AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')
+                          AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload'){men}
                         GROUP BY p.player_name, p.match_id
                     """
                 else:
-                    active_query = """
+                    active_query = f"""
                         SELECT p.player_name, p.match_id, SUM(COALESCE(p.minutes, 0)) AS minutes
                         FROM matches AS m
                         CROSS JOIN match_player_stats AS p INDEXED BY idx_pstats_match
                         WHERE p.match_id = m.match_id
                           AND m.match_date >= ?
                           AND COALESCE(p.minutes, 0) > 0
-                          AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')
+                          AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload'){men}
                         GROUP BY p.player_name, p.match_id
                     """
                 active_rows = pd.read_sql_query(active_query, conn, params=[active_since])
@@ -691,7 +692,7 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
                     "INSERT OR IGNORE INTO scout_relevant_players (player_name) VALUES (?)",
                     [(name,) for name in selected_names],
                 )
-                selected_query = """
+                selected_query = f"""
                     SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, p.stats_json,
                            m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name, m.home_score,
                            m.away_score, COALESCE(m.data_source, '') AS data_source
@@ -701,7 +702,7 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
                     WHERE p.player_name = r.player_name
                       AND m.match_date >= ?
                       AND COALESCE(p.minutes, 0) > 0
-                      AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')
+                      AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload'){men}
                 """
                 report("Carregando partidas dos atletas selecionados...")
                 raw = pd.read_sql_query(selected_query, conn, params=[since])
