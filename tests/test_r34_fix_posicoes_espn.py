@@ -100,3 +100,53 @@ def test_o_leitor_novo_nunca_sabe_menos_que_o_antigo():
     for src in ("", "fotmob", "statsbomb"):
         got = {k: PS.classify(k, src) for k in exact}
         assert {k: r for k, (r, ok) in got.items() if ok} == exact
+
+
+# ------------------------------------------------------------------------------------ o histórico do Scout, com o mesmo leitor
+@pytest.fixture()
+def na_pasta(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from src.analytics import opponent_strength as OS
+
+    monkeypatch.chdir(tmp_path)                                       # o Elo fica guardado em data/processed da pasta atual
+    (tmp_path / "database").symlink_to(Path(__file__).resolve().parents[1] / "database")
+    OS._CACHE.clear()
+    return tmp_path
+
+
+def _seen(db, days=1825):
+    """{jogador: posição observada} do histórico do Scout, com o código da ESPN também nos números (como a fonte grava)."""
+    from src.scout import engine as E
+
+    with db.connect() as conn:
+        conn.execute("UPDATE match_player_stats SET position = (SELECT position FROM match_lineups l WHERE l.match_id = match_player_stats.match_id "
+                     "AND l.player_name = match_player_stats.player_name)")
+    h = E.load_player_history(db, days=days)
+    return h.set_index("nome_observado")["posicao_observada"].to_dict()
+
+
+@pytest.mark.parametrize("form", sorted(LINEUPS))
+def test_o_scout_le_o_codigo_da_espn_pelo_desenho_como_os_rankings(na_pasta, form):
+    """O volante do 4-2-3-1 ("LM"/"RM") entrava no mercado como meia aberto; com 3 zagueiros, o ala também."""
+    rival = "4-4-2" if form != "4-4-2" else "4-2-3-1"
+    db = _db(na_pasta, [(500_000_001, "espn", "Aurora", "Boreal", {"Aurora": (form, _xi(form)), "Boreal": (rival, _xi(rival, "Pedro"))})])
+    assert _seen(db) == {**_want(form), **_want(rival, "Pedro")}
+
+
+def test_posicao_que_veio_da_outra_fonte_nao_perde_o_desenho(na_pasta):
+    """A FotMob não diz a posição de quem entrou do banco; quando a ESPN completa, "LM" continua sendo o volante do 4-2-3-1 dela."""
+    names = _xi("4-2-3-1")
+    fot = {n: "" for n in names}
+    db = _db(na_pasta, [(500_000_001, "espn", "Aurora", "Boreal", {"Aurora": ("4-2-3-1", names)}),
+                        (12_000_000_001, "fotmob", "Aurora", "Boreal", {"Aurora": ("4-2-3-1", fot)})])
+    with db.connect() as conn:
+        conn.execute("UPDATE matches SET match_date = '2026-03-01'")
+        conn.execute("UPDATE match_player_stats SET stats_json = '{\"xg\": 0.1, \"xa\": 0.1, \"accurate_passes\": 9}' WHERE match_id > 12000000000")
+    assert _seen(db) == _want("4-2-3-1")
+
+
+@pytest.mark.parametrize("code, role", [("SW", "CB"), ("RCF", "ST"), ("LCF", "ST"), ("RCM", "CM"), ("LCM", "CM")])
+def test_codigos_raros_da_espn(code, role):
+    """67 atuações da base real (sondagem 51721386870) com "SW", "RCF" ou "RCM" ficavam sem função."""
+    assert PS.classify(code, "espn") == (role, True)

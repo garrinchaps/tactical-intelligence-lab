@@ -460,6 +460,38 @@ def fill_positions_from_lineups(db, raw: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def espn_positions(db, raw: pd.DataFrame) -> pd.DataFrame:
+    """Os códigos da ESPN (CM-L, CF-R, CD, SW, "F" = a vaga 9…) viram a função, com o leitor dos Rankings e da Escalação. Rodada 28r: sem
+    isso, quem só tinha esses códigos SUMIA do Scout. Rodada 34: "LM" e "RM" pelo DESENHO do time (o volante do 4-2-3-1 entrava como meia
+    aberto) e antes de juntar as fontes: depois, o código escrito numa linha da FotMob já não dizia de quem era."""
+    if raw is None or raw.empty or "position" not in raw:
+        return raw
+    from src.data_hub.match_sides import match_sides
+    from src.squad.positions import exact_roles, team_shapes_sql
+
+    pos = raw["position"].fillna("").astype(str).str.strip().str.upper()
+    x = raw[raw["match_id"].between(500_000_000, 1_999_999_999) & pos.ne("")]
+    if x.empty:
+        return raw
+    shape = pd.DataFrame(index=x.index, columns=["formation", "wide"], dtype=object)
+    flank = x[pos.loc[x.index].isin(["LM", "RM"])]
+    if not flank.empty:
+        sides = lambda d, ends: match_sides(d["match_id"], d["team_name"], *(d["match_id"].map(ends[c]) for c in ("home_team_name", "away_team_name")))
+        ends = flank.drop_duplicates("match_id").set_index("match_id")
+        with db.connect() as conn:
+            conn.execute("CREATE TEMP TABLE IF NOT EXISTS _shape_ids (match_id INTEGER PRIMARY KEY)")
+            conn.execute("DELETE FROM _shape_ids")
+            conn.executemany("INSERT INTO _shape_ids VALUES (?)", [(int(i),) for i in ends.index])
+            t = pd.read_sql_query(team_shapes_sql("SELECT match_id FROM _shape_ids"), conn)
+            conn.execute("DROP TABLE IF EXISTS _shape_ids")
+        key = lambda d: pd.MultiIndex.from_arrays([d["match_id"], sides(d, ends)])
+        t = t.set_index(key(t))
+        t = t[~t.index.duplicated() & (t.index.get_level_values(1) != "")]
+        shape.loc[flank.index] = t[["formation", "wide"]].reindex(key(flank)).to_numpy()
+    role = exact_roles(x["position"], pd.Series("espn", index=x.index), shape["formation"], shape["wide"])
+    return raw.assign(position=raw["position"].where(~raw.index.isin(role.index[role.ne("")]), role.reindex(raw.index)))
+
+
 def _one_match_once(raw: pd.DataFrame):
     """Rodada 34: a mesma partida publicada por duas fontes conta uma vez, reconhecida pelos ATLETAS (`data_hub.same_match`, a regra dos
     Rankings). Antes era pelo nome do clube: com nomes diferentes o atleta virava duas pessoas, e com nomes iguais ficava a linha com
@@ -642,7 +674,7 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
         pass
     if raw.empty:
         return raw
-    raw = fill_positions_from_lineups(db, raw)
+    raw = espn_positions(db, fill_positions_from_lineups(db, raw))
     report("Normalizando nomes e partidas do histórico...")
     # Normaliza cada nome/clube uma única vez, não uma vez por aparição do jogador.
     player_names = raw["player_name"].dropna().drop_duplicates().tolist()
@@ -791,15 +823,6 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     # rodada 19: registro sem posição (FotMob só marca o goleiro nos números por jogador) não vota na posição
     _pos = raw["position"].fillna("").astype(str).str.strip()
     _pos = _pos[~_pos.isin(["", "SUB", "Sub", "sub", "?"])]
-    # rodada 28r: códigos da ESPN (CM-L, CF-R, CD, SW, e "F" = a vaga 9) viram o papel certo antes da votação — antes
-    # ficavam sem papel e quem só tinha esses códigos SUMIA do Scout (Alan Patrick, Arthur Cabral, Carlos Vinícius…)
-    if len(_pos) and "match_id" in raw:
-        from src.squad.positions import classify
-
-        _src = raw.loc[_pos.index, "match_id"].map(
-            lambda m: "espn" if pd.notna(m) and 500_000_000 <= int(m) < 2_000_000_000 else "")
-        _pos = pd.Series([(classify(p, s)[0] if s == "espn" and classify(p, s)[1] else p)
-                          for p, s in zip(_pos, _src)], index=_pos.index)
     positions = (_pos.groupby(raw.loc[_pos.index, "_pid"], sort=False).agg(lambda v: v.mode().iloc[0])
                  if len(_pos) else pd.Series(dtype=str))
 

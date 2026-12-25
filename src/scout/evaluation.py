@@ -245,7 +245,7 @@ def _attach_sides(conn, g: pd.DataFrame, window: str, span: List[str]) -> pd.Dat
     """Rodada 34: escalação, desenho e posse entram pelo LADO do jogo (`match_sides`), não pelo nome do time. A FotMob escreve o clube
     de um jeito na escalação e de outro nos números do atleta ("Inter" × "Internazionale") em 1 de cada 3 atuações da base real."""
     from src.data_hub.match_sides import match_sides
-    from src.squad.positions import WIDE_FORWARDS
+    from src.squad.positions import team_shapes_sql
 
     ends = g.drop_duplicates("match_id").set_index("match_id")[["home_team_name", "away_team_name"]]
     side = lambda d: match_sides(d["match_id"], d["team_name"], *(d["match_id"].map(ends[c]) for c in ends))
@@ -255,9 +255,7 @@ def _attach_sides(conn, g: pd.DataFrame, window: str, span: List[str]) -> pd.Dat
         d = d[d["match_id"].isin(ends.index)].reset_index(drop=True)
         return d.assign(side=side(d))
 
-    wide = ", ".join(f"'{c}'" for c in sorted(WIDE_FORWARDS))
-    xi = by_team(f"SELECT match_id, team_name, MAX(formation) AS formation, MAX(UPPER(TRIM(COALESCE(position, ''))) IN ({wide})) AS wide "
-                 f"FROM match_lineups WHERE match_id IN ({window}) GROUP BY match_id, team_name")
+    xi = by_team(team_shapes_sql(window))
     poss = by_team(f"SELECT match_id, team_name, value AS team_poss FROM match_team_stats WHERE stat_key = 'possession_pct' "
                    f"AND match_id IN ({window})")
     g["side"] = side(g)
