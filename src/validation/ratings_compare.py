@@ -1,0 +1,225 @@
+"""Rodada 34 — as notas do app antes × depois das correções, na MESMA base (`scripts/antes_depois_notas.py`).
+
+As correções da rodada (goleiros sem nota, zero falso da ESPN, atuação contada duas vezes, por 90 dividido por minutos sem medição…)
+mudam as notas dos Rankings e do Scout quando o PR for integrado. Aqui se mede quanto, para quem decide. Dizer que mudou não é dizer que
+melhorou: a única medida de qualidade daqui é a estabilidade entre metades da temporada; acerto pede desfecho (`validation.backtest`).
+
+O que sai em `compare` e `to_md` é agregado (público). `movers` traz nomes, sem valor de mercado, taxa nem contrato."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Sequence, Tuple
+
+import numpy as np
+import pandas as pd
+
+from src.data_lake.ids import team_core
+
+COLUMNS = (("qualidade", "nota do Scout"), ("potencial", "potencial"), ("minutos_12m", "minutos no ano"), ("rating_12m", "nota média dos jogos no ano"))
+STEPS = (1, 3, 5)
+TOPS = (11, 50, 100, 500)
+ENGINES = {"A": "A Raio-X", "B": "B Top 5", "C": "C Recrutamento", "D": "D Joias U23"}
+FAMILIES = {"GK": "goleiro", "CB": "zagueiro", "FB": "lateral", "DM": "volante", "CM": "meia central", "AM": "meia ofensivo", "WIDE": "ponta",
+            "ST": "centroavante", "MID": "meio-campo", "": "sem função"}
+
+
+def _num(d: pd.DataFrame, col: str) -> pd.Series:
+    return pd.to_numeric(d[col], errors="coerce") if col in d else pd.Series(np.nan, index=d.index)
+
+
+def _id(d: pd.DataFrame, col: str) -> pd.Series:
+    v = _num(d, col)
+    return v.where(v > 0).map(lambda x: "" if pd.isna(x) else str(int(x)))
+
+
+def _name_club(d: pd.DataFrame) -> pd.Series:
+    club = d["clube"].fillna("").astype(str) if "clube" in d else pd.Series("", index=d.index)
+    core = {c: team_core(c) for c in club.unique()}
+    name = d["_core"].fillna("").astype(str)
+    return (name + "|" + club.map(core)).where(name.ne(""), "")
+
+
+KEYS = (lambda d: _id(d, "transfermarkt_id"), lambda d: _id(d, "fotmob_id"), _name_club)
+
+
+def pair(a: pd.DataFrame, b: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, int]]:
+    """A mesma pessoa nos dois mercados: id do Transfermarkt, id da FotMob, nome + clube, nessa ordem e só quando a chave é única nos
+    dois. Conta também as linhas REPETIDAS: sem par, mas com a chave de alguém já pareado (o atleta que aparecia duas vezes)."""
+    keys = [(f(a), f(b)) for f in KEYS]
+    left_a, left_b, pairs = a.index, b.index, []
+    for ka, kb in keys:
+        x, y = ka.loc[left_a], kb.loc[left_b]
+        x, y = (s[s.ne("") & ~s.duplicated(keep=False)] for s in (x, y))
+        got = pd.DataFrame({"k": x, "a": x.index}).merge(pd.DataFrame({"k": y, "b": y.index}), on="k")[["a", "b"]]
+        pairs.append(got)
+        left_a, left_b = left_a.difference(got["a"], sort=False), left_b.difference(got["b"], sort=False)
+    p = pd.concat(pairs, ignore_index=True)
+
+    def again(left, side: int) -> int:
+        """Linhas sem par com alguma chave (do lado delas) igual à de uma linha já pareada, em qualquer dos dois mercados."""
+        hit = pd.Series(False, index=left)
+        for ka, kb in keys:
+            mine = (ka, kb)[side].loc[left]
+            taken = set(ka.loc[p["a"]]) | set(kb.loc[p["b"]])
+            hit |= mine.ne("") & mine.isin(taken - {""})
+        return int(hit.sum())
+
+    ra, rb = again(left_a, 0), again(left_b, 1)
+    return p, {"antes": len(a), "depois": len(b), "pares": len(p), "repetidas_antes": ra, "repetidas_depois": rb,
+               "so_antes": len(left_a) - ra, "so_depois": len(left_b) - rb}
+
+
+def shift(x: pd.Series, y: pd.Series) -> Dict[str, Any]:
+    """Quanto um número mudou entre pares (mesma posição). Ganhar ou perder o número é contado à parte: não é mudança de zero."""
+    x, y = pd.to_numeric(pd.Series(np.asarray(x)), errors="coerce"), pd.to_numeric(pd.Series(np.asarray(y)), errors="coerce")
+    d = (y - x).dropna()
+    q = (lambda p: round(float(d.quantile(p)), 2)) if len(d) else (lambda p: None)
+    return {"n": len(d), "mediana": q(.5), "p10": q(.1), "p90": q(.9), "mudou": {str(s): int((d.abs() >= s).sum()) for s in STEPS},
+            "ganhou": int((x.isna() & y.notna()).sum()), "perdeu": int((x.notna() & y.isna()).sum())}
+
+
+def top(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame, col: str, ks: Sequence[int] = TOPS) -> Dict[str, List[int]]:
+    """Dos k primeiros de antes, quantos continuam entre os k primeiros (empate na nota do último: entram todos os empatados)."""
+    to = dict(zip(p["a"], p["b"]))
+    out = {}
+    for k in ks:
+        va, vb = _num(a, col).dropna(), _num(b, col).dropna()
+        if va.empty or vb.empty:
+            continue
+        first = va.sort_values(ascending=False, kind="stable").index[:k]
+        cut = vb.nlargest(min(k, len(vb))).min()
+        out[str(k)] = [sum(vb.get(to.get(i), -np.inf) >= cut for i in first), len(first)]
+    return out
+
+
+def _same(p: Dict[str, Any], q: Dict[str, Any]) -> bool:
+    for k in ("tm", "fm"):
+        if p.get(k) and q.get(k):
+            if int(p[k]) == int(q[k]):
+                return True
+            if k == "tm":                                    # dois cadastros diferentes são duas pessoas… salvo o mesmo id na FotMob
+                continue
+            return False
+    if p.get("tm") and q.get("tm"):
+        return False
+    return p.get("nome") == q.get("nome") and team_core(str(p.get("clube") or "")) == team_core(str(q.get("clube") or ""))
+
+
+def lists(a: Dict[str, Dict[str, List[Dict]]], b: Dict[str, Dict[str, List[Dict]]]) -> Dict[str, Dict[str, int]]:
+    """Por motor, nas mesmas buscas: nomes que ficam, entram e saem quando só as notas mudam."""
+    out: Dict[str, Dict[str, int]] = {}
+    for cell in a:
+        for m in a[cell]:
+            if cell not in b or m not in b[cell]:
+                continue
+            x, y = a[cell][m], b[cell][m]
+            both = sum(any(_same(p, q) for q in y) for p in x)
+            r = out.setdefault(m, {k: 0 for k in ("buscas", "iguais", "antes", "depois", "em_comum", "entram", "saem")})
+            for k, v in (("buscas", 1), ("iguais", int(both == len(x) == len(y))), ("antes", len(x)), ("depois", len(y)), ("em_comum", both),
+                         ("entram", len(y) - both), ("saem", len(x) - both)):
+                r[k] += v
+    return out
+
+
+def rankings(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
+    """As avaliações dos Rankings: tamanho, cobertura da função e da nota, estabilidade entre metades e mudança de quem tem par."""
+    da, db = a["jogadores"], b["jogadores"]
+    both = lambda f: [f(da), f(db)]
+    fam = lambda d: d["family"].fillna("").astype(str) if "family" in d else pd.Series("", index=d.index)
+    rated = lambda d: _num(d, "geral_entre_ligas").notna()
+    out: Dict[str, Any] = {
+        "linhas": both(len), "atletas": both(lambda d: int(d["core"].nunique())), "minutos": both(lambda d: int(_num(d, "minutes").sum())),
+        "jogos": [a.get("jogos"), b.get("jogos")], "com_funcao": both(lambda d: int(fam(d).ne("").sum())), "com_nota": both(lambda d: int(rated(d).sum())),
+        "com_900_min": both(lambda d: int((_num(d, "minutes") >= 900).sum()))}
+    va, vb = a.get("validacao") or {}, b.get("validacao") or {}
+    out["estabilidade"] = [{"r": v.get("estabilidade_turnos"), "n": v.get("estabilidade_n")} for v in (va, vb)]
+    pa, pb = va.get("estabilidade_por_familia") or {}, vb.get("estabilidade_por_familia") or {}
+    names = sorted((set(fam(da)) | set(fam(db)) | set(pa) | set(pb)) - {""})
+    out["familias"] = {f: {"com_nota": [int((rated(da) & fam(da).eq(f)).sum()), int((rated(db) & fam(db).eq(f)).sum())],
+                           "estabilidade": [pa.get(f), pb.get(f)]} for f in names}
+    one = lambda d: d[~d.duplicated(["core", "comp"], keep=False)].set_index(["core", "comp"])["geral_entre_ligas"]
+    m = pd.concat([one(da).rename("x"), one(db).rename("y")], axis=1, join="inner")
+    out["nota"] = shift(m["x"], m["y"])
+    full = m.dropna()
+    out["ordem"] = round(float(full["x"].rank().corr(full["y"].rank())), 3) if len(full) >= 20 else None
+    return out
+
+
+def scout(a: pd.DataFrame, b: pd.DataFrame) -> Dict[str, Any]:
+    p, n = pair(a, b)
+    x, y = a.loc[p["a"]], b.loc[p["b"]]
+    out: Dict[str, Any] = {"linhas": n, "topo": top(a, b, p, "qualidade")}
+    out["colunas"] = {c: shift(_num(x, c), _num(y, c)) for c, _ in COLUMNS}
+    q = pd.DataFrame({"x": _num(x, "qualidade").to_numpy(), "y": _num(y, "qualidade").to_numpy(), "papel": y["papel"].fillna("").astype(str).to_numpy()})
+    from src.scout.overall import FAMILY
+
+    out["familias"] = {f: shift(g["x"], g["y"]) for f, g in q.groupby(q["papel"].map(FAMILY).fillna("")) if f}
+    full = q.dropna(subset=["x", "y"])
+    out["ordem"] = round(float(full["x"].rank().corr(full["y"].rank())), 3) if len(full) >= 20 else None
+    ma, mb = _num(x, "minutos_12m").to_numpy(), _num(y, "minutos_12m").to_numpy()
+    ok = (ma > 0) & (mb > 0)
+    ratio = mb[ok] / ma[ok]
+    out["minutos"] = {"n": int(ok.sum()), "iguais": int((np.abs(ratio - 1) < .02).sum()), "caem_para_metade": int((ratio < .6).sum()),
+                      "caem": int(((ratio >= .6) & (ratio <= .98)).sum()), "sobem": int((ratio >= 1.02).sum())}
+    return out
+
+
+def compare(before: tuple, after: tuple) -> Dict[str, Any]:
+    """`before`/`after`: (mercado do Scout, avaliações dos Rankings, listas dos motores)."""
+    if any(not isinstance(x[0], pd.DataFrame) or x[0].empty for x in (before, after)):
+        raise ValueError("mercado do Scout vazio: sem comparação (não são zero mudanças)")
+    return {"scout": scout(before[0], after[0]), "rankings": rankings(before[1], after[1]), "motores": lists(before[2], after[2])}
+
+
+def movers(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame, n: int = 40, min_minutes: float = 900) -> List[str]:
+    """Quem mais subiu e quem mais caiu na nota do Scout (com nomes, sem valor de mercado: só no artefato de 1 dia)."""
+    x, y = a.loc[p["a"]].reset_index(drop=True), b.loc[p["b"]].reset_index(drop=True)
+    d = _num(y, "qualidade") - _num(x, "qualidade")
+    d = d[(np.maximum(_num(x, "minutos_12m").fillna(0), _num(y, "minutos_12m").fillna(0)) >= min_minutes) & d.ne(0)].dropna()
+    order = d.sort_values(kind="stable")
+    v = lambda s, i: "—" if pd.isna(s[i]) else f"{s[i]:g}"
+    qa, qb, ma, mb, ra, rb = (_num(t, c) for c in ("qualidade", "minutos_12m", "rating_12m") for t in (x, y))
+    line = lambda i: (f"- {y.at[i, 'nome']} ({y.at[i, 'clube']}, {y.at[i, 'papel']}): nota {v(qa, i)} → {v(qb, i)} · minutos no ano {v(ma, i)} → "
+                      f"{v(mb, i)} · nota dos jogos {v(ra, i)} → {v(rb, i)}")
+    up, down = order.index[::-1][:n], order.index[:n]
+    return [line(i) for i in up if d[i] > 0] + [line(i) for i in down if d[i] < 0]
+
+
+# ------------------------------------------------------------------------------------------------------------- texto
+_i = lambda v: "—" if pd.isna(v) else f"{int(v):,}".replace(",", ".")
+_x = lambda v: "—" if pd.isna(v) else f"{v:g}".replace(".", ",")
+_of = lambda a, b: f"{_i(a)} de {_i(b)}" + (f" ({100 * a / b:.0f}%)" if b else "")
+
+
+def to_md(s: Dict[str, Any]) -> str:
+    r, c, m = s["rankings"], s["scout"], s["motores"]
+    row = lambda name, v, f=_i: f"| {name} | {f(v[0])} | {f(v[1])} |"
+    L = ["#### Rankings (avaliação por jogador e competição)", "", "| | antes | depois |", "|---|---|---|",
+         row("partidas", r["jogos"]), row("linhas (jogador × competição × clube)", r["linhas"]), row("nomes de atleta", r["atletas"]),
+         row("minutos somados", r["minutos"]), row("linhas com função", r["com_funcao"]), row("linhas com 900+ minutos", r["com_900_min"]),
+         row("linhas com a nota geral entre ligas", r["com_nota"]),
+         row("estabilidade entre metades (ρ, n)", r["estabilidade"], lambda v: f"{_x(v['r'])} (n={_i(v['n'])})"), "",
+         "| função | com nota antes | depois | estabilidade antes | depois |", "|---|---|---|---|---|"]
+    st = lambda v: "—" if not v else f"{_x(v['r'])} (n={_i(v['n'])})"
+    L += [f"| {FAMILIES.get(f, f)} | {_i(v['com_nota'][0])} | {_i(v['com_nota'][1])} | {st(v['estabilidade'][0])} | {st(v['estabilidade'][1])} |"
+          for f, v in r["familias"].items()]
+    moved = lambda v: f"mediana {_x(v['mediana'])}, 80% entre {_x(v['p10'])} e {_x(v['p90'])}; mudou 3+ em {_of(v['mudou']['3'], v['n'])}, 5+ em {_of(v['mudou']['5'], v['n'])}"
+    L += ["", f"Nota geral de quem tem uma linha só nos dois: {moved(r['nota'])}; ganhou nota {_i(r['nota']['ganhou'])}, perdeu {_i(r['nota']['perdeu'])}. "
+              f"Ordem dos jogadores: ρ {_x(r['ordem'])}.", "",
+          "#### Mercado do Scout", "",
+          "{antes} linhas antes, {depois} depois; {pares} com par. Linhas repetidas da mesma pessoa: {repetidas_antes} antes, {repetidas_depois} "
+          "depois. Sem par: {so_antes} só antes, {so_depois} só depois.".format(**{k: _i(v) for k, v in c["linhas"].items()}), "",
+          "| número | pares | mediana da mudança | 80% entre | mudou 1+ | 3+ | 5+ | ganhou | perdeu |", "|---|---|---|---|---|---|---|---|---|"]
+    names = dict(COLUMNS)
+    line = lambda n, v: (f"| {n} | {_i(v['n'])} | {_x(v['mediana'])} | {_x(v['p10'])} e {_x(v['p90'])} | {_of(v['mudou']['1'], v['n'])} | "
+                         f"{_of(v['mudou']['3'], v['n'])} | {_of(v['mudou']['5'], v['n'])} | {_i(v['ganhou'])} | {_i(v['perdeu'])} |")
+    L += [line(names[k], v) for k, v in c["colunas"].items()] + [line(f"nota do Scout · {FAMILIES.get(f, f)}", v) for f, v in c["familias"].items()]
+    w = c["minutos"]
+    L += ["", f"Minutos no ano, de quem tem nos dois ({_i(w['n'])}): iguais {_of(w['iguais'], w['n'])}, caem para a metade ou quase "
+              f"{_of(w['caem_para_metade'], w['n'])}, caem menos {_of(w['caem'], w['n'])}, sobem {_of(w['sobem'], w['n'])}.",
+          f"Ordem da nota do Scout: ρ {_x(c['ordem'])}. Continuam no topo: " + ", ".join(f"{a} dos {n} primeiros" for a, n in c["topo"].values()) + ".", "",
+          "#### Listas dos 4 motores: mesma busca e mesmo código, só as notas mudam", "",
+          "| motor | buscas | listas iguais | nomes antes | depois | em comum | entram | saem |", "|---|---|---|---|---|---|---|---|"]
+    L += [f"| {ENGINES[k]} | {_i(v['buscas'])} | {_of(v['iguais'], v['buscas'])} | {_i(v['antes'])} | {_i(v['depois'])} | {_of(v['em_comum'], v['antes'])} | "
+          f"{_i(v['entram'])} | {_i(v['saem'])} |" for k, v in m.items()]
+    return "\n".join(L)

@@ -1,0 +1,212 @@
+"""Rodada 34 — as notas do app antes × depois, na mesma base REAL (`site-diagnostico.yml`, `sondagem=notas`).
+
+`app/` traz o código de ANTES (o ramo em `app_ref`, normalmente a `main`) e `tool/` o de AGORA (o ramo do disparo). Cada um monta os
+Rankings e o mercado do Scout do zero, numa pasta própria; depois os 4 motores (o código de agora, nos dois casos) buscam nos dois
+mercados: o que muda nas listas é só efeito das notas. Nada é gravado na base nem publicado.
+
+Resumo e registro PÚBLICOS: só agregados. Os nomes (sem valor de mercado, taxa ou contrato) vão para `antes_depois_notas.md`, artefato de 1 dia.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Dict, List
+
+TOOL = Path(__file__).resolve().parents[1]
+LABELS = {"antes": "antes", "depois": "depois"}
+# o que cada versão refaz: nunca vem da pasta do app (a comparação seria com a fotografia guardada, não com o código)
+REBUILT = ("evaluations", "scout_universe", "elo_", "overall_calibration", "catalogo_")
+
+
+def _resources() -> float:
+    try:
+        import resource
+
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    except Exception:                                    # noqa: BLE001 — Windows não tem
+        return float("nan")
+
+
+def own_data(source: Path, dest: Path) -> Path:
+    """Pasta `data/` própria: o cadastro (`lake`) e o resto por atalho, `processed` copiada sem o que a versão refaz."""
+    dest.mkdir(parents=True, exist_ok=True)
+    for item in sorted(source.iterdir()) if source.exists() else []:
+        if item.name != "processed" and not (dest / item.name).exists():
+            (dest / item.name).symlink_to(item.resolve())
+    (dest / "processed").mkdir(exist_ok=True)
+    for item in sorted((source / "processed").glob("*")) if (source / "processed").exists() else []:
+        if not item.name.startswith(REBUILT):
+            (shutil.copytree if item.is_dir() else shutil.copy2)(item, dest / "processed" / item.name)
+    return dest
+
+
+def folder(root: Path, dest: Path, data: Path) -> Path:
+    """Pasta de trabalho de uma versão: os arquivos do código por atalho, com a `data/` dada. `.streamlit` é copiada: guarda cache."""
+    dest.mkdir(parents=True, exist_ok=True)
+    for item in sorted(root.iterdir()):
+        if item.name in ("data", ".git", ".streamlit") or (dest / item.name).exists():
+            continue
+        (dest / item.name).symlink_to(item.resolve())
+    if (root / ".streamlit").exists() and not (dest / ".streamlit").exists():
+        shutil.copytree(root / ".streamlit", dest / ".streamlit", ignore=shutil.ignore_patterns("cache", "secrets.toml"))
+    (dest / "data").symlink_to(data.resolve())
+    return dest
+
+
+def child(mode: str, root: Path, cwd: Path) -> subprocess.Popen:
+    env = {**os.environ, "PYTHONPATH": str(root), "AUTO_SYNC": "0", "TIL_NOTAS_FILHO": "1"}
+    env.pop("GITHUB_STEP_SUMMARY", None)
+    with open(cwd / f"{mode}.log", "w", encoding="utf-8") as log:
+        return subprocess.Popen([sys.executable, str(Path(__file__).resolve()), f"--{mode}", str(root)], cwd=cwd, env=env, stdout=log,
+                                stderr=subprocess.STDOUT)
+
+
+def wait(jobs: Dict[str, subprocess.Popen], folders: Dict[str, Path], mode: str) -> None:
+    """Espera as duas versões; uma que falha derruba a medição (comparar com metade seria inventar)."""
+    failed = []
+    for name, job in jobs.items():
+        code = job.wait()
+        tail = (folders[name] / f"{mode}.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-12:]
+        print(f"::group::{mode} · {name} (saída {code})\n" + "\n".join(tail) + "\n::endgroup::", flush=True)
+        if code:
+            failed.append(name)
+    if failed:
+        raise SystemExit(f"::error::{mode} falhou em: {', '.join(failed)} — sem comparação")
+
+
+# --------------------------------------------------------------------------------------------- processos filhos
+def build() -> None:
+    """Rankings e mercado do Scout, do zero, com o código da raiz dada."""
+    from src.data_hub.db import DataHubDB
+    from src.scout import evaluation as EV
+    from src.scout import snapshot as S
+
+    db, out = DataHubDB(), {}
+    t = time.time()
+    res = EV.build(db)
+    EV.save(res)
+    out["rankings_s"], out["jogos"] = round(time.time() - t), res.get("jogos")
+    del res
+    t = time.time()
+    data = S.build_universe(db)
+    out["scout_s"], out["linhas"] = round(time.time() - t), len(data["universe"])
+    S.save(data)
+    out["pico_mb"] = round(_resources())
+    Path("montagem.json").write_text(json.dumps(out), encoding="utf-8")
+    print("montagem:", out)
+
+
+def battery() -> None:
+    """Os 4 motores (código de agora) na fotografia desta pasta."""
+    sys.path.insert(0, str(TOOL / "scripts"))
+    import motores_scout as M
+
+    r = M.measure(json.loads(os.environ["TIL_NOTAS_BASE"]))
+    if not r:
+        raise SystemExit("mercado vazio")
+    Path("motores.json").write_text(json.dumps(r, ensure_ascii=False, default=float), encoding="utf-8")
+    print("bateria:", len(r["listas"]), "buscas ·", r["numeros"].get("clubes_que_falharam") or "nenhum clube falhou")
+
+
+# ------------------------------------------------------------------------------------------------------ principal
+def result(cwd: Path) -> tuple:
+    import pandas as pd
+
+    p = cwd / "data" / "processed"
+    snap = max(p.glob("scout_universe_v*.pkl"), key=lambda f: f.stat().st_mtime)
+    ev = json.loads((p / "evaluations.json").read_text(encoding="utf-8"))
+    return pd.read_pickle(snap)["universe"].reset_index(drop=True), {**ev, "jogadores": pd.read_parquet(p / "evaluations.parquet")}
+
+
+def run(info: Dict[str, Any], old: Path, new: Path, work: Path) -> Dict[str, Any]:
+    """Monta as duas versões (uma de cada vez: cada montagem usa vários GB), roda os motores nas duas e compara."""
+    from src.scout import snapshot as S
+    from src.validation import ratings_compare as RC
+
+    roots, builds, runs = {"antes": old, "depois": new}, {}, {}
+    for name, root in roots.items():
+        data = own_data(old / "data", work / f"dados_{name}")
+        builds[name] = folder(root, work / f"montar_{name}", data)
+        runs[name] = folder(new, work / f"motores_{name}", data)
+        t = time.time()
+        wait({name: child("montar", root, builds[name])}, builds, "montar")
+        print(f"{name}: Rankings e Scout montados em {time.time() - t:.0f} s", flush=True)
+    os.environ["TIL_NOTAS_BASE"] = json.dumps(info, ensure_ascii=False)
+    t = time.time()
+    wait({n: child("motores", new, runs[n]) for n in runs}, runs, "motores")
+    print(f"os 4 motores nos dois mercados: {time.time() - t:.0f} s", flush=True)
+    made = {n: json.loads((builds[n] / "montagem.json").read_text(encoding="utf-8")) for n in roots}
+    eng = {n: json.loads((runs[n] / "motores.json").read_text(encoding="utf-8")) for n in roots}
+    a, b = ((*result(builds[n]), eng[n]["listas"]) for n in roots)
+    s = RC.compare(a, b)
+    s["montagem"] = made
+    s["recusa"] = S.validate_candidate({"universe": b[0]}, {"jogadores": len(a[0])})
+    return {"numeros": s, "motores": eng, "nomes": names(RC, a, b)}
+
+
+def names(RC, a: tuple, b: tuple) -> List[str]:
+    """Quem mais mudou de nota e quem entra ou sai de cada lista (artefato de 1 dia)."""
+    L = ["## Quem mais mudou na nota do Scout (900+ minutos)", *RC.movers(a[0], b[0], RC.pair(a[0], b[0])[0]), "", "## Listas dos motores"]
+    tag = lambda p: f"{p['nome']} ({p['clube']}, {p['papel']})"
+    for cell, engines in a[2].items():
+        for m, x in engines.items():
+            y = b[2].get(cell, {}).get(m)
+            if y is None:
+                continue
+            gone, new = [p for p in x if not any(RC._same(p, q) for q in y)], [q for q in y if not any(RC._same(p, q) for p in x)]
+            if gone or new:
+                L.append(f"- {cell} · {RC.ENGINES[m]}: saem {', '.join(map(tag, gone)) or '—'}; entram {', '.join(map(tag, new)) or '—'}")
+    return L
+
+
+def main() -> int:
+    logging.disable(logging.WARNING)
+    sys.path.insert(0, str(TOOL))
+    sys.path.insert(0, str(TOOL / "scripts"))
+    import _base_real as BR
+
+    info = BR.prepare("cheia")
+    BR.check_app_base(info)
+    from src.data_hub.db import DataHubDB
+    from src.recruitment import market_intel as MI
+    from src.validation import ratings_compare as RC
+
+    MI.seed(DataHubDB())                                 # as notas de mercado entram antes: as duas baterias leem as mesmas
+    old, work = Path(".").resolve(), Path("..").resolve() / "antes_depois"
+    sha = lambda p: subprocess.run(["git", "-C", str(p), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip() or "?"
+    r = run(info, old, TOOL, work)
+    s, made = r["numeros"], r["numeros"]["montagem"]
+    text = "\n".join([
+        "### Notas do app: antes × depois das correções da rodada 34", "", BR.banner(info), "",
+        f"Antes: código {sha(old)}. Depois: código {sha(TOOL)}. Montagem (Rankings + Scout) em {made['antes']['rankings_s']} + "
+        f"{made['antes']['scout_s']} s antes e {made['depois']['rankings_s']} + {made['depois']['scout_s']} s depois; pico de memória "
+        f"{made['antes']['pico_mb']} e {made['depois']['pico_mb']} MB.",
+        "A trava da fotografia " + (f"RECUSARIA a nova: {s['recusa']}." if s["recusa"] else "aceita a nova no lugar da antiga."), "", RC.to_md(s)])
+    print(text)
+    print("::group::números agregados (JSON, sem nomes)")
+    print(json.dumps(s, ensure_ascii=False, default=float))
+    print("::endgroup::")
+    for n in LABELS:
+        print(f"::group::os 4 motores com as notas de {n}\n{r['motores'][n]['texto']}\n::endgroup::")
+    BR.write_summary(text)
+    Path("antes_depois_notas.md").write_text(text + "\n\n" + "\n".join(r["nomes"]), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] in ("--montar", "--motores"):
+        logging.disable(logging.WARNING)
+        sys.path[:0] = [sys.argv[2]]
+        import src
+
+        if Path(next(iter(src.__path__))).resolve().parent != Path(sys.argv[2]).resolve():
+            raise SystemExit("o processo abriu o código de outra versão")
+        raise SystemExit((build if sys.argv[1] == "--montar" else battery)())
+    raise SystemExit(main())

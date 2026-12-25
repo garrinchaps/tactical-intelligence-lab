@@ -19,7 +19,7 @@ on:
         default: "sim"
         type: string
       sondagem:
-        description: "Sondagem na base real (sim / 28t = temporada, posse e backtest das previsões / 34 = clube atual de nomes suspeitos / cobertura = o que cada fonte publica por jogador / nao; só contagens e métricas agregadas)"
+        description: "Sondagem na base real (sim / 28t = temporada, posse e backtest das previsões / 34 = clube atual de nomes suspeitos / cobertura = o que cada fonte publica por jogador / notas = notas do Scout e dos Rankings com o código de app_ref × o deste ramo / nao; só contagens e métricas agregadas)"
         default: "nao"
         type: string
       validacao:
@@ -82,6 +82,18 @@ jobs:
         working-directory: app
         timeout-minutes: 30
         run: python ../tool/scripts/sondagem_cobertura.py
+      - name: Notas antes × depois (código de app_ref × o deste ramo, na mesma base)
+        if: inputs.sondagem == 'notas'
+        working-directory: app
+        timeout-minutes: 70     # duas montagens do mercado (≈ 10 min cada) e os 4 motores nos dois mercados
+        run: python ../tool/scripts/antes_depois_notas.py
+      - name: Guardar o detalhe do antes × depois
+        if: inputs.sondagem == 'notas'
+        uses: actions/upload-artifact@v4
+        with:
+          name: antes_depois_notas
+          path: app/antes_depois_notas.md
+          retention-days: 1
       - name: Sondagem da rodada 28t (temporada, janelas e backtest das previsões)
         if: inputs.sondagem == '28t'
         working-directory: app

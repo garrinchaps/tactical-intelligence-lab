@@ -133,13 +133,19 @@ def changed(new: dict, old: dict, who: pd.Series) -> dict:
     return out
 
 
-def main() -> int:
-    logging.disable(logging.WARNING)
+def shown(rep: dict, u: pd.DataFrame) -> dict:
+    """motor → quem ele mostra na tela, com o que identifica a pessoa em outra fotografia do mercado."""
+    val = lambda i, c: (u.at[i, c] if c in u and pd.notna(u.at[i, c]) else None)
+    ident = lambda v: int(float(v)) if v not in (None, "") else None
+    who = lambda i: {"tm": ident(val(i, "transfermarkt_id")), "fm": ident(val(i, "fotmob_id")), "nome": val(i, "nome"), "clube": val(i, "clube"),
+                     "papel": val(i, "papel")}
+    return {m: [who(i) for i in run.lista] for m, run in rep["tela"].items() if run.erro is None}
+
+
+def measure(info: dict) -> dict:
+    """A bateria na base já presa (`_base_real.prepare`) e na fotografia do Scout da pasta atual. {} = mercado vazio."""
     import _base_real as BR
 
-    info = BR.prepare(os.environ.get("TIL_MOTORES_BASE") or "cheia")
-    BR.check_app_base(info)
-    print(BR.banner(info))
     from src.intelligence.agents.provider import AppProvider
     from src.recruitment import core as C
     from src.scout import roles as R
@@ -152,9 +158,9 @@ def main() -> int:
     u = prov.universe()
     if u is None or u.empty:
         print("::error::mercado do Scout vazio: nada a comparar")
-        return 1
+        return {}
     refs, who = R.reference(u), EC.people(u)
-    reports, moved, failed, names = [], {}, [], []
+    reports, moved, failed, names, lists = [], {}, [], [], {}
     for club in CLUBS:
         try:
             ctx = club_context(prov, club, u, refs)
@@ -169,6 +175,7 @@ def main() -> int:
             reports.append(rep)
             EC.add(moved, changed(rep["tela"], EC.run_all(u, old_cell(cell, ctx), "BCD"), who))
             names += detail(rep, u)
+            lists[f"{club}|{role}"] = shown(rep, u)
             print(f"  [{time.time() - t0:5.0f} s] {club} {role}: " + " ".join(
                 f"{m}={'erro ' + r.erro if r.erro else len(r.lista)}" for m, r in rep["tela"].items())
                 + " · arena " + "/".join(str(a["n"]) for a in rep["arena"].values()) + f" · {time.time() - t:.1f} s", flush=True)
@@ -182,13 +189,26 @@ def main() -> int:
             *(f"| {EC.NAMES[m]} | {EC._of(v)} |" for m, v in moved.items()),
             "", "O Raio-X só lê a parte financeira do comprador, que era a mesma: as listas dele não mudam."]
     text = "\n".join(head) + "\n" + EC.to_md(s) + "\n".join(tail)
-    print(text)
+    return {"texto": text, "numeros": {**s, "bateria_antiga": moved, "clubes_que_falharam": failed}, "nomes": names, "listas": lists}
+
+
+def main() -> int:
+    logging.disable(logging.WARNING)
+    import _base_real as BR
+
+    info = BR.prepare(os.environ.get("TIL_MOTORES_BASE") or "cheia")
+    BR.check_app_base(info)
+    print(BR.banner(info))
+    r = measure(info)
+    if not r:
+        return 1
+    print(r["texto"])
     print("::group::números agregados (JSON, sem nomes)")
-    print(json.dumps({**s, "bateria_antiga": moved, "clubes_que_falharam": failed}, ensure_ascii=False, default=float))
+    print(json.dumps(r["numeros"], ensure_ascii=False, default=float))
     print("::endgroup::")
-    BR.write_summary(text)
-    Path("motores_scout.md").write_text(text + "\n\n## Nomes de cada busca\n" + "\n".join(names), encoding="utf-8")
-    return 0 if reports else 1
+    BR.write_summary(r["texto"])
+    Path("motores_scout.md").write_text(r["texto"] + "\n\n## Nomes de cada busca\n" + "\n".join(r["nomes"]), encoding="utf-8")
+    return 0 if r["listas"] else 1
 
 
 def _peak_mb() -> float:

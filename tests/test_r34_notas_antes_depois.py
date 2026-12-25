@@ -1,0 +1,164 @@
+"""Rodada 34 — quanto as correções mudam as notas do app: a mesma base montada com o código de antes e com o de agora
+(`validation.ratings_compare`, `scripts/antes_depois_notas.py`). A decisão de juntar o PR é do dono; o efeito tem de estar à vista."""
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.validation import ratings_compare as RC
+
+
+def market(rows):
+    cols = ["transfermarkt_id", "fotmob_id", "nome", "clube", "papel", "qualidade", "minutos_12m"]
+    d = pd.DataFrame(rows, columns=cols)
+    return d.assign(_core=d["nome"].str.lower(), potencial=d["qualidade"], rating_12m=7.0, jogos_12m=10)
+
+
+def test_a_mesma_pessoa_e_achada_pelo_id_e_as_linhas_repetidas_contam():
+    a = market([(1, None, "Ana Silva", "AZ", "ST", 70, 1000), (None, 50, "Ana Silva", "AZ Alkmaar", "ST", 60, 1000),
+                (2, None, "Bia", "PSV", "GK", 65, 900), (None, 7, "Caio", "Ajax", "CB", 55, 300), (None, None, "Dora", "NEC", "CB", 50, 90)])
+    b = market([(1, 50, "Ana Silva", "AZ", "ST", 74, 1000), (2, None, "Bia", "PSV", "GK", 65, 900),
+                (None, 7, "Caio Jr", "Ajax", "CB", 57, 300), (None, None, "Elis", "NEC", "CB", 51, 90)])
+    p, n = RC.pair(a, b)
+    assert sorted(zip(p["a"], p["b"])) == [(0, 0), (2, 1), (3, 2)]
+    assert n == {"antes": 5, "depois": 4, "pares": 3, "repetidas_antes": 1, "repetidas_depois": 0, "so_antes": 1, "so_depois": 1}
+
+
+def test_id_repetido_nao_liga_a_ninguem_por_ele():
+    """Duas linhas com o mesmo id: não dá para dizer qual é a par; vale o próximo critério (nome e clube)."""
+    a = market([(1, None, "Ana", "AZ", "ST", 70, 10), (1, None, "Ana B", "PSV", "ST", 60, 10)])
+    b = market([(1, None, "Ana", "AZ", "ST", 71, 10)])
+    p, n = RC.pair(a, b)
+    assert list(zip(p["a"], p["b"])) == [(0, 0)] and n["repetidas_antes"] == 1
+
+
+def test_mudanca_separa_quem_ganhou_e_quem_perdeu_a_nota():
+    x, y = pd.Series([70, 70, 70, np.nan, 50, np.nan]), pd.Series([70, 73, 64, 60, np.nan, np.nan])
+    r = RC.shift(x, y)
+    assert (r["n"], r["ganhou"], r["perdeu"]) == (3, 1, 1)
+    assert r["mediana"] == 0 and r["mudou"] == {"1": 2, "3": 2, "5": 1}
+    assert RC.shift(x[:0], y[:0])["mediana"] is None
+
+
+def test_topo_em_comum_usa_os_pares():
+    a = market([(i, None, f"P{i}", "X", "ST", 90 - i, 900) for i in range(20)])
+    b = a.assign(qualidade=[90 - i for i in range(10)] + [99] + [89 - i for i in range(11, 20)]).iloc[::-1].reset_index(drop=True)
+    p, _ = RC.pair(a, b)
+    assert RC.top(a, b, p, "qualidade", (5, 11, 50)) == {"5": [4, 5], "11": [11, 11], "50": [20, 20]}
+
+
+def test_listas_dos_motores_contam_quem_entra_e_quem_sai():
+    who = lambda i, tm=None, fm=None: {"tm": tm, "fm": fm, "nome": f"p{i}", "clube": "x"}
+    a = {"AZ|ST": {"A": [who(1, tm=1), who(2)], "B": [who(3, fm=3)]}, "AZ|GK": {"A": [who(9)], "B": []}}
+    b = {"AZ|ST": {"A": [{**who(8, tm=1), "clube": "y"}, who(4)], "B": [{**who(7, tm=77, fm=3)}]}, "AZ|GK": {"A": [who(9)], "B": []}}
+    r = RC.lists(a, b)
+    assert r["A"] == {"buscas": 2, "iguais": 1, "antes": 3, "depois": 3, "em_comum": 2, "entram": 1, "saem": 1}
+    assert r["B"]["em_comum"] == 1 and r["B"]["iguais"] == 2
+
+
+def ranking(rows, val):
+    d = pd.DataFrame(rows, columns=["core", "comp", "season", "team_name", "family", "minutes", "geral_entre_ligas"])
+    return {"jogadores": d.assign(desempenho_90=d["geral_entre_ligas"], player_name=d["core"]), "validacao": val, "jogos": 9}
+
+
+def test_rankings_minutos_funcao_e_estabilidade_antes_e_depois():
+    a = ranking([("ana", "L", "26", "AZ", "ST", 900, 60.0), ("ana", "L", "26", "AZ Alkmaar", "", 900, np.nan), ("bia", "L", "26", "PSV", "", 500, 50.0)],
+                {"estabilidade_turnos": .48, "estabilidade_n": 100, "estabilidade_por_familia": {"GK": {"r": .14, "n": 30}}})
+    b = ranking([("ana", "L", "26", "AZ", "ST", 900, 66.0), ("bia", "L", "26", "PSV", "GK", 500, 50.0)],
+                {"estabilidade_turnos": .55, "estabilidade_n": 90, "estabilidade_por_familia": {"GK": {"r": .3, "n": 40}, "ST": {"r": .5, "n": 20}}})
+    r = RC.rankings(a, b)
+    assert r["linhas"] == [3, 2] and r["minutos"] == [2300, 1400] and r["com_funcao"] == [1, 2] and r["com_nota"] == [2, 2]
+    assert r["familias"]["GK"] == {"com_nota": [0, 1], "estabilidade": [{"r": .14, "n": 30}, {"r": .3, "n": 40}]}
+    assert r["nota"]["n"] == 1                       # "ana" tem duas linhas antes: não dá para parear
+
+
+def test_estabilidade_sem_conta_aparece_como_lacuna():
+    """Todas as notas iguais numa metade: a correlação não existe. O texto diz "—", nunca "nan"."""
+    a = market([(1, None, "Ana", "AZ", "ST", 70, 900)])
+    ev = ranking([("ana", "L", "26", "AZ", "ST", 900, 60.0)], {"estabilidade_turnos": float("nan"), "estabilidade_n": 30,
+                                                                 "estabilidade_por_familia": {"ST": {"r": float("nan"), "n": 30}}})
+    text = RC.to_md(RC.compare((a, ev, {}), (a, ev, {})))
+    assert "nan" not in text.lower() and "— (n=30)" in text
+
+
+def test_o_texto_publico_nao_leva_nome_nem_valor():
+    a = market([(i, None, f"Fulano{i}", "Clube", "ST", 60 + i, 900) for i in range(12)]).assign(valor_mercado_eur=1e6)
+    b = a.assign(qualidade=a["qualidade"] + 4)
+    ev = ranking([("fulano1", "L", "26", "Clube", "ST", 900, 60.0)], {})
+    lists = {"Clube|ST": {"A": [{"tm": 1, "fm": None, "nome": "Fulano1", "clube": "Clube"}]}}
+    s = RC.compare((a, ev, lists), (b, ev, lists))
+    text = RC.to_md(s) + json.dumps(s, ensure_ascii=False, default=float)
+    assert "Fulano" not in text and "fulano" not in text and "valor" not in text.lower()
+    assert "12" in text and "Raio-X" in text
+    names = RC.movers(a, b, RC.pair(a, b)[0], 3)
+    assert len(names) >= 3 and "Fulano" in names[0] and "1000000" not in "".join(names)
+
+
+@pytest.mark.parametrize("bad", [None, pd.DataFrame()])
+def test_mercado_vazio_e_erro_e_nao_zero_mudancas(bad):
+    with pytest.raises(ValueError, match="vazio"):
+        RC.compare((bad, {}, {}), (market([(1, None, "A", "X", "ST", 1, 1)]), {}, {}))
+
+
+# ------------------------------------------------------------------------------ a execução na base real
+@pytest.fixture()
+def AD(monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import antes_depois_notas
+
+    return antes_depois_notas
+
+
+def test_cada_versao_escreve_na_propria_pasta(tmp_path, AD):
+    app = tmp_path / "app"
+    for d in ("data/processed", "data/lake", "src", ".streamlit/cache"):
+        (app / d).mkdir(parents=True)
+    for f in ("evaluations.parquet", "scout_universe_v33.pkl", "elo_x.pkl", "jogadoras.json"):
+        (app / "data/processed" / f).write_text("da base")
+    (app / ".streamlit/secrets.toml").write_text("segredo")
+    data = AD.own_data(app / "data", tmp_path / "w/dados")
+    work = AD.folder(app, tmp_path / "w/montar", data)
+    assert (work / "src").is_symlink() and (work / "data/lake").resolve() == app / "data/lake"
+    assert sorted(p.name for p in (work / "data/processed").iterdir()) == ["jogadoras.json"]        # o resto cada versão refaz
+    (work / "data/processed/jogadoras.json").write_text("mudou")
+    assert (app / "data/processed/jogadoras.json").read_text() == "da base"
+    assert (work / ".streamlit").is_dir() and not list((work / ".streamlit").iterdir())              # nem cache de outra versão nem segredo
+
+
+def test_versao_que_falha_derruba_a_medicao(tmp_path, AD, capsys):
+    import subprocess
+    import sys
+
+    (tmp_path / "montar.log").write_text("linha 1\nErro: base ocupada")
+    job = subprocess.Popen([sys.executable, "-c", "raise SystemExit(3)"])
+    with pytest.raises(SystemExit, match="montar falhou em: depois"):
+        AD.wait({"depois": job}, {"depois": tmp_path}, "montar")
+    assert "base ocupada" in capsys.readouterr().out
+
+
+def test_o_processo_filho_so_aceita_o_codigo_da_versao_pedida(tmp_path):
+    """`--montar` com uma raiz sem `src`: abriria o código da outra versão e a comparação daria zero mudanças."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    r = subprocess.run([sys.executable, str(root / "scripts/antes_depois_notas.py"), "--montar", str(tmp_path)], capture_output=True, text=True,
+                       cwd=tmp_path, env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(root)})
+    assert r.returncode != 0 and "código de outra versão" in r.stderr
+
+
+def test_cada_opcao_da_sondagem_tem_o_seu_passo_e_o_script_existe():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    text = (root / ".github/workflows/site-diagnostico.yml").read_text(encoding="utf-8")
+    steps = set(re.findall(r"inputs\.sondagem == '(\w+)'", text))
+    assert steps == {"sim", "34", "cobertura", "28t", "notas"} and all(o in text.split("sondagem:")[1][:500] for o in steps)
+    scripts = re.findall(r"python \S*tool/(scripts/\w+\.py)", text)
+    assert len(scripts) >= 9 and all((root / f).exists() for f in scripts)
