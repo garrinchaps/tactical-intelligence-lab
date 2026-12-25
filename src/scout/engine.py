@@ -157,7 +157,7 @@ def derived_rates(out, same: Optional[Dict[str, tuple]] = None):
         if out.get("duels_won_pct") is None:
             out["duels_won_pct"] = rates["duel_rate_pct"]
     else:
-        out.drop(columns=["_duel_tot"], inplace=True)
+        del out["_duel_tot"]                                 # no próprio quadro: quem chama usa o mesmo objeto
         out["pass_accuracy_pct"] = (pd.to_numeric(out["pass_accuracy_pct"], errors="coerce") if "pass_accuracy_pct" in out
                                     else pd.Series(np.nan, index=out.index)).combine_first(rates["pass_rate_pct"])
         out["duels_won_pct"] = (pd.to_numeric(out["duels_won_pct"], errors="coerce") if "duels_won_pct" in out
@@ -542,7 +542,7 @@ def _one_match_once(raw: pd.DataFrame, db=None):
     pick = _national(d["team_name"]) & d["_fid"].isna() & d["core"].eq(own)                 # na seleção, a grafia que ele tem no clube
     new = pd.DataFrame({"own": own, "core": d["core"]})[own.ne(d["core"])].drop_duplicates()
     new = new[~new["own"].duplicated(keep=False) & ~new["own"].isin(d.loc[d["_fid"].notna(), "core"])].set_index("own")["core"]
-    d["core"] = d["core"].where(~pick, own.map(new).fillna(d["core"]))
+    d["core"] = d["core"].where(~pick, own.map(new.to_dict()).astype(object).fillna(d["core"]))
     other = pd.DataFrame({"team_name": d["team_name"], "core": d["core"], "own": own})[own.ne(d["core"])].drop_duplicates()
     other = other.groupby(["team_name", "core"])["own"].agg(lambda c: "|".join(sorted(c)))
     d["_grafias"] = other.reindex(pd.MultiIndex.from_frame(d[["team_name", "core"]])).fillna("").to_numpy() if len(other) else ""
@@ -4468,7 +4468,7 @@ def merge_club_aliases(u: pd.DataFrame) -> pd.DataFrame:
     core = d["_core"].astype(str) if "_core" in d else d["nome"].map(player_core)
     d["_core"] = core
     club = d["clube"].fillna("").astype(str).map(lambda c: team_core(c) if c else "")
-    fam = d.get("papel", pd.Series("", index=d.index)).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
+    fam = d.get("papel", pd.Series("", index=d.index)).astype(object).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
     mins = pd.to_numeric(d.get("minutos_12m"), errors="coerce").fillna(0)
     age = pd.to_numeric(d.get("idade"), errors="coerce")
     drop, aliases = set(), {}
@@ -4902,7 +4902,7 @@ def merge_cross_source_duplicates(u: pd.DataFrame) -> pd.DataFrame:
 
     fid = pd.to_numeric(d.get("fotmob_id", pd.Series(np.nan, index=d.index)), errors="coerce")
     mins = pd.to_numeric(d.get("minutos_12m", pd.Series(0, index=d.index)), errors="coerce").fillna(0)
-    fam = d.get("papel", pd.Series("", index=d.index)).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
+    fam = d.get("papel", pd.Series("", index=d.index)).astype(object).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
     age = pd.to_numeric(d.get("idade", pd.Series(np.nan, index=d.index)), errors="coerce")
     nat = d.get("nacionalidade", pd.Series("", index=d.index)).map(_country_core)
     core, fam, age, nat = core.to_dict(), fam.to_dict(), age.to_dict(), nat.to_dict()   # dicionários: 10× mais rápido
@@ -5063,7 +5063,7 @@ def merge_identity_gaps(u: pd.DataFrame) -> pd.DataFrame:
     fid = pd.to_numeric(d.get("fotmob_id", pd.Series(np.nan, index=d.index)), errors="coerce")
     tid = d.get("transfermarkt_id", pd.Series(None, index=d.index)).map(_safe_str).replace({"nan": "", "None": ""})
     age = pd.to_numeric(d.get("idade", pd.Series(np.nan, index=d.index)), errors="coerce")
-    fam = d.get("papel", pd.Series("", index=d.index)).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
+    fam = d.get("papel", pd.Series("", index=d.index)).astype(object).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
     club = d.get("clube", pd.Series("", index=d.index)).fillna("").astype(str).map(lambda c: team_core(c) if c.strip() else "")
     nat = d.get("nacionalidade", pd.Series("", index=d.index)).map(_country_core)
     core = d["nome"].map(player_core)

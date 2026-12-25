@@ -111,7 +111,7 @@ ELITE_YOUTH = ("brazil", "brasil", "argentina", "france", "frança", "franca", "
 def youth_elite(u: pd.DataFrame) -> pd.Series:
     """1 = convocado por seleção de base de elite, 0 = outra seleção, NaN = sem seleção de base conhecida."""
     sel = u["selecao"] if "selecao" in u else pd.Series(None, index=u.index)
-    s = sel.fillna("").astype(str).str.lower()
+    s = sel.astype(object).fillna("").astype(str).str.lower()
     out = s.map(lambda x: float(any(w in x for w in ELITE_YOUTH)) if x.strip() else np.nan)
     return out.astype(float)
 
