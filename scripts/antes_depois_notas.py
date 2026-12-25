@@ -49,6 +49,54 @@ def trace_layers() -> None:
         return out.assign(**dict(same)) if same else out
 
     O.layer_audit, O.finalize_overall = keep, finalize
+    trace_sums(O)
+
+
+def trace_sums(O) -> None:
+    """A conta da nota de cada atleta (`conta_*`), com as funções da própria versão: o desvio de cada ingrediente, o peso que ele teve, a soma, a régua da
+    posição, a correção aprendida e a colocação. Guarda o que o modelo calculou, sem recalcular nota."""
+    import pandas as pd
+
+    zscore, correct, ladder, final, last = O.zscore, O.apply_correction, O.ladder, O.finalize_overall, {}
+
+    def z_(c, w):
+        z = zscore(c, w)
+        last["z"] = (c, w, z)
+        return z
+
+    def correct_(s, comps, age, corr):
+        out = correct(s, comps, age, corr)
+        last["regua"] = (s, out)
+        return out
+
+    def ladder_(s, *a):
+        if "colocacao" not in last or "regua" in last and s is last["regua"][1]:
+            last["colocacao"] = s.rank(ascending=False, method="min")
+        return ladder(s, *a)
+
+    def finalize(*args, **kw):
+        last.clear()
+        out = final(*args, **kw)
+        c, w, z = last["z"]
+        if not z.index.equals(out.index):
+            return out
+        parts = {"reputacao": O.rep_z(c), "desempenho": O._probit(c["P"]), "nota_dos_jogos": O._probit(c["T"]) if "T" in c else z * float("nan"),
+                 "nivel": (pd.to_numeric(c["L"], errors="coerce").fillna(45) - 50) / 20}
+        wp, wt, wl = w.get("wP", 0) * parts["desempenho"].notna(), w.get("wT", 0) * parts["nota_dos_jogos"].notna(), w.get("wL", 0)
+        # o peso da reputação muda por atleta (minutos, números contra fama): sai da própria soma
+        rest = wp * (parts["desempenho"].fillna(0) - z) + wt * (parts["nota_dos_jogos"].fillna(0) - z) + wl * (parts["nivel"] - z)
+        gap = z - parts["reputacao"]
+        wr = (rest / gap.where(gap.abs() > 1e-6)).clip(lower=0).where(parts["reputacao"].notna(), 0)
+        total = wr + wp + wt + wl
+        cols = {f"conta_desvio_{k}": v.round(2) for k, v in parts.items()}
+        cols.update({f"conta_peso_{k}": (100 * v / total).round(0) for k, v in (("reputacao", wr), ("desempenho", wp), ("nota_dos_jogos", wt), ("nivel", wl))})
+        cols["conta_soma"] = z.round(2)
+        for name, v in (("conta_regua", last["regua"][0]), ("conta_correcao", last["regua"][1] - last["regua"][0]), ("conta_colocacao", last["colocacao"])):
+            if v.index.equals(out.index):
+                cols[name] = v.round(2)
+        return out.assign(**cols)
+
+    O.zscore, O.apply_correction, O.ladder, O.finalize_overall = z_, correct_, ladder_, finalize
 
 
 def _resources() -> float:

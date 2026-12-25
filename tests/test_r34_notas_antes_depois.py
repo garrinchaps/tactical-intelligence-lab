@@ -299,8 +299,34 @@ def test_as_camadas_da_nota_ficam_na_fotografia_sem_mudar_a_nota(AD, monkeypatch
     monkeypatch.setattr(O, "finalize_overall", O.finalize_overall)
     monkeypatch.setattr(O, "layer_audit", O.layer_audit)
     plain = O.finalize_overall(_universe(), calibrate_now=False, weights=O.DEFAULT_WEIGHTS)
+    for f in ("zscore", "apply_correction", "ladder"):
+        monkeypatch.setattr(O, f, getattr(O, f))
     AD.trace_layers()
     out = O.finalize_overall(_universe(), calibrate_now=False, weights=O.DEFAULT_WEIGHTS)
     pd.testing.assert_series_equal(out["qualidade"], plain["qualidade"])
     pd.testing.assert_series_equal(out["camada_fase_recente"], out["qualidade"], check_names=False)
     assert {f"camada_{k}" for k, _ in RC.LAYERS} <= set(out.columns) and out["camada_modelo"].notna().any()
+
+
+@pytest.mark.parametrize("calibrate", [False, True])
+def test_a_conta_da_nota_fecha_e_nao_muda_a_nota(AD, monkeypatch, calibrate):
+    from src.scout import overall as O
+    from tests.test_r27_overall_base import _universe
+
+    for f in ("finalize_overall", "layer_audit", "zscore", "apply_correction", "ladder"):
+        monkeypatch.setattr(O, f, getattr(O, f))
+    monkeypatch.setattr(O, "save_report", lambda *a, **k: None)
+    kw = {} if calibrate else {"calibrate_now": False, "weights": O.DEFAULT_WEIGHTS}
+    plain = O.finalize_overall(_universe(), **kw)
+    AD.trace_layers()
+    out = O.finalize_overall(_universe(), **kw)
+    pd.testing.assert_series_equal(out["qualidade"], plain["qualidade"])
+    keys = ("reputacao", "desempenho", "nota_dos_jogos", "nivel")
+    share, dev = out[[f"conta_peso_{k}" for k in keys]], out[[f"conta_desvio_{k}" for k in keys]]
+    has = out["conta_soma"].notna() & share.notna().all(axis=1)
+    assert has.mean() > .5 and share[has].sum(axis=1).between(98, 102).all()
+    total = (share.to_numpy() * dev.fillna(0).to_numpy()).sum(axis=1) / 100
+    assert np.allclose(total[has], out["conta_soma"][has], atol=.05)
+    rated = out["conta_colocacao"].notna()
+    order = out.loc[rated].sort_values("conta_colocacao")
+    assert order["camada_modelo"].notna().any() and (order["conta_regua"] + order["conta_correcao"]).round(1).is_monotonic_decreasing

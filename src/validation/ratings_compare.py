@@ -124,6 +124,11 @@ PARTS = (("clube", "clube"), ("clube_liga", "liga"), ("papel", "função"), ("id
          ("ovr_nota_fotmob", "nota dos jogos ajustada pela liga (0–100)"), ("ovr_nivel", "nível do clube e da liga (0–100)"),
          ("ovr_disponibilidade", "disponibilidade (0–100)"), ("selecao_principal_jogos", "jogos pela seleção"))
 
+SUMS = tuple((f"conta_{a}_{k}", f"conta: {b} {label}") for k, label in (("reputacao", "da reputação"), ("desempenho", "do desempenho"),
+             ("nota_dos_jogos", "da nota dos jogos"), ("nivel", "do nível")) for a, b in (("desvio", "desvio"), ("peso", "peso (%)"))) + (
+    ("conta_soma", "conta: soma ponderada"), ("conta_regua", "conta: na régua da posição, com minutos e idade"),
+    ("conta_correcao", "conta: correção aprendida nas referências"), ("conta_colocacao", "conta: colocação no mercado"))
+
 
 def _cell(r: Dict[str, Any], c: str) -> str:
     v = r.get(c)
@@ -155,6 +160,7 @@ def case_files(a: pd.DataFrame, b: pd.DataFrame, names: Sequence[str]) -> List[s
         L += [f"| {label} | {_cell(x, c)} | {_cell(y, c)} |" for c, label in PARTS]
         has = lambda r: "sem dado" if _cell(r, "valor_mercado_eur") == "sem dado" else "tem"
         L.append(f"| valor de mercado | {has(x)} | {has(y)} |")
+        L += [f"| {label} | {_cell(x, c)} | {_cell(y, c)} |" for c, label in SUMS if c in a or c in b]
         L += [f"| nota: {label} | {_cell(x, 'camada_' + k)} | {_cell(y, 'camada_' + k)} |" for k, label in LAYERS]
         L += [f"| **{label}** | {_cell(x, c)} | {_cell(y, c)} |" for c, label in (("qualidade", "nota do Scout"), ("potencial", "potencial"))]
     return L
