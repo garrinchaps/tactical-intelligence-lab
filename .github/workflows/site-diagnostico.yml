@@ -114,7 +114,7 @@ jobs:
         if: inputs.motores == 'sim'
         working-directory: app
         timeout-minutes: 40
-        run: python ../tool/scripts/motores_scout.py
+        run: python ../tool/scripts/exp_processador.py | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Guardar o detalhe dos motores
         if: inputs.motores == 'sim'
         uses: actions/upload-artifact@v4
