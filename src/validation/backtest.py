@@ -49,6 +49,7 @@ MIN_MIN_AFTER = 900          # minutos depois do corte para medir desempenho
 MIN_RATED_GAMES = 3          # jogos com nota (≥ 20 min) para a nota média valer
 MIN_N = 30                   # abaixo disto: inconclusivo
 N_BOOT = 500
+RULE_BOOT = 5000             # sorteios dos intervalos da RÉGUA (decidem a conclusão): com 300 a ponta mudava de sinal
 SEED = 29
 NEW_CLUB_MIN_RATED = 450     # minutos no clube novo para medir a nota lá
 SUCCESS_MIN = 900            # "virou jogador do clube novo" = 900+ min no horizonte
@@ -146,6 +147,17 @@ def _rating_mean(w: pd.DataFrame, min_games: int = MIN_RATED_GAMES) -> pd.Series
     return G.mean().where(G.size() >= min_games)
 
 
+def _main_row(ev: pd.DataFrame) -> pd.DataFrame:
+    """A linha principal de cada jogador (competição × temporada em que mais jogou). Empate nos minutos: mais jogos,
+    temporada mais recente e, sem mérito nenhum (só para a resposta ser sempre a mesma), competição, função, time e nome.
+    3ª conferência do PR #52: sem isso, duas execuções com a mesma base davam contagens diferentes (4.201 × 4.207
+    linhas) e a conclusão com controles mudava de lado."""
+    keys = [("minutes", False), ("games", False), ("season", False), ("comp", True), ("family", True),
+            ("team_name", True), ("core", True)]
+    keys = [(k, a) for k, a in keys if k in ev]
+    return ev.sort_values([k for k, _ in keys], ascending=[a for _, a in keys]).drop_duplicates("core")
+
+
 def _evaluate_window(w: pd.DataFrame, matches: pd.DataFrame, start: str, end: str) -> pd.DataFrame:
     from src.scout import evaluation as EV
 
@@ -169,11 +181,11 @@ def state_at(games: pd.DataFrame, matches: pd.DataFrame, cutoff: str, lookback: 
     ev = _evaluate_window(w, matches, start, cutoff)
     if ev.empty:
         return pd.DataFrame(columns=STATE_COLS)
-    ev = ev.sort_values("minutes", ascending=False).drop_duplicates("core")
+    ev = _main_row(ev)
     ev["modelo"] = pd.to_numeric(ev["geral_entre_ligas"], errors="coerce").fillna(
         pd.to_numeric(ev["desempenho_90"], errors="coerce") * (0.45 + 0.55 * ev["nivel_competicao"]))
     tot = w.groupby("core").agg(minutos=("minutes", "sum"), jogos=("match_id", "nunique"))
-    last = w.sort_values("day").drop_duplicates("core", keep="last").set_index("core")["team_name"]
+    last = w.sort_values(["day", "team_name"]).drop_duplicates("core", keep="last").set_index("core")["team_name"]
     out = ev[["core", "player_name", "comp", "family", "team_name", "modelo", "desempenho_90"]].set_index("core")
     out = out.join(tot).join(last.rename("ultimo_time")).join(_rating_mean(w).rename("nota_anterior"))
     return out.reset_index()[STATE_COLS]
@@ -203,7 +215,7 @@ def outcome_after(games: pd.DataFrame, matches: pd.DataFrame, cutoff: str, horiz
     if w is None or w.empty:
         return pd.DataFrame(columns=cols)
     ev = _evaluate_window(w, matches, cutoff, end)
-    prod = (ev.sort_values("minutes", ascending=False).drop_duplicates("core").set_index("core")["desempenho_bruto"]
+    prod = (_main_row(ev).set_index("core")["desempenho_bruto"]
             if not ev.empty else pd.Series(dtype=float))
     out = pd.DataFrame({"minutos_depois": w.groupby("core")["minutes"].sum()})
     out["nota"] = _rating_mean(w)
@@ -227,7 +239,7 @@ def market_values_at(valuations: Optional[pd.DataFrame], names: Optional[pd.Data
     v["tid"] = v["transfermarkt_id"].astype(str).str.replace(".0", "", regex=False)
     v["d"] = v["data"].astype(str).str[:10]
     v = v[(v["d"] < cutoff) & pd.to_numeric(v["valor_mercado_eur"], errors="coerce").gt(0)]
-    last = v.sort_values("d").drop_duplicates("tid", keep="last").set_index("tid")["valor_mercado_eur"]
+    last = v.sort_values(["d", "valor_mercado_eur"]).drop_duplicates("tid", keep="last").set_index("tid")["valor_mercado_eur"]
     m = nm.set_index("tid")["core"]
     out = {}
     for tid, val in last.items():
@@ -284,14 +296,17 @@ def _auc(score: np.ndarray, label: np.ndarray) -> float:
 
 
 def _boot_indices(clusters: np.ndarray, n_boot: int, seed: int) -> List[np.ndarray]:
-    """Reamostra JOGADORES (clusters) com reposição: o mesmo jogador em vários cortes entra/sai junto."""
+    """Reamostra JOGADORES (clusters) com reposição: o mesmo jogador em vários cortes entra/sai junto. O sorteio é sobre
+    a lista de NOMES em ordem alfabética, nunca sobre a posição da linha (3ª conferência do PR #52: a mesma base em
+    outra ordem dava outro intervalo)."""
     rng = np.random.default_rng(seed)
     uniq, inv = np.unique(clusters, return_inverse=True)
+    first = np.argsort(inv, kind="stable")                 # com um jogador por linha: a linha de cada nome, em ordem
     rows_of = [np.flatnonzero(inv == k) for k in range(len(uniq))] if len(uniq) != len(clusters) else None
     out = []
     for _ in range(int(n_boot)):
         pick = rng.integers(0, len(uniq), len(uniq))
-        out.append(pick if rows_of is None else np.concatenate([rows_of[k] for k in pick]))
+        out.append(first[pick] if rows_of is None else np.concatenate([rows_of[k] for k in pick]))
     return out
 
 
@@ -300,6 +315,17 @@ def _ci(vals: Sequence[float]) -> tuple:
     if len(a) < 20:
         return None, None
     return float(np.percentile(a, 2.5)), float(np.percentile(a, 97.5))
+
+
+def _ci_edge(vals: Sequence[float], q: float = .025) -> Optional[List[float]]:
+    """Quanto a ponta de baixo do intervalo pode andar só por causa do SORTEIO (número finito de reamostras): faixa de
+    95% do percentil `q` pelas estatísticas de ordem (binomial). Se ela contém o zero, o sinal da ponta é sorte."""
+    a = np.sort(np.array([v for v in vals if np.isfinite(v)], dtype=float))
+    if len(a) < 20:
+        return None
+    k, d = len(a) * q, 1.96 * np.sqrt(len(a) * q * (1 - q))
+    lo, hi = int(max(0, np.floor(k - d))), int(min(len(a) - 1, np.ceil(k + d)))
+    return [float(a[lo]), float(a[hi])]
 
 
 def _r(x: Optional[float], k: int = 3) -> Optional[float]:
@@ -744,7 +770,8 @@ def cut_sensitivity(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, A
 def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, Any],
                        transfers: Optional[pd.DataFrame] = None, values_fn: Optional[Callable[[str], Dict]] = None,
                        state_cache: Optional[Dict[str, pd.DataFrame]] = None, span: Optional[Dict] = None,
-                       n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N) -> Dict[str, Any]:
+                       n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N,
+                       rule_boot: Optional[int] = None) -> Dict[str, Any]:
     """Cada transferência: informação ANTES (estado no início do trimestre da transferência, que é ≤ a data — nada
     depois dela) × desempenho DEPOIS no clube novo. Exclusões só por impossibilidade de medir, contadas por motivo."""
     tm = transfers_from_tm(transfers)
@@ -801,11 +828,11 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
         E["real"] = E["nota_novo"].rank(pct=True) * 100
         E["erro"] = (E["prev"] - E["real"]).abs()
         res["erro_previsao"] = {"n": int(len(E)), "mae_colocacao": _r(E["erro"].mean(), 1), "acaso": 33.3}
-        top = E.sort_values("erro", ascending=False).head(10)
+        top = E.sort_values(["erro", "core"], ascending=[False, True]).head(10)
         res["maiores_erros"] = [{"jogador": r.jogador, "data": r.data, "de": r.de, "para": r.para,
                                  "colocacao_prevista": _r(r.prev, 0), "colocacao_real": _r(r.real, 0)}
                                 for r in top.itertuples()]
-    res["regra_do_titular"] = starter_rule(D, n_boot, seed, min_n)
+    res["regra_do_titular"] = starter_rule(D, rule_boot or n_boot, seed, min_n)
     res["status"] = var.get("modelo", {}).get("auc_status", "inconclusivo")
     return res
 
@@ -942,18 +969,18 @@ def _tercile(x: pd.Series) -> pd.Series:
 def _stratified_diff(ok: np.ndarray, suc: np.ndarray, strata: np.ndarray, min_cell: int = 3) -> tuple:
     """Diferença passa × barrado DENTRO de cada grupo, média ponderada (peso de Cochran–Mantel–Haenszel
     n_passa·n_barrado/n). Grupos sem os dois lados com ≥ min_cell ficam fora (contados)."""
-    num = den = 0.0
-    used = 0
-    for s_ in np.unique(strata):
-        m = strata == s_
-        a, b = suc[m & ok], suc[m & ~ok]
-        if len(a) < min_cell or len(b) < min_cell:
-            continue
-        w = len(a) * len(b) / (len(a) + len(b))
-        num += w * (a.mean() - b.mean())
-        den += w
-        used += int(m.sum())
-    return (100 * num / den if den else None), used
+    if not len(strata):
+        return None, 0
+    s = strata if np.issubdtype(np.asarray(strata).dtype, np.integer) else np.unique(strata, return_inverse=True)[1]
+    k, y = int(s.max()) + 1, np.asarray(suc, dtype=float)
+    na, nb = np.bincount(s[ok], minlength=k), np.bincount(s[~ok], minlength=k)
+    use = (na >= min_cell) & (nb >= min_cell)
+    if not use.any():
+        return None, 0
+    a = np.bincount(s[ok], weights=y[ok], minlength=k)[use] / na[use]
+    b = np.bincount(s[~ok], weights=y[~ok], minlength=k)[use] / nb[use]
+    w = na[use] * nb[use] / (na[use] + nb[use])
+    return float(100 * (w * (a - b)).sum() / w.sum()), int((na + nb)[use].sum())
 
 
 def _logit_effect(X: np.ndarray, y: np.ndarray, j: int = 0, iters: int = 50, ridge: float = 1e-3) -> Optional[float]:
@@ -1034,7 +1061,8 @@ def rule_controls(E: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n
                                                   sc), 1) for k, (a, b, _l) in BASELINES.items()}
     # (b) dentro de grupos parecidos: posição × minutos antes × nível do clube novo (pela nota do titular de lá)
     ok = (E["modelo"] >= E["titular_modelo"]).to_numpy()
-    strata = (E["familia"].astype(str) + "|" + _tercile(E["minutos"]) + "|" + _tercile(E["titular_modelo"])).to_numpy()
+    strata = np.unique((E["familia"].astype(str) + "|" + _tercile(E["minutos"]) + "|" + _tercile(E["titular_modelo"])
+                        ).to_numpy(dtype=object).astype(str), return_inverse=True)[1]      # códigos: sorteio rápido
     d, used = _stratified_diff(ok, suc, strata)
     sd = []
     for i in boots:
@@ -1042,9 +1070,12 @@ def rule_controls(E: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n
         if v is not None:
             sd.append(v)
     lo, hi = _ci(sd) if sd else (None, None)
+    edge = lambda v: [_r(x, 2) for x in e] if (e := _ci_edge(v)) else None
+    out["sorteios"] = len(boots)
     out["estratificada"] = {"grupos": "função × minutos antes (tercis) × nível do clube novo (tercis da nota do titular)",
                             "diferenca_pontos": _r(d, 1), "diferenca_ic95": [_r(lo, 1), _r(hi, 1)] if lo is not None
-                            else None, "contratacoes_em_grupos_comparaveis": used, "n": int(len(E))}
+                            else None, "ponta_ic95_erro_do_sorteio": edge(sd),
+                            "contratacoes_em_grupos_comparaveis": used, "n": int(len(E))}
     # (c) ajuste por regressão: passa + log(minutos antes) + nível do clube novo + função
     X = _design(E, ok)
     eff = _logit_effect(X, suc.astype(float))
@@ -1056,7 +1087,8 @@ def rule_controls(E: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n
     lo2, hi2 = _ci(le) if le else (None, None)
     out["ajustada"] = {"modelo": "regressão logística: virou jogador ~ passa + log(minutos antes) + nota do titular + "
                                  "função", "efeito_medio_pontos": _r(eff, 1),
-                       "efeito_ic95": [_r(lo2, 1), _r(hi2, 1)] if lo2 is not None else None}
+                       "efeito_ic95": [_r(lo2, 1), _r(hi2, 1)] if lo2 is not None else None,
+                       "ponta_ic95_erro_do_sorteio": edge(le)}
     return out
 
 
@@ -1070,10 +1102,12 @@ def rule_conclusion(rt: Dict[str, Any]) -> str:
     base = (f"Associação retrospectiva: entre contratações reais, quem passava na régua virou jogador do clube novo "
             f"{r0.get('pct_virou_jogador_passa')}% × {r0.get('pct_virou_jogador_barrado')}% (diferença "
             f"{r0.get('diferenca_pontos')} pontos). Não prova que USAR a régua melhora contratações.")
-    adj = (c.get("ajustada") or {}).get("efeito_ic95")
-    stt = (c.get("estratificada") or {}).get("diferenca_ic95")
-    keep = [x for x in (adj, stt) if x]
-    survives = bool(keep) and all(x[0] is not None and x[0] > 0 for x in keep)
+    # 3ª conferência: a ponta do intervalo só vale como "acima de zero" se o erro do sorteio também estiver acima
+    keep = [(b.get(k), b.get("ponta_ic95_erro_do_sorteio") or [(b.get(k) or [None])[0]] * 2)
+            for b, k in ((c.get("ajustada") or {}, "efeito_ic95"), (c.get("estratificada") or {}, "diferenca_ic95"))
+            if b.get(k)]
+    survives = bool(keep) and all(e[0] is not None and e[0] > 0 for _ic, e in keep)
+    edge = bool(keep) and not survives and all(e[1] is not None and e[1] > 0 for _ic, e in keep)
     reg = c.get("reguas_simples") or {}
     rn = (reg.get("regua_do_nucleo") or {}).get("diferenca_pontos")
     rivals = [v.get("diferenca_pontos") for k, v in reg.items() if k != "regua_do_nucleo" and v.get("diferenca_pontos")
@@ -1081,6 +1115,11 @@ def rule_conclusion(rt: Dict[str, Any]) -> str:
     beaten = rn is not None and any(x >= rn for x in rivals)
     tail = " Limites: só quem entrou em campo no clube novo (viés de sobrevivência), nota por desempenho (não a oficial)" \
            ", sem idade da época."
+    if edge:
+        return base + " Com controles (função, minutos antes, nível do clube novo) o sinal fica no limite do zero: a " \
+                      "ponta do intervalo muda de sinal com outro sorteio, então não dá para dizer que resiste — " \
+                      "exploratório." + (" E uma régua simples (minutos ou nota externa) separa tanto quanto ela."
+                                         if beaten else "") + tail
     if not survives:
         return base + " Com controles (função, minutos antes, nível do clube novo) o sinal NÃO se sustenta: exploratório." \
             + tail
@@ -1101,7 +1140,7 @@ def run(db, cutoffs: Optional[List[str]] = None, cfg: Optional[Dict[str, Any]] =
         seed: int = SEED, min_n: int = MIN_N, valuations: Optional[pd.DataFrame] = None,
         names: Optional[pd.DataFrame] = None, transfers: Optional[pd.DataFrame] = None,
         use_lake: bool = True, say: Callable[[str], None] = lambda m: None,
-        exact_dates: int = 0) -> Dict[str, Any]:
+        exact_dates: int = 0, rule_boot: Optional[int] = None) -> Dict[str, Any]:
     t0 = time.time()
     cfg = dict(cfg or config())
     span = data_span(db)
@@ -1154,7 +1193,7 @@ def run(db, cutoffs: Optional[List[str]] = None, cfg: Optional[Dict[str, Any]] =
     say("contratações…")
     report["contratacoes"] = transfers_backtest(
         games, matches, cfg, transfers, values_fn=lambda q: market_values_at(valuations, names, q),
-        state_cache=state_cache, span=span, n_boot=n_boot, seed=seed, min_n=min_n)
+        state_cache=state_cache, span=span, n_boot=n_boot, seed=seed, min_n=min_n, rule_boot=rule_boot)
     if exact_dates > 0:
         say(f"sensibilidade do corte: trimestral × exato em {exact_dates} datas sorteadas…")
         tm = transfers_from_tm(transfers)
@@ -1279,7 +1318,9 @@ def _starter_md(c: Dict[str, Any]) -> List[str]:
         L += ["", f"- dentro de grupos parecidos ({es.get('grupos')}): {es.get('diferenca_pontos')} pontos "
                   f"{es.get('diferenca_ic95') or ''} · {es.get('contratacoes_em_grupos_comparaveis')} de {es.get('n')} "
                   "contratações em grupos comparáveis",
-              f"- ajustada ({aj.get('modelo')}): {aj.get('efeito_medio_pontos')} pontos {aj.get('efeito_ic95') or ''}"]
+              f"- ajustada ({aj.get('modelo')}): {aj.get('efeito_medio_pontos')} pontos {aj.get('efeito_ic95') or ''}",
+              f"- {ct.get('sorteios')} sorteios; a ponta de baixo pode andar, só pelo sorteio, em "
+              f"{es.get('ponta_ic95_erro_do_sorteio')} (grupos) e {aj.get('ponta_ic95_erro_do_sorteio')} (ajustada)"]
     if rt.get("conclusao"):
         L += ["", f"**Conclusão:** {rt['conclusao']}"]
     if (c or {}).get("corte"):
@@ -1322,6 +1363,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--min-antes", type=int, default=MIN_MIN_BEFORE)
     ap.add_argument("--min-depois", type=int, default=MIN_MIN_AFTER)
     ap.add_argument("--bootstrap", type=int, default=N_BOOT)
+    ap.add_argument("--bootstrap-regua", type=int, default=RULE_BOOT,
+                    help="sorteios dos intervalos da régua (decidem a conclusão); padrão 5.000")
     ap.add_argument("--semente", type=int, default=SEED)
     ap.add_argument("--corte-exato", type=int, default=0,
                     help="mede trimestral × corte exato em N datas sorteadas de transferências (≈ 20 s por data)")
@@ -1343,7 +1386,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     say = lambda m: print(f"  [{time.time() - t0:6.0f} s] {m}", flush=True)
     cuts = [_iso(c.strip()) for c in a.cortes.split(",") if c.strip()]
     rep = run(DataHubDB(), cuts or None, config(a.janela, a.horizonte, a.min_antes, a.min_depois),
-              n_boot=a.bootstrap, seed=a.semente, say=say, exact_dates=a.corte_exato)
+              n_boot=a.bootstrap, seed=a.semente, say=say, exact_dates=a.corte_exato, rule_boot=a.bootstrap_regua)
     p = save(rep, Path(a.saida))
     md = summary_md(rep)
     print(md)

@@ -338,7 +338,7 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
         out[f"rating_{tag}"] = idx.map(P["rating"].mean())
         pm = idx.map(P["minutes"].sum())
         out[f"ga90_{tag}"] = idx.map(P["_ga"].sum()) * 90 / pm.where(pm > 0)
-    last5 = rated.sort_values("day").groupby(key).tail(5).groupby(key)
+    last5 = rated.sort_values("day", kind="stable").groupby(key).tail(5).groupby(key)
     l5 = idx.map(last5["rating"].mean())
     n5 = idx.map(last5.size()).fillna(0)
     out["trend"] = (l5 - out["rating"]).where(n5 >= 3)
@@ -588,7 +588,7 @@ def profile(row: Dict[str, Any], df: pd.DataFrame) -> Dict[str, Any]:
 def validate(games: pd.DataFrame, ev: pd.DataFrame) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     if not games.empty:
-        g = games[games["minutes"] >= 20].sort_values("day")
+        g = games[games["minutes"] >= 20].sort_values("day", kind="stable")
         g = g.assign(_i=g.groupby(["core", "comp"]).cumcount())
         half = g.groupby(["core", "comp", g["_i"] % 2])["rating"].mean().unstack()
         half = half.dropna()
