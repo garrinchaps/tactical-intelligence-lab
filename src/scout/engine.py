@@ -3108,6 +3108,12 @@ def young_gems(pool: pd.DataFrame, financial: Dict[str, Any], cap_eur: Optional[
         if trace is not None:
             trace.out(stage, pool.index[ok & ~passes])
         ok &= passes
+    from src.recruitment.decide import dedupe_people
+
+    once = pool.index.isin(dedupe_people(pool[ok]).index)            # rodada 34: a mesma pessoa em duas linhas aparece uma vez
+    if trace is not None:
+        trace.out("mesma_pessoa", pool.index[ok & ~once], "outra linha da mesma pessoa")
+    ok &= once
     gems = pool[ok].assign(potencial_teto=pot[ok], _aff=aff[ok])
     gems = gems.assign(_rank=gems["potencial_teto"] * .6 + pd.to_numeric(gems["qualidade"], errors="coerce").fillna(40) * .25
                        + gems["_aff"] * .15)

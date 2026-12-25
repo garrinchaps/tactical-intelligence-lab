@@ -42,6 +42,7 @@ BANDS = [
 BAND_LABEL = {k: v for k, v, _ in BANDS}
 PROFILE_GAIN = 2.0
 READY_AGE = 31                       # idade máxima das faixas "pronto" e "barato"
+MIN_SAMPLE = 450                     # minutos no ano para dizer que alguém já está pronto (a regra do Fiscalizador)
 YOUNG_WHEN_ASKED = 24                # quando o elenco pede um jovem, a faixa "jovem" vai até esta idade
 
 
@@ -135,6 +136,7 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
     `trace` (rodada 34, `scout.trace.Trace`): registro opcional de quem saiu em cada etapa, sem mudar nada.
     `nossos` (rodada 34): tira o elenco e os emprestados do clube (`scout.ownership`), que podem estar em outro clube no mercado."""
     from src.data_lake.ids import team_core
+    from src.recruitment.decide import dedupe_people
 
     today = today or _dt.date.today()
     all_notes = all_notes or []
@@ -142,7 +144,8 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
     natural = next((g[2] for g in SI.GROUPS if g[0] == group["chave"]), [group["chave"]])
     key_dims = next((g[4] for g in SI.GROUPS if g[0] == group["chave"]), [])
     if universe is None or universe.empty or "papel" not in universe:
-        return {"faixas": {}, "fora": [], "avisos": ["mercado vazio"], "posicao": group["rotulo"]}
+        return {"posicao": group["rotulo"], "chave": group["chave"], "situacao": group["situacao"], "faixas": {k: [] for k, _, _ in BANDS}, "fora": [],
+                "alvo": group["alvo"], "teto_eur": finance.get("teto_eur"), "barato_eur": None, "avisos": ["mercado vazio"], "sem_mercado": True}
     pool = universe[universe["papel"].isin(natural)].copy()
 
     def gone(stage, before, why=""):
@@ -162,8 +165,7 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
         before, pool = pool.index, nossos(pool)
         gone("nosso_elenco", before)
     before = pool.index
-    if "pid" in pool:
-        pool = pool.drop_duplicates("pid")
+    pool = dedupe_people(pool)                          # rodada 34: a regra do Recrutamento (o id da FotMob vem antes do pid)
     gone("mesma_pessoa", before)
     target = group["alvo"]
     best = group.get("melhor")
@@ -269,6 +271,8 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
                           ("valor de mercado € %.1f mi (referência pública, não é preço)" % (val / 1e6)) if val
                           else "valor de mercado desconhecido")}
         band = _band(cand, free, target, best, young_best, cap, cheap, restricted)
+        if cand.get("faixa_reserva") and len(bands[band]) >= per_band:     # rodada 34: chegar ao nível de titular não o tira da lista dos jovens
+            band = cand["faixa_reserva"]
         if band and len(bands[band]) < per_band:
             cand["faixa"] = band
             cand["score"] = _score(cand, band)
@@ -303,11 +307,14 @@ def _band(c, free, target, best, young_best, cap, cheap, restricted) -> Optional
     young_age = YOUNG_WHEN_ASKED if target.get("jovem_prioridade") else SI.YOUNG
     pot_bar = target.get("potencial_minimo_jovem") or (max(x for x in (young_best, best, 0) if x is not None) + 2)
     young_ok = age is not None and age <= young_age and pot is not None and pot >= pot_bar
-    # jovem que JÁ é do nível de titular não é "para desenvolver": é pronto (e ainda cresce)
-    if (young_ok and not restricted and min_t is not None and qq >= min_t
+    develop = young_ok and (val is None or not cap or val <= .6 * cap)
+    # jovem que JÁ é do nível de titular não é "para desenvolver": é pronto (e ainda cresce). Rodada 34: só com jogos que provem; sem eles o
+    # Fiscalizador o barrava como titular, e um jovem um pouco pior ficava na lista
+    if (young_ok and not restricted and min_t is not None and qq >= min_t and (c.get("minutos_12m") or 0) >= MIN_SAMPLE
             and (val is None or not cap or val <= cap)):
+        c["jovem_pronto"], c["faixa_reserva"] = True, "jovem" if develop else None
         return "pronto"
-    if young_ok and (val is None or not cap or val <= .6 * cap):
+    if develop:
         return "jovem"
     if val is not None and val <= cheap and useful and (age is None or age <= READY_AGE):
         return "barato"

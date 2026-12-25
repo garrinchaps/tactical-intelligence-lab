@@ -232,12 +232,15 @@ def shown_order(r: Dict[str, Any], g: Dict[str, Any], p: Dict[str, Any]) -> List
         order = ["gratis"] + [o for o in order if o != "gratis"]
     if p.get("potencial"):
         order = ["jovem"] + [o for o in order if o != "jovem"]
-    return [c for band in order for c in r["faixas"].get(band, []) if not c.get("barrado")]
+    line = [c for band in order for c in r["faixas"].get(band, []) if not c.get("barrado")]
+    if order[0] == "jovem":                              # rodada 34: pediu jovem → o que já é nível de titular vem antes dos por desenvolver
+        line.sort(key=lambda c: not c.get("jovem_pronto"))
+    return line
 
 
 class Fiscalizador:
     name = "Fiscalizador"
-    MIN_MINUTES = 450
+    MIN_MINUTES = OP.MIN_SAMPLE
     MIN_CONF = 40
 
     def run(self, b: Board, provider) -> None:
@@ -257,10 +260,11 @@ class Fiscalizador:
                         continue
                     mins = c.get("minutos_12m")
                     if mins is None or mins < self.MIN_MINUTES:
+                        base = "minutos do ano desconhecidos" if mins is None else f"amostra pequena ({int(mins)} min no ano)"
                         if b.pedido.get("realista") or c.get("faixa") in ("pronto", "alto"):
-                            _bar(b, self.name, c, f"amostra pequena ({0 if mins is None else int(mins)} min no ano)", "amostra")
+                            _bar(b, self.name, c, base, "amostra")
                             continue
-                        c.setdefault("alertas", []).append(f"amostra pequena ({0 if mins is None else int(mins)} min)")
+                        c.setdefault("alertas", []).append(base)
                     if c.get("idade") is None:
                         c.setdefault("alertas", []).append("idade desconhecida em todas as fontes")
                         if b.pedido.get("idade_max"):
@@ -411,7 +415,9 @@ class Coordenador:
             if g.get("situacao") == "D" and chosen:
                 lines.append("- _A posição não precisa de reforço; como você pediu, estes são os que passam por todos "
                              "as etapas de conferência:_")
-            if g.get("situacao") == "D" and not chosen:
+            if r.get("sem_mercado"):
+                lines.append("- O mercado do Scout não está carregado nesta base: não dá para sugerir nomes. Isso não quer dizer que ninguém sirva.")
+            elif g.get("situacao") == "D" and not chosen:
                 lines.append("- **Não contratar:** a posição está bem servida e não apareceu oportunidade muito acima "
                              "do titular.")
             for i, c in enumerate(chosen, 1):
@@ -426,7 +432,7 @@ class Coordenador:
                     lines.append("   - Melhor que os atuais em: " + ", ".join(R.DIMS[d][0].lower() for d in c["melhor_em"]))
                 for a in dict.fromkeys(c.get("alertas", [])):
                     lines.append(f"   - ⚠️ {a}")
-            if not chosen and g.get("situacao") != "D":
+            if not chosen and g.get("situacao") != "D" and not r.get("sem_mercado"):
                 lines.append("- Nenhum nome passou por todas as etapas de conferência com os filtros e a verba atuais.")
             if r.get("fora"):
                 lines.append("- _Não sugeridos:_ " + "; ".join(f"{o['nome']} — {o['motivo']}" for o in r["fora"][:4]))
