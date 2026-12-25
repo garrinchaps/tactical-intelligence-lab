@@ -799,6 +799,7 @@ def build_reference_from_db(limit: int = 300, progress=None) -> int:
     Quanto mais partidas, mais justa a comparação por função. Roda uma vez (e de novo quando a base crescer).
     """
     from src.data_hub.service import MatchDataService
+    from src.data_hub.xg import fill_unmeasured
     from src.metrics.xt_model import ExpectedThreatModel
     from src.preprocessing.event_cleaner import EventPreprocessor
 
@@ -815,7 +816,7 @@ def build_reference_from_db(limit: int = 300, progress=None) -> int:
     dfs = []
     for i, mid in enumerate(ids, 1):
         try:
-            raw = svc.db.load_events(int(mid))
+            raw = fill_unmeasured(svc.db.load_events(int(mid)))
             if raw is None or raw.empty:
                 continue
             dfs.append(ExpectedThreatModel.enrich_events_with_xt(EventPreprocessor.process_match_events(raw)))

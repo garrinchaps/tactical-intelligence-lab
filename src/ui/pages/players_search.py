@@ -206,19 +206,20 @@ def build_player_index(db) -> pd.DataFrame:
 @st.cache_data(show_spinner=False, ttl=600)
 def player_matches(name: str) -> pd.DataFrame:
     """Partidas com eventos em que o atleta aparece, com contagens diretas (sem processar a partida inteira)."""
+    from src.data_hub import xg
     from src.ui.context import get_service
 
-    q = """SELECT e.match_id, m.match_date, m.home_team_name, m.away_team_name, m.home_score, m.away_score,
+    q = f"""SELECT e.match_id, m.match_date, m.home_team_name, m.away_team_name, m.home_score, m.away_score,
                   m.competition_name, e.team_name, COUNT(*) AS acoes,
                   SUM(e.type_name = 'Pass') AS passes, SUM(e.type_name = 'Pass' AND e.pass_outcome_name IS NULL) AS passes_certos,
                   SUM(e.type_name = 'Shot') AS finalizacoes, SUM(e.type_name = 'Shot' AND e.shot_outcome_name = 'Goal') AS gols,
-                  ROUND(SUM(CASE WHEN e.type_name = 'Shot' THEN COALESCE(e.shot_statsbomb_xg, 0) ELSE 0 END), 2) AS xg,
+                  {xg.SQL_SUM} AS xg,
                   SUM(e.type_name = 'Dribble') AS dribles, SUM(e.type_name = 'Ball Recovery') AS recuperacoes
            FROM events e JOIN matches m ON m.match_id = e.match_id
            WHERE e.player_name = ? GROUP BY e.match_id ORDER BY m.match_date DESC"""
     with get_service().db.connect() as conn:
         try:
-            return pd.read_sql_query(q, conn, params=(name,))
+            return xg.fill_sums(conn, pd.read_sql_query(q, conn, params=(name,)), [name]).round({"xg": 2})
         except Exception:
             return pd.DataFrame()
 
@@ -497,6 +498,8 @@ def render(_ctx=None) -> None:
                 k[2].metric("xG", round(float(pm["xg"].sum()), 2))
                 k[3].metric("Passes certos", f"{int(pm['passes_certos'].sum())} de {int(pm['passes'].sum())}")
                 k[4].metric("Finalizações", int(pm["finalizacoes"].sum()))
+                if pm["xg_estimado"].any():
+                    st.caption(f"xG estimado pelo laboratório em {int(pm['xg_estimado'].sum())} de {len(pm)} jogos: a fonte não publicou o xG dos chutes deles.")
                 notes = _ratings_block(pm, source_names)
                 for i, r in enumerate(pm.to_dict("records")):
                     a, b = st.columns([8, 1.3])
@@ -575,7 +578,7 @@ SELECT e.match_id, MIN(e.minute) AS m0, MAX(e.minute) AS m1, COUNT(*) AS acoes,
   SUM(e.type_name = 'Shot' AND e.shot_outcome_name = 'Goal' AND e.x >= 102 AND e.y BETWEEN 18 AND 62) AS gols_dentro_da_area,
   SUM(e.type_name = 'Shot' AND e.shot_outcome_name = 'Goal' AND e.shot_body_part_name = 'Head') AS gols_de_cabeca,
   SUM(e.type_name = 'Shot' AND e.shot_type_name = 'Penalty') AS penaltis,
-  ROUND(SUM(CASE WHEN e.type_name = 'Shot' THEN COALESCE(e.shot_statsbomb_xg, 0) ELSE 0 END), 3) AS xg,
+  {xg_sum} AS xg,
   SUM(e.type_name = 'Dribble') AS dribles, SUM(e.type_name = 'Duel') AS duelos,
   SUM(e.type_name = 'Duel' AND e.duel_outcome_name IN ('Won', 'Success', 'Success In Play', 'Success Out')) AS duelos_ganhos,
   SUM(e.type_name = 'Duel' AND e.duel_type_name LIKE 'Aerial%') AS duelos_aereos,
@@ -612,6 +615,7 @@ SCOUT_GROUPS = {
 
 @st.cache_data(show_spinner=False, ttl=900, max_entries=32)
 def player_scout(names: tuple, teams: tuple = ()) -> pd.DataFrame:
+    from src.data_hub import xg
     from src.ui.context import get_service
 
     if not names:
@@ -625,7 +629,7 @@ def player_scout(names: tuple, teams: tuple = ()) -> pd.DataFrame:
         params.extend(teams)
     with get_service().db.connect() as conn:
         try:
-            return pd.read_sql_query(SCOUT_SQL.format(ph=ph, team_filter=team_filter), conn, params=params)
+            return xg.fill_sums(conn, pd.read_sql_query(SCOUT_SQL.format(ph=ph, team_filter=team_filter, xg_sum=xg.SQL_SUM), conn, params=params), names)
         except Exception:
             return pd.DataFrame()
 
@@ -835,6 +839,8 @@ def _scout_tab(names: List[str], club: str = "") -> None:
                  "Total": f"{sc[key].sum():.2f}" if key == "xg" else int(sc[key].sum())} for key, lab in items]
         with tab:
             comparison_table(pd.DataFrame(rows))
+    if sc["xg_estimado"].any():
+        st.caption(f"xG estimado pelo laboratório em {int(sc['xg_estimado'].sum())} de {len(sc)} jogos: a fonte não publicou o xG dos chutes deles.")
     st.caption("Calculado dos lances de cada jogo na base (período normal + prorrogação; sem disputa de pênaltis). "
                "Minutos estimados pelo intervalo entre a primeira e a última ação do atleta em cada jogo. "
                "Velocidade, distância e mapa de calor de rastreamento não existem nas fontes abertas.")

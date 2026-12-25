@@ -117,7 +117,7 @@ def render_events(ctx: MatchContext) -> None:
     with right:
         st.markdown(f"##### {team} × {opp}")
         stat_pill("xG", o_org["total_xg"], opp_o["total_xg"], f"{o_org['total_xg']:.2f}", f"{opp_o['total_xg']:.2f}",
-                  ctx.prov("xg", "xG", o_org["total_xg"], "soma do xG das finalizações (xG da fonte; Wyscout: modelo do laboratório)",
+                  ctx.prov("xg", "xG", o_org["total_xg"], "soma do xG das finalizações (xG da fonte; onde ela não publica, como no Wyscout, modelo do laboratório)",
                            team=team, sim_key="total_xg"))
         stat_pill("Finalizações", o_org["total_shots"], opp_o["total_shots"], f"{o_org['total_shots']}", f"{opp_o['total_shots']}",
                   ctx.prov("shots", "Finalizações", o_org["total_shots"], "contagem de eventos de finalização", raw=True,

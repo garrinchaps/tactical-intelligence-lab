@@ -106,7 +106,9 @@ def _intent_box(i: int, brain: dict, question: str) -> None:
                 try:
                     from src.intelligence.lab_ai.clean import clean as _cl
 
-                    shown = _chat_text(_cl(ans["markdown"], free or question))
+                    from src.data_hub.xg import label as _xg_label
+
+                    shown = _xg_label(_chat_text(_cl(ans["markdown"], free or question)), getattr(g_mem, "meta", None))
                 except Exception:                       # noqa: BLE001
                     shown = _chat_text(ans["markdown"])
                 chk = finalize({"report_markdown": shown}, game_evidence(g_mem) if g_mem is not None else None,
@@ -345,7 +347,9 @@ def _answer(question: str, current_context, use_llm: bool):
     try:                                                 # rodada 27v: só a resposta (sem rodapés técnicos)
         from src.intelligence.lab_ai.clean import clean as _clean
 
-        res["report_markdown"] = _clean(res.get("report_markdown") or "", question)
+        from src.data_hub.xg import label as _xg_label
+
+        res["report_markdown"] = _xg_label(_clean(res.get("report_markdown") or "", question), meta if ctx is not None else None)
         if brained is None and ctx is not None:          # memória também quando outro motor respondeu
             roster = ((res.get("evidence") or {}).get("metadata") or {}).get("match_player_roster") or []
             head = (res["report_markdown"] or "").split("\n\n")[0]

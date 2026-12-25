@@ -29,6 +29,7 @@ def statements_html(items) -> str:
 @st.cache_data(show_spinner=False, max_entries=24)
 def _multi(player: str, team: str, n: int, version: str) -> List[dict]:
     from src.data_hub.gender import comp_sql
+    from src.data_hub.xg import fill_unmeasured
     from src.ui.context import get_service
     from src.ui.pages.clubs import same_team_names
 
@@ -42,7 +43,7 @@ def _multi(player: str, team: str, n: int, version: str) -> List[dict]:
     out = []
     for mid in ids:
         try:
-            df = db.load_events(int(mid))
+            df = fill_unmeasured(db.load_events(int(mid)))
         except Exception:
             continue
         if df is None or df.empty or not (df["player_name"] == player).any():

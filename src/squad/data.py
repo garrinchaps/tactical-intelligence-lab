@@ -7,6 +7,7 @@ data do arquivo, então a segunda abertura é instantânea.
 from __future__ import annotations
 
 from src.data_hub.gender import comp_sql
+from src.data_hub.xg import SQL_SUM as XG_SUM
 import json
 from datetime import date, datetime
 from pathlib import Path
@@ -299,7 +300,7 @@ def event_stats(db, match_ids: Sequence[int]) -> pd.DataFrame:
     q = f"""SELECT match_id, team_name,
               SUM(type_name = 'Shot') AS shots_total,
               SUM(type_name = 'Shot' AND shot_outcome_name IN ('Goal', 'Saved', 'Saved To Post')) AS shots_on_target,
-              SUM(CASE WHEN type_name = 'Shot' THEN COALESCE(shot_statsbomb_xg, 0) ELSE 0 END) AS xg,
+              {XG_SUM} AS xg,
               SUM(type_name = 'Pass') AS passes_total,
               SUM(type_name = 'Pass' AND pass_outcome_name IS NULL) AS passes_ok,
               SUM(type_name = 'Pass' AND is_pass_cross = 1) AS crosses_total,
@@ -308,7 +309,7 @@ def event_stats(db, match_ids: Sequence[int]) -> pd.DataFrame:
               SUM(foul_committed_card_name LIKE '%Yellow%') AS yellow_cards,
               SUM(type_name = 'Dribble') AS dribbles_completed,
               SUM(type_name = 'Interception') AS interceptions
-            FROM events WHERE match_id IN ({ph}) AND period <= 4 AND team_name IS NOT NULL
+            FROM events e WHERE match_id IN ({ph}) AND period <= 4 AND team_name IS NOT NULL
             GROUP BY match_id, team_name"""
     try:
         with db.connect() as conn:
