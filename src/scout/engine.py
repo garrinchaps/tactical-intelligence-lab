@@ -2231,7 +2231,8 @@ def _derive_style(own: Dict[str, float], against: Dict[str, float]) -> Dict[str,
             if v is not None and v == v:
                 return float(v)
         return None
-    defa = sum(x for x in (g(own, "tackles_won", "tackles"), g(own, "interceptions"), g(own, "fouls")) if x is not None)
+    acts = [g(own, "tackles_won", "tackles"), g(own, "interceptions"), g(own, "fouls")]
+    defa = None if None in acts else sum(acts)                       # rodada 34: a ação não medida entrava como zero e inflava o PPDA
     opp_passes = g(against, "passes_total", "passes")
     ppda = opp_passes / defa if opp_passes and defa else None
     if ppda is not None:
