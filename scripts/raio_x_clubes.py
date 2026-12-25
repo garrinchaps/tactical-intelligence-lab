@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))         # _base_real (preparação única)
 
 CLUBS = [s.strip() for s in os.environ.get("TIL_RAIOX_CLUBES", "Cruzeiro,Corinthians,Palmeiras,Flamengo,Barcelona,"
                                                                   "Botafogo,Fortaleza,Vila Nova").split(",") if s.strip()]
@@ -24,30 +25,14 @@ QUESTIONS = ["Que lateral direito o {c} deveria contratar?",
 
 
 def _base() -> str:
-    used = "site (reduzida)"
-    try:
-        from src.tools import site_pacote as SP
+    """Rodada 34 (3ª conferência): a preparação é única (`_base_real`) e o rótulo diz a base que o app ABRE — nas rodadas
+    30 a 34 este relatório dizia "cheia", mas o app abria a reduzida do site."""
+    import _base_real as BR
 
-        if (os.getenv("HF_TOKEN") or "").strip():
-            man = SP.fetch(dest_dir=SP.OUT_DIR, with_artifacts=True)
-            db = SP.OUT_DIR / "nucleo.db"
-            if db.exists():
-                os.environ["TACTICAL_DB_PATH"] = str(db.resolve())
-                used = "cheia" if SP.WORK_GZ in (man.get("arquivos") or {}) else "site (reduzida)"
-            tgz = SP.OUT_DIR / SP.ART_TGZ                # fotografia do Scout, cadastro e réguas (como o robô diário)
-            if tgz.exists():
-                from src.tools import baixar_nucleo as BN
-
-                staging = SP.OUT_DIR / "_artefatos"
-                BN._extract_to_staging(tgz, staging)
-                print(f"Artefatos no lugar: {BN._promote_artifacts(staging)} arquivos")
-    except BaseException as e:                         # nunca imprime credencial: só o tipo do erro
-        print(f"Base cheia indisponível ({type(e).__name__}); usando a do site.")
-    if "TACTICAL_DB_PATH" not in os.environ:
-        from src.tools import baixar_nucleo as B
-
-        B.ensure_site()
-    return used
+    info = BR.prepare()
+    BR.check_app_base(info)
+    print(BR.banner(info))
+    return info["rotulo"]
 
 
 def _strip(text: str) -> str:
