@@ -10,7 +10,7 @@ Duas medições, sempre com o denominador ao lado:
   por filtro ou por falta de dado, é vazamento da medição e aparece como tal.
 
 Concordância é comparada com a que o sorteio daria (a·b/n). Nada daqui muda o app nem liga o núcleo experimental, e a
-comparação não diz qual motor ACERTA mais: isso pede desfecho (ver `contexts.gates`, contratações reais).
+comparação não diz qual motor ACERTA mais: isso pede desfecho (ver `gates`, contratações reais).
 """
 
 from __future__ import annotations

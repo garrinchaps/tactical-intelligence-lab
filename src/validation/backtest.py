@@ -1046,7 +1046,8 @@ def starter_rule(D: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n:
                  margins: Sequence[float] = (0.0, -2.0, -3.0), so_quem_jogou: bool = True) -> Dict[str, Any]:
     """A regra central do núcleo canônico ("só entra quem é melhor que o titular da posição"), aplicada a contratações
     REAIS com o que se sabia antes delas: "passaria" = nota do laboratório antes ≥ nota do titular do clube novo
-    (+ margem; −2 é a folga do Top 5 e −3 a do Recrutamento). Resultado depois: virou jogador (≥ 900 min no horizonte),
+    (+ margem, em pontos DESTA nota; as folgas do Top 5 e do Recrutamento são em pontos de overall, outra escala, e comparam
+    com o mais bem avaliado, não com quem mais jogou: `gates.py`). Resultado depois: virou jogador (≥ 900 min no horizonte),
     minutos e nota no clube novo. `so_quem_jogou`: as contratações vieram dos jogos (só quem entrou em campo).
     Limites: a nota oficial do Scout não é reconstruível no passado (usa a nota por desempenho); a exceção do jovem de
     potencial não entra (o potencial da época não existe na base); quem o clube novo não tinha medido fica fora."""

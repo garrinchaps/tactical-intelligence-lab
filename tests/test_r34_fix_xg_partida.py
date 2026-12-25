@@ -137,3 +137,16 @@ def test_escalacoes_diferentes_nao_juntam_partidas(tmp_path):
     _lineups(db, (1, "Cruzeiro", eleven("Raposo")), (1, "Bahia", eleven("Baiano")), (2, "Cruzeiro", eleven("Junior")),
              (2, "Bahia", eleven("Reserva")))
     assert len(UT.club_xg_base(db, ["Cruzeiro"])) == 2
+
+
+def test_a_sondagem_diz_o_que_aconteceu_com_competicoes_diferentes_no_mesmo_dia(tmp_path, monkeypatch):
+    """Mesmo dia, mando e placar com competições escritas de jeitos diferentes: quantos casos viraram uma partida e quantos ficaram duas."""
+    monkeypatch.syspath_prepend("scripts")
+    import sondagem_cobertura as SC
+
+    rows = [(1, "2025-08-10", "Copa do Brasil", "Cruzeiro", "Bahia", 1, 0, "espn"), (2, "2025-08-10", "Brasileirão", "Cruzeiro", "Bahia", 1, 0, "fotmob"),
+            (3, "2025-09-10", "Brazil Serie A", "Cruzeiro", "Bahia", 2, 1, "fotmob"), (4, "2025-09-10", "Liga do Patrocinador", "Cruzeiro", "Bahia", 2, 1, "espn")]
+    db = _db(tmp_path, rows, {k: v for r in rows for k, v in _both(r[0], "Cruzeiro", "Bahia").items()})
+    text = SC.xg_md(db, clubs=1)
+    assert "competições escritas de jeitos diferentes: 2 casos (1 virou uma partida só; 1 ficou como partidas separadas)" in text
+    assert "Cruzeiro, 2025-08-10: Copa do Brasil (espn, Bahia) × Brasileirão (fotmob, Bahia)" in text
