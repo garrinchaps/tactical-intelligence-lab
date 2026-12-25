@@ -3997,12 +3997,41 @@ def senior_caps(db, years: int = 3) -> pd.DataFrame:
     return out
 
 
+def _caps_by_person(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 34 — os jogos de seleção com o nome que o atleta tem no mercado. O nome igual manda; quem não está lá com aquele nome é procurado
+    pelo id da FotMob e por outra grafia dele nos jogos (`apelidos_core`), quando apontam para uma pessoa só. Dois nomes que viram um ficam com a
+    contagem maior (são as mesmas partidas em duas fontes)."""
+    if "core" not in caps:
+        return caps
+    mine = universe["_core"].astype(str) if "_core" in universe else universe["nome"].map(player_core)
+    lost = ~caps["core"].astype(str).isin(set(mine))
+    if not lost.any():
+        return caps
+    only = lambda keys, who: pd.DataFrame({"k": keys, "w": who}).drop_duplicates().drop_duplicates("k", keep=False).set_index("k")["w"]
+    name = pd.Series(np.nan, index=caps.index, dtype=object)
+    if "fotmob_id" in universe and "fotmob_id" in caps:
+        ids = pd.to_numeric(universe["fotmob_id"], errors="coerce")
+        name = pd.to_numeric(caps["fotmob_id"], errors="coerce").map(only(ids[ids.notna()], mine[ids.notna()]))
+    if "apelidos_core" in universe:
+        other = universe["apelidos_core"].map(lambda v: [x for x in _safe_str(v).split("|") if x]).explode().dropna()
+        name = name.where(name.notna(), caps["core"].map(only(other, mine.reindex(other.index))))
+    move = lost & name.notna()
+    if not move.any():
+        return caps
+    out = caps.assign(core=caps["core"].where(~move, name))
+    games = next((c for c in ("selecao_base_jogos", "selecao_principal_jogos") if c in out), None)
+    if games:
+        out = out.sort_values(games, ascending=False, kind="stable")
+    return out.drop_duplicates("core").sort_index()
+
+
 def merge_senior(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
     """Liga as convocações ao atleta: pelo id da FotMob; sem id, só núcleo de nome ÚNICO e com a nacionalidade da
     seleção conferindo (nunca um homônimo de outro país)."""
     if universe is None or universe.empty or caps is None or caps.empty:
         return universe
     u = universe.copy()
+    caps = _caps_by_person(u, caps)
     cols = ["selecao_principal_jogos", "selecao_principal_min", "selecao_principal", "selecao_principal_ultimo"]
     by_id = caps.dropna(subset=["fotmob_id"]).drop_duplicates("fotmob_id").set_index("fotmob_id")
     fid = pd.to_numeric(u.get("fotmob_id"), errors="coerce") if "fotmob_id" in u else pd.Series(np.nan, index=u.index)
@@ -4093,7 +4122,7 @@ def merge_youth(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
     core = u["_core"].astype(str) if "_core" in u else u["nome"].map(player_core)
     age = pd.to_numeric(u.get("idade"), errors="coerce") if "idade" in u else pd.Series(np.nan, index=u.index)
     ok = ~core.duplicated(keep=False) & (age.isna() | age.le(24))
-    caps = caps.drop_duplicates("core")
+    caps = _caps_by_person(u, caps).drop_duplicates("core")
     c = caps.set_index("core")
     # rodada 22: nome repetido no universo deixa de ser descartado quando o CLUBE confere (id da FotMob → clube)
     if "clube_base" in c and "clube" in u:
@@ -4140,6 +4169,8 @@ def youth_only_players(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFra
     if caps is None or caps.empty:
         return pd.DataFrame()
     have = set(universe["_core"].astype(str)) if universe is not None and "_core" in universe else set()
+    if have:
+        caps = _caps_by_person(universe, caps)
     y = caps[~caps["core"].astype(str).isin(have)].copy()
     if y.empty:
         return pd.DataFrame()
