@@ -100,3 +100,60 @@ def test_selecao_da_amostra_so_por_medir_o_resultado(tmp_path):
     assert changed <= {"alvo_ambiguo_depois", "sem_cobertura"} and len(D2) < len(D1)
     keep = D1[D1["core"].isin(D2["core"])].reset_index(drop=True)
     pd.testing.assert_frame_equal(keep, D2.reset_index(drop=True))
+
+
+# ------------------------------------------------------------------------ duas fontes: o nome do clube é decidido com a base inteira
+def _second_source(db, future: bool):
+    """A Clube Aurora aparece na ESPN com outro nome ("Aurora do Vale"). Antes do corte, só 6 jogos vêm da ESPN, e nenhum deles está também na
+    FotMob: nada liga os dois nomes. `future`: depois do corte os jogos vêm das duas fontes, e aí se descobre que é o mesmo clube."""
+    with db.connect() as conn:
+        rows = conn.execute("SELECT match_id, match_date FROM matches WHERE home_team_name = ? OR away_team_name = ? ORDER BY match_date",
+                            (TEAMS[0], TEAMS[0])).fetchall()
+        before = [m for m, d in rows if d < T_DATE][-6:]
+        ren = lambda ids: [conn.execute(f"UPDATE {t} SET {c} = 'Aurora do Vale' WHERE {c} = ? AND match_id IN ({','.join('?' * len(ids))})", (TEAMS[0], *ids))
+                           for t, c in (("matches", "home_team_name"), ("matches", "away_team_name"), ("match_player_stats", "team_name"))]
+        conn.execute(f"UPDATE matches SET data_source = 'espn' WHERE match_id IN ({','.join('?' * len(before))})", before)
+        ren(before)
+        if future:
+            twin = [m for m, d in rows if d >= T_DATE][:8]
+            for m in twin:
+                conn.execute("INSERT INTO matches (match_id, match_date, competition_name, season_name, home_team_name, away_team_name, home_score, away_score, "
+                             "data_level, data_source) SELECT match_id + 500000000, match_date, competition_name, season_name, home_team_name, away_team_name, "
+                             "home_score, away_score, data_level, 'espn' FROM matches WHERE match_id = ?", (m,))
+                conn.execute("INSERT INTO match_player_stats (match_id, team_name, player_name, position, minutes, rating, stats_json) SELECT "
+                             "match_id + 500000000, team_name, player_name, position, minutes, rating, stats_json FROM match_player_stats WHERE match_id = ?", (m,))
+            ren([m + 500_000_000 for m in twin])
+
+
+def _past_only(db):
+    g, m = B.load_games(db, "2023-01-01")
+    cfg = B.config()
+    S = B.state_at(g, m, T_DATE)
+    return B.past_only(db, "2023-01-01", T_DATE, cfg, S, B.cutoff_rows(g, m, T_DATE, cfg, state=S)["linhas"])
+
+
+def test_uma_fonte_so_o_estado_lendo_apenas_o_passado_e_identico(tmp_path):
+    db, _ = _make_db(tmp_path, moves=MOVES, name="um.db")
+    r = _past_only(db)
+    assert r["jogadores"] == 60 and r["so_num_dos_dois"] == 0
+    assert r["iguais"] == {"modelo": 60, "nota_anterior": 60, "minutos": 60} and r["maior_diferenca"] == 0
+    assert r["rho_nota"]["base_inteira"] == r["rho_nota"]["so_o_passado"] is not None and r["rho_nota"]["n"] > 30
+
+
+def test_o_nome_aprendido_depois_do_corte_e_contado(tmp_path):
+    """Com o futuro à vista, "Aurora do Vale" e "Clube Aurora" são o mesmo clube; só com o passado, são dois. O que muda é a identidade, e tem de
+    aparecer na conta: minutos somados e nota média iguais, avaliação diferente em quem jogou pelos dois nomes."""
+    db, _ = _make_db(tmp_path, moves=MOVES, name="dois.db")
+    _second_source(db, future=True)
+    r = _past_only(db)
+    assert r["jogadores"] == 60 and r["iguais"]["minutos"] == 60 and r["iguais"]["nota_anterior"] == 60
+    assert r["iguais"]["modelo"] < 60 and r["maior_diferenca"] > 0
+    text = "\n".join(B._past_md(r))
+    assert f"{r['iguais']['modelo']} de 60" in text and "só com o que existia antes" in text and str(r["rho_nota"]["so_o_passado"]) in text
+
+
+def test_sem_jogos_dos_dois_lados_nao_ha_o_que_descobrir(tmp_path):
+    db, _ = _make_db(tmp_path, moves=MOVES, name="sem.db")
+    _second_source(db, future=False)
+    r = _past_only(db)
+    assert r["iguais"] == {"modelo": 60, "nota_anterior": 60, "minutos": 60}

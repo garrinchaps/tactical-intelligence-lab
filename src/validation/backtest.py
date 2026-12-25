@@ -545,6 +545,24 @@ def cutoff_rows(games: pd.DataFrame, matches: pd.DataFrame, cutoff: str, cfg: Di
     return {"linhas": df, "contagens": counts}
 
 
+def past_only(db, since: str, cutoff: str, cfg: Dict[str, Any], S: pd.DataFrame, rows: pd.DataFrame) -> Dict[str, Any]:
+    """O nome único do clube e o rótulo da temporada (`data_hub.same_match`) são decididos com a base INTEIRA, inclusive jogos de depois do
+    corte. É identidade, não resultado, mas o tamanho disso tem de ser medido: o estado `S` refeito lendo só o que existia antes do corte.
+    `rows`: as linhas do corte (`cutoff_rows`), com o que aconteceu depois."""
+    games, matches = load_games(db, since, until=cutoff)
+    a, b = S.set_index("core"), state_at(games, matches, cutoff, cfg["janela"]).set_index("core")
+    both = a.index.intersection(b.index)
+    cols = ("modelo", "nota_anterior", "minutos")
+    x, y = ({c: pd.to_numeric(d.loc[both, c], errors="coerce").to_numpy(dtype=float) for c in cols} for d in (a, b))
+    same = {c: np.isclose(x[c], y[c], rtol=0, atol=1e-9, equal_nan=True) for c in cols}
+    gap = np.abs(x["modelo"] - y["modelo"])[~np.isnan(x["modelo"]) & ~np.isnan(y["modelo"])]
+    t = pd.DataFrame({"x": pd.to_numeric(rows["modelo"], errors="coerce").to_numpy(), "y": rows["core"].map(b["modelo"]).to_numpy(dtype=float),
+                      "z": pd.to_numeric(rows["nota"], errors="coerce").to_numpy()}).dropna()
+    rho = (lambda c: _r(_spearman(t[c].to_numpy(), t["z"].to_numpy()))) if len(t) >= 3 else (lambda c: None)
+    return {"corte": cutoff, "jogadores": len(both), "so_num_dos_dois": len(a) + len(b) - 2 * len(both), "iguais": {c: int(v.sum()) for c, v in same.items()},
+            "maior_diferenca": _r(float(gap.max()) if len(gap) else 0.0, 2), "rho_nota": {"base_inteira": rho("x"), "so_o_passado": rho("y"), "n": len(t)}}
+
+
 def evaluate_rows(df: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N) -> Dict[str, Any]:
     out: Dict[str, Any] = {"n_linhas": int(len(df)), "jogadores": int(df["core"].nunique()) if len(df) else 0}
     cl = df["core"].astype(str).tolist() if len(df) else []
@@ -1411,6 +1429,9 @@ def run(db, cutoffs: Optional[List[str]] = None, cfg: Optional[Dict[str, Any]] =
                         "producao": ev["producao"]["modelo"]})
     rows = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
     report["por_temporada"] = per_cut
+    if len(parts):
+        say("o mesmo corte lendo só o que existia antes dele…")
+        report["identidade_so_com_o_passado"] = past_only(db, since, cutoffs[-1], cfg, state_cache[cutoffs[-1]], parts[-1])
     say("métricas agregadas (bootstrap por jogador)…")
     report["geral"] = evaluate_rows(rows, n_boot, seed, min_n)
     report["por_competicao"] = by_group(rows, "comp", n_boot, seed, min_n) if len(rows) else []
@@ -1531,6 +1552,14 @@ def _signings_md(c: Dict[str, Any]) -> List[str]:
     return L
 
 
+def _past_md(r: Dict[str, Any]) -> List[str]:
+    n, same, rho = r["jogadores"], r["iguais"], r["rho_nota"]
+    return ["", f"**O futuro entra na identidade?** O nome único do clube e da temporada é decidido com a base inteira. Refazendo o corte {r['corte']} só com o que "
+                f"existia antes: nota do laboratório igual em {same['modelo']} de {n} jogadores (maior diferença {r['maior_diferenca']} ponto(s)), nota média dos "
+                f"jogos em {same['nota_anterior']}, minutos em {same['minutos']}; {r['so_num_dos_dois']} jogador(es) só num dos dois. ρ com a nota depois: "
+                f"{rho['base_inteira']} com a base inteira × {rho['so_o_passado']} só com o passado (n={rho['n']})."]
+
+
 def summary_md(report: Dict[str, Any]) -> str:
     """Só números agregados (e no máximo 10 + 12 casos com nome, sem valor de mercado, taxa nem contrato)."""
     from src.validation import contexts as CX
@@ -1549,6 +1578,8 @@ def summary_md(report: Dict[str, Any]) -> str:
     if report.get("cobertura"):
         L += CX.coverage_md(report["cobertura"])
     L += _cut_md(report, g)
+    if report.get("identidade_so_com_o_passado"):
+        L += _past_md(report["identidade_so_com_o_passado"])
     if report.get("contextos"):
         L += ["", "### Em que contexto cada previsor acerta mais (depois do corte)", ""]
         for t, lab in TARGETS.items():

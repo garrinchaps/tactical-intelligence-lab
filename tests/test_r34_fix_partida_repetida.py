@@ -265,3 +265,4 @@ def test_a_sondagem_mostra_a_prova_de_cada_uniao_e_o_que_se_perdeu(tmp_path, mon
     assert "Recusadas com 3 ou mais atletas em comum: 1." in text
     assert "leonel alkmaar = leonel alkmaar souza (2)" in text or "leonel alkmaar souza = leonel alkmaar (2)" in text
     assert "PSV Eindhoven → PSV" in text or "PSV → PSV Eindhoven" in text
+    assert "PSV" in text.split("As trocas MENOS parecidas: ")[1].splitlines()[0]

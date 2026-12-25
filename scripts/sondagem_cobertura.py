@@ -163,6 +163,7 @@ def linked_md(a: pd.DataFrame, g: pd.DataFrame) -> str:
     """Auditoria da união das fontes: por qual prova cada partida foi ligada, o que quase foi, o que mudou de nome e o que se perdeu."""
     from src.data_hub import same_match as SM
     from src.data_hub.comp_names import comp_key
+    from src.data_hub.match_sides import closeness
     from src.scout.engine import name_match
     from src.scout.evaluation import METRICS, coverage
 
@@ -194,6 +195,8 @@ def linked_md(a: pd.DataFrame, g: pd.DataFrame) -> str:
     names = pd.DataFrame({"antes": raw, "depois": a["team_name"], "m": a["match_id"]}).drop_duplicates()
     names = names[names["antes"] != names["depois"]].groupby(["antes", "depois"]).size().sort_values(ascending=False)
     L += ["", f"Clubes com o nome trocado pelo mais usado: {len(names)} pares. " + " · ".join(f"{x} → {y} ({n})" for (x, y), n in names.head(30).items())]
+    far = sorted(names.items(), key=lambda r: (closeness(*r[0]), -r[1], r[0]))           # dois clubes juntados por engano apareceriam aqui
+    L += ["", "As trocas MENOS parecidas: " + " · ".join(f"{x} → {y} ({n})" for (x, y), n in far[:60])]
     # atletas: quem a outra fonte escreve de outro jeito fica com dois nomes na base
     twin = a[a["game"].map(size).gt(1)]
     kept = set(zip(g["match_id"], g["core"]))
