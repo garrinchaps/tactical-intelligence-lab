@@ -13,6 +13,7 @@ import math
 import re
 import sqlite3
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -20,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from src.data_lake.ids import player_core, team_core
+from src.scout.measured import measured, per90
 from src.scout.ordering import rank_by
 from src.squad.formations import FORMATIONS, fit, natural_role
 
@@ -277,74 +279,6 @@ def _money(value: Any) -> Optional[float]:
     return n * (1e9 if unit == "bn" else 1e6 if unit == "m" else 1e3 if unit == "k" else 1.0)
 
 
-def _player_season_totals(rows: pd.DataFrame) -> Dict[str, Any]:
-    """Resume uma amostra sem reabrir o mesmo JSON para cada indicador."""
-    out: Dict[str, Any] = {}
-    mins = pd.to_numeric(rows.get("minutes"), errors="coerce").fillna(0)
-    total_minutes = float(mins.sum())
-    out["minutos"] = int(total_minutes)
-    out["jogos"] = int(rows["match_id"].nunique()) if "match_id" in rows else len(rows)
-    rating_column = "rating_ajustada" if "rating_ajustada" in rows else "rating"
-    ratings = pd.to_numeric(rows.get(rating_column), errors="coerce")
-    valid = ratings.notna() & (mins > 0)
-    out["rating_media"] = round(float(np.average(ratings[valid], weights=mins[valid])), 2) if valid.any() else None
-    out["ultimo_jogo"] = _safe_str(rows["match_date"].max()) if "match_date" in rows else ""
-    date_values = rows["match_date"].dropna().astype(str) if "match_date" in rows else pd.Series(dtype=str)
-    from src.squad.planner import national_team_key
-
-    club_only = rows[~rows["team_name"].map(lambda t: bool(national_team_key(str(t or ""))))] if "team_name" in rows else rows
-    if not club_only.empty:                              # seleção não é clube
-        rows_c = club_only
-        date_values = rows_c["match_date"].dropna().astype(str) if "match_date" in rows_c else pd.Series(dtype=str)
-    else:
-        rows_c = rows
-    latest = rows_c.loc[date_values.idxmax()] if not date_values.empty else (rows_c.iloc[-1] if len(rows_c) else {})
-    out["ultimo_time"] = _safe_str(latest.get("team_name", "")) if isinstance(latest, pd.Series) else ""
-    out["ultima_competicao"] = _safe_str(latest.get("competition_name", "")) if isinstance(latest, pd.Series) else ""
-
-    # load_player_history injeta _parsed_stats por jogador. Isso evita fazer json.loads repetidamente
-    # em cada métrica, temporada e janela de 12 meses. Chamadas externas continuam aceitando stats_json.
-    if "_parsed_stats" in rows:
-        parsed_stats = [x if isinstance(x, dict) else {} for x in rows["_parsed_stats"].tolist()]
-    else:
-        parsed_stats = [_json_obj(x) for x in rows.get("stats_json", pd.Series(dtype=object)).tolist()]
-
-    for out_key, raw_key in COUNT_KEYS.items():
-        keys = _raw_keys(raw_key)
-        vals = [next((_num(item.get(k)) for k in keys if _num(item.get(k)) is not None), None) for item in parsed_stats]
-        vals = [value for value in vals if value is not None]
-        out[out_key] = float(sum(vals)) if vals else None
-    if out["minutos"] > 0:
-        for k in P90_KEYS:
-            v = out.get(k)
-            out[k + "_p90"] = round(v * 90 / total_minutes, 3) if v is not None else None
-    out["pass_accuracy_pct"] = None
-    out["duels_won_pct"] = None
-    for stat_key in ("accurate_passes_pct", "pass_accuracy", "pass_accuracy_pct"):
-        vals = [_num(item.get(stat_key)) for item in parsed_stats]
-        vals = [v for v in vals if v is not None]
-        if vals:
-            out["pass_accuracy_pct"] = round(float(np.mean(vals)), 2)
-            break
-    for stat_key in ("duels_won_pct", "duelsWonPercentage"):
-        vals = [_num(item.get(stat_key)) for item in parsed_stats]
-        vals = [v for v in vals if v is not None]
-        if vals:
-            out["duels_won_pct"] = round(float(np.mean(vals)), 2)
-            break
-    derived_rates(out)
-    # O histórico pode chegar sem ordenação global (evita ordenar centenas de milhares de linhas no SQL).
-    # A forma deve sempre refletir os cinco jogos mais recentes, independentemente da ordem de entrada.
-    if "match_date" in rows:
-        form_rows = pd.DataFrame({"match_date": rows["match_date"].astype(str), "rating": ratings})
-        form_rows = form_rows.sort_values("match_date", ascending=True, kind="stable")
-        form_values = pd.to_numeric(form_rows["rating"], errors="coerce").dropna().tail(5)
-    else:
-        form_values = ratings.dropna().tail(5)
-    out["forma_5"] = [round(float(x), 2) for x in form_values.tolist()]
-    return out
-
-
 def _history_numeric(values: pd.Series) -> pd.Series:
     """Conversão numérica vetorizada equivalente ao _num usado nas estatísticas JSON."""
     numeric = pd.to_numeric(values, errors="coerce")
@@ -355,6 +289,12 @@ def _history_numeric(values: pd.Series) -> pd.Series:
         extracted = text.str.extract(r"(-?\d+(?:\.\d+)?)", expand=False)
         numeric.loc[needs_parse] = pd.to_numeric(extracted, errors="coerce")
     return numeric
+
+
+def _measured_minutes(rows: pd.DataFrame, minutes: pd.Series, group: np.ndarray, index: pd.Index, names: Iterable[str]) -> pd.DataFrame:
+    """Minutos de cada grupo nas atuações em que cada número foi medido (`minutes` já com o peso do tempo, quando houver)."""
+    m = minutes.to_numpy(dtype=float)
+    return pd.DataFrame({k: np.bincount(group, weights=m * rows[k].notna().to_numpy(), minlength=len(index)) for k in names}, index=index)
 
 
 def _history_group_totals(rows: pd.DataFrame, group_keys: List[str],
@@ -387,10 +327,10 @@ def _history_group_totals(rows: pd.DataFrame, group_keys: List[str],
     for name in metric_names:
         out[name] = metric_sums[name]
 
+    # rodada 34: divide pelos minutos dos jogos em que o número foi MEDIDO, não por todos (`_metrics` deixa vazio onde não foi)
+    of_metric = _measured_minutes(rows, rows["_minutes_num"], grouped.ngroup().to_numpy(), out.index, P90_KEYS)
     for name in P90_KEYS:
-        out[name + "_p90"] = (
-            out[name] * 90 / out["minutos"].replace(0, np.nan)
-        ).round(3)
+        out[name + "_p90"] = per90(out[name], of_metric[name], out["minutos"]).round(3)
 
     pass_means = grouped[["_pass_accurate_passes_pct", "_pass_pass_accuracy",
                           "_pass_pass_accuracy_pct"]].mean()
@@ -450,6 +390,37 @@ def _history_group_totals(rows: pd.DataFrame, group_keys: List[str],
     except Exception:
         pass
     return out
+
+
+RARE = {"errors": "passes_acc"}      # a fonte só escreve quando acontece; passes contados = partida com ficha detalhada
+
+
+def _metrics(raw: pd.DataFrame) -> pd.DataFrame:
+    """Os números do JSON em colunas (cada JSON é lido uma vez). Rodada 34: 0 onde a fonte mediu e o atleta não teve (a FotMob não
+    escreve o zero), vazio onde ela não mediu — é o que decide por quais minutos o por 90 divide."""
+    fields = list(dict.fromkeys([k for v in COUNT_KEYS.values() for k in _raw_keys(v)] +
+                                ["accurate_passes_pct", "pass_accuracy", "pass_accuracy_pct", "duels_won_pct", "duelsWonPercentage"]))
+    stat = pd.DataFrame.from_records(raw["stats_json"].map(_json_obj).tolist(), columns=fields, index=raw.index)
+    cols: Dict[str, pd.Series] = {}
+    for out_key, raw_key in COUNT_KEYS.items():
+        col = pd.Series(np.nan, index=raw.index)
+        for k in _raw_keys(raw_key):
+            col = col.combine_first(_history_numeric(stat[k]))
+        cols[out_key] = col
+    for prefix, names in (("_pass_", ("accurate_passes_pct", "pass_accuracy", "pass_accuracy_pct")),
+                          ("_duels_", ("duels_won_pct", "duelsWonPercentage"))):
+        cols.update({prefix + k: _history_numeric(stat[k]) for k in names})
+    del stat
+    has = pd.DataFrame({k: cols[k].notna() for k in COUNT_KEYS})
+    place = raw["data_source"].astype(str) + "|" + raw["competition_name"].astype(str)
+    seen = measured(has, raw["match_id"], has["saves"] | raw["position"].map(_is_keeper), place, RARE)
+    cols.update({k: cols[k].mask(~has[k] & seen[k], 0.0) for k in COUNT_KEYS})
+    return pd.concat([raw.drop(columns=[c for c in cols if c in raw]), pd.DataFrame(cols, index=raw.index)], axis=1)
+
+
+@lru_cache(maxsize=512)
+def _is_keeper(position: Any) -> bool:
+    return _role(position) == "GK"
 
 
 def fill_positions_from_lineups(db, raw: pd.DataFrame) -> pd.DataFrame:
@@ -543,7 +514,8 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     # rodada 10: só competições masculinas (o mercado do Transfermarkt é masculino; nomes iguais não se misturam)
     query = f"""
         SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, p.stats_json,
-               m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name, m.home_score, m.away_score
+               m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name, m.home_score, m.away_score,
+               COALESCE(m.data_source, '') AS data_source
         FROM match_player_stats p
         JOIN matches m ON m.match_id = p.match_id
         WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}
@@ -639,7 +611,7 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
                 selected_query = """
                     SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, p.stats_json,
                            m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name, m.home_score,
-                           m.away_score
+                           m.away_score, COALESCE(m.data_source, '') AS data_source
                     FROM scout_relevant_players AS r
                     CROSS JOIN match_player_stats AS p INDEXED BY idx_pstats_player
                     JOIN matches AS m ON m.match_id = p.match_id
@@ -708,35 +680,8 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
         ["_pid", "_fixture", "_club_core"], keep="first"
     )
 
-    # Decodifica cada JSON uma única vez e transforma as métricas em colunas numéricas.
-    # As somas por carreira, temporada e 12 meses passam a ser feitas pelo groupby vetorizado.
-    stat_fields = list(dict.fromkeys(
-        [k for v in COUNT_KEYS.values() for k in _raw_keys(v)] +
-        ["accurate_passes_pct", "pass_accuracy", "pass_accuracy_pct",
-         "duels_won_pct", "duelsWonPercentage"]
-    ))
     report(f"Decodificando métricas JSON de {len(raw):,} registros...")
-    stat_frame = pd.DataFrame.from_records(
-        raw["stats_json"].map(_json_obj).tolist(), columns=stat_fields, index=raw.index
-    )
-    report("Convertendo métricas JSON para colunas numéricas...")
-    for out_key, raw_key in COUNT_KEYS.items():
-        col = pd.Series(np.nan, index=raw.index)
-        for k in _raw_keys(raw_key):
-            if k in stat_frame:
-                col = col.combine_first(_history_numeric(stat_frame[k]))
-        raw[out_key] = col
-
-    for field in ("accurate_passes_pct", "pass_accuracy", "pass_accuracy_pct"):
-        raw[f"_pass_{field}"] = (
-            _history_numeric(stat_frame[field]) if field in stat_frame else np.nan
-        )
-    for field in ("duels_won_pct", "duelsWonPercentage"):
-        raw[f"_duels_{field}"] = (
-            _history_numeric(stat_frame[field]) if field in stat_frame else np.nan
-        )
-    del stat_frame
-
+    raw = _metrics(raw)
     raw["_minutes_num"] = pd.to_numeric(raw["minutes"], errors="coerce").fillna(0)
     raw["_rating_source"] = pd.to_numeric(raw["rating"], errors="coerce")
 
@@ -775,8 +720,9 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     try:
         age_days = (pd.Timestamp.today().normalize() - pd.to_datetime(raw["match_date"], errors="coerce")).dt.days
         tw = np.where(age_days <= 365, 1.0, np.where(age_days <= 730, .6, .25))
-        mins_w = (raw["_minutes_num"] * tw).groupby(raw["_pid"]).sum()
-        career["minutos_ponderados"] = mins_w.reindex(career.index).round(0)
+        weighted = raw["_minutes_num"] * tw
+        mins_w = weighted.groupby(raw["_pid"]).sum().reindex(career.index)
+        career["minutos_ponderados"] = mins_w.round(0)
         rate_pairs = {"pass_rate_pct": ("passes_acc", "passes_tot"), "duel_rate_pct": ("duel_won", "_dt"),
                       "aerial_pct": ("aerials_won", "aerials_tot"), "dribble_pct": ("dribbles", "dribbles_tot"),
                       "cross_pct": ("crosses_acc", "crosses_tot"), "long_ball_pct": ("long_balls", "long_balls_tot"),
@@ -787,19 +733,16 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
                                   "long_balls_tot"}:
             if k in raw:
                 tmp[k] = pd.to_numeric(raw[k], errors="coerce") * tw
-        sums = tmp.groupby("_pid").sum(min_count=1)
+        sums = tmp.groupby("_pid").sum(min_count=1).reindex(career.index)
+        rates = [k for k in (*P90_KEYS, "passes_acc", "duel_won") if k in sums]
+        of_metric = _measured_minutes(raw, weighted, career.index.get_indexer(raw["_pid"]), career.index, rates)
         # rodada 28p: colunas montadas num bloco só (uma a uma deixavam o DataFrame fragmentado — aviso de desempenho)
         new_cols: Dict[str, pd.Series] = {}
-        for k in P90_KEYS:
-            if k in sums:
-                new_cols[f"{k}_p90w"] = (sums[k] * 90 / mins_w.replace(0, np.nan)).reindex(career.index).round(3)
-        if "passes_acc" in sums:
-            new_cols["passes_acc_p90w"] = (sums["passes_acc"] * 90 / mins_w.replace(0, np.nan)).reindex(career.index).round(2)
-        if "duel_won" in sums:
-            new_cols["duel_won_p90w"] = (sums["duel_won"] * 90 / mins_w.replace(0, np.nan)).reindex(career.index).round(2)
+        for k in rates:
+            new_cols[f"{k}_p90w"] = per90(sums[k], of_metric[k], mins_w).round(3 if k in P90_KEYS else 2)
         for out_k, (a, b) in rate_pairs.items():
             if a in sums and b in sums:
-                new_cols[f"{out_k}_w"] = (100 * sums[a] / sums[b].where(sums[b] >= 6)).reindex(career.index).round(1)
+                new_cols[f"{out_k}_w"] = (100 * sums[a] / sums[b].where(sums[b] >= 6)).round(1)
         if new_cols:
             career = pd.concat([career.drop(columns=[c for c in new_cols if c in career.columns]),
                                 pd.DataFrame(new_cols, index=career.index)], axis=1)
@@ -3406,34 +3349,38 @@ def club_player_stats(db, team_names: Sequence[str], days: int = 365) -> pd.Data
     """Minutos, jogos, nota e números por 90 de cada atleta DESTE clube nos últimos `days` dias.
 
     O histórico global do Scout é ligado pelo nome; nomes comuns (Matheus Pereira, Lucas Silva, William) têm
-    homônimos e ficavam sem números. Aqui a busca é pelos jogos do próprio clube — sem ambiguidade."""
+    homônimos e ficavam sem números. Aqui a busca é pelos jogos do próprio clube — sem ambiguidade.
+    Rodada 34: a mesma conta do mercado (uma fonte por partida, por 90 só onde foi medido); os dois times entram na leitura porque
+    são os 22 que dizem o que a fonte mediu e se dois registros são o mesmo jogo."""
     names = [str(n) for n in team_names if n]
     if not names:
         return pd.DataFrame()
     since = (date.today() - timedelta(days=int(days))).isoformat()
     ph = ",".join("?" * len(names))
-    q = f"""SELECT p.match_id, p.team_name, p.player_name, p.minutes, p.rating, p.stats_json, m.match_date,
-                   m.competition_name
+    q = f"""SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, p.stats_json, m.match_date, m.season_name,
+                   m.competition_name, m.home_team_name, m.away_team_name, m.home_score, m.away_score,
+                   COALESCE(m.data_source, '') AS data_source
             FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
-            WHERE p.team_name IN ({ph}) AND m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}"""
+            WHERE p.match_id IN (SELECT q.match_id FROM match_player_stats q WHERE q.team_name IN ({ph}))
+              AND m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}"""
     try:
         with db.connect() as conn:
             raw = pd.read_sql_query(q, conn, params=[*names, since])
     except Exception:
         return pd.DataFrame()
-    if raw.empty:
+    raw["_mine"] = raw["team_name"].isin(names)
+    if not raw["_mine"].any():
         return pd.DataFrame()
     raw["_core"] = raw["player_name"].map(player_core)
-    # mesmo jogo vindo de duas fontes (ESPN e FotMob) conta uma vez: fica a linha com mais minutos
-    raw["_d"] = raw["match_date"].astype(str).str[:10]
-    raw = raw.sort_values("minutes", ascending=False, kind="stable").drop_duplicates(["_core", "_d"])
-    rows = []
-    for core, g in raw.groupby("_core"):
-        t = _player_season_totals(g)
-        t.update({"_core": core, "nome_jogos": g["player_name"].mode().iat[0],
-                  "minutos_12m": t.get("minutos"), "jogos_12m": t.get("jogos"), "rating_12m": t.get("rating_media")})
-        rows.append(t)
-    return pd.DataFrame(rows)
+    raw = _metrics(_one_match_once(raw)[0])
+    raw = raw[raw["_mine"]].copy()
+    raw["_minutes_num"] = pd.to_numeric(raw["minutes"], errors="coerce").fillna(0)
+    raw["_rating_num"] = pd.to_numeric(raw["rating"], errors="coerce")
+    raw["_rating_minutes"] = raw["_minutes_num"].where(raw["_rating_num"].notna(), 0)
+    raw["_rating_weight"] = raw["_rating_num"].fillna(0) * raw["_rating_minutes"]
+    out = _history_group_totals(raw, ["_core"]).reset_index()
+    out["nome_jogos"] = out["_core"].map(raw.groupby("_core")["player_name"].agg(lambda v: v.mode().iat[0]))
+    return out.assign(minutos_12m=out["minutos"], jogos_12m=out["jogos"], rating_12m=out["rating_media"])
 
 
 def roster_quality(roster: pd.DataFrame, universe: pd.DataFrame, per_role: int = 1200) -> pd.DataFrame:

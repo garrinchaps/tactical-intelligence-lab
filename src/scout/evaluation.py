@@ -29,6 +29,8 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 import pandas as pd
 
+from src.scout.measured import MIN_COVERED, measured
+
 OUT_PATH = Path("data/processed/evaluations.parquet")
 META_PATH = Path("data/processed/evaluations.json")
 
@@ -305,31 +307,19 @@ def _group_mode(df: pd.DataFrame, keys: List[str], col: str) -> pd.Series:
     return pd.Series(cnt[col].to_numpy(), index=idx)
 
 
-RARE = ("err",)                  # a fonte só escreve quando acontece: numa partida inteira sem nenhum, ausente é zero
+RARE = {"err": "pass"}           # a fonte só escreve quando acontece; passes contados = partida com ficha detalhada (`measured`)
 DEFENSIVE = ["tkl", "int", "rec"]
-MIN_COVERED = .5                 # taxa (por 90, %) só quando medida em metade dos minutos do jogador; o total fica com a cobertura
 ESSENTIAL = {"GK": "prevented_p90"}     # goleiro sem gols evitados: defesas e passe dizem mais do time do que dele
 
 
 def coverage(g: pd.DataFrame) -> pd.DataFrame:
-    """Rodada 34 — em quais atuações a fonte MEDE cada métrica (nelas, ausente = zero: a FotMob omite o zero).
+    """Rodada 34 — em quais atuações a fonte MEDE cada métrica (`measured`: por partida, goleiro e linha separados).
 
-    A unidade é a PARTIDA, com goleiro e linha separados: se a fonte escreveu a métrica para alguém daquele grupo no jogo, ela
-    foi medida ali. Antes valia para a fonte inteira ("aparece em 20% das linhas"): os jogos da ESPN só com a súmula contavam
-    como 0 passes e 0 desarmes, e o que só goleiro ou só algumas ligas têm (defesas, gols evitados, passes que quebram linhas)
-    nunca entrava. Métrica rara (`RARE`): zero onde há ficha detalhada e a fonte registra aquele evento na competição."""
-    has = g[list(METRICS)].notna().to_numpy()
-    at = {m: j for j, m in enumerate(METRICS)}
-    match = pd.factorize(g["match_id"])[0]
-    keeper = has[:, at["saves"]] | g["role"].eq("GK").to_numpy()
-    seen = lambda col, groups: (np.bincount(groups, weights=has[:, col]) > 0)[groups]
-    side = match * 2 + keeper
-    out = np.column_stack([seen(j, side) for j in range(has.shape[1])])
+    Antes valia para a fonte inteira ("aparece em 20% das linhas"): os jogos da ESPN só com a súmula contavam como 0 passes e 0
+    desarmes, e o que só goleiro ou só algumas ligas têm (defesas, gols evitados, passes que quebram linhas) nunca entrava."""
+    has = g[list(METRICS)].notna()
     src = g["src"].astype(str) if "src" in g else pd.Series("", index=g.index)
-    place = pd.factorize(src + "|" + g["comp"].astype(str))[0]
-    for m in RARE:
-        out[:, at[m]] = seen(at["pass"], match) & seen(at[m], place)
-    return pd.DataFrame(out & has.any(axis=1)[:, None], index=g.index, columns=list(METRICS))
+    return measured(has, g["match_id"], has["saves"] | g["role"].eq("GK"), src + "|" + g["comp"].astype(str), RARE)
 
 
 def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
