@@ -154,15 +154,17 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
     """Rodada 29 (validação): `since`/`until` fixam a janela [since, until) — `until` exclusivo garante que o backtest
     (src/validation/backtest.py) só enxergue jogos ANTES da data de corte. Sem eles, vale a janela de `days` até hoje."""
     from src.data_hub.gender import comp_sql
+    from src.squad.positions import WIDE_FORWARDS, exact_roles
 
     if since is None:
         since = (date.today() - timedelta(days=int(days))).isoformat()
     end_sql = " AND match_date < ?" if until else ""
     end_m = " AND m.match_date < ?" if until else ""
     cols = ", ".join(f"json_extract(p.stats_json, '$.\"{k}\"') AS {short}" for short, (k, _, _) in METRICS.items())
+    wide = ", ".join(f"'{c}'" for c in sorted(WIDE_FORWARDS))
     q = f"""SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, {cols},
                    m.match_date, m.competition_name AS comp, m.season_name AS season, m.home_team_name, m.away_team_name,
-                   m.home_score, m.away_score, l.starter, l.lpos, s.value AS team_poss,
+                   m.home_score, m.away_score, l.starter, l.lpos, f.formation, f.wide, s.value AS team_poss,
                    COALESCE(m.data_source, '') AS src
             FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
             LEFT JOIN (SELECT match_id, team_name, player_name, MAX(is_starter) AS starter, MAX(position) AS lpos
@@ -170,17 +172,23 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
                        WHERE match_id IN (SELECT match_id FROM matches WHERE match_date >= ?{end_sql})
                        GROUP BY match_id, team_name, player_name) l
                    ON l.match_id = p.match_id AND l.player_name = p.player_name AND l.team_name = p.team_name
+            LEFT JOIN (SELECT match_id, team_name, MAX(formation) AS formation,
+                              MAX(UPPER(TRIM(COALESCE(position, ''))) IN ({wide})) AS wide
+                       FROM match_lineups
+                       WHERE match_id IN (SELECT match_id FROM matches WHERE match_date >= ?{end_sql}
+                                          AND COALESCE(data_source, '') = 'espn')
+                       GROUP BY match_id, team_name) f
+                   ON f.match_id = p.match_id AND f.team_name = p.team_name
             LEFT JOIN match_team_stats s ON s.match_id = p.match_id AND s.team_name = p.team_name
                    AND s.stat_key = 'possession_pct'
             WHERE m.match_date >= ?{end_m} AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}
               AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')"""
     with db.connect() as conn:
-        params = [since, until, since, until] if until else [since, since]
+        params = ([since, until] if until else [since]) * 3
         g = pd.read_sql_query(q, conn, params=params)
     if g.empty:
         return g
     from src.data_lake.ids import player_core, team_core
-    from src.squad.formations import natural_role
     from src.squad.planner import national_team_key
 
     g = g[~g["team_name"].map(lambda t: bool(national_team_key(str(t or ""))))].copy()   # seleção não entra
@@ -203,9 +211,10 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
     g["starter"] = pd.to_numeric(g["starter"], errors="coerce")
     g["starter"] = g["starter"].fillna((g["minutes"] >= 60).astype(float))   # sem escalação: 60+ min ≈ titular
     # posição: a da ESCALAÇÃO (desenho do jogo) primeiro; a do número por jogador só se não houver; "D?/M?/F?" = só setor
+    # rodada 34: o mesmo leitor da Escalação. O antigo não conhecia os códigos da ESPN — a vaga 9 ("F"), "CM-L", "CD" e "CF-R" ficavam
+    # sem função (1 em cada 4 titulares da ESPN na base real) e os volantes do 4-2-3-1 ("LM"/"RM") eram lidos como pontas.
     pos = g["lpos"].where(g["lpos"].notna() & (g["lpos"].astype(str).str.strip() != ""), g["position"])
-    g["role"] = pos.map(lambda p: natural_role(str(p or ""), str(p or "")))
-    g.loc[g["role"].astype(str).str.endswith("?"), "role"] = ""
+    g["role"] = exact_roles(pos, g["src"], g["formation"], g["wide"])
     return g.reset_index(drop=True)
 
 

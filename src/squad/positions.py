@@ -82,17 +82,39 @@ def classify(pos: object, source: str = "") -> Tuple[Optional[str], bool]:
     return None, False
 
 
+WIDE_FORWARDS = {"AM-L", "AM-R", "LW", "RW", "LF", "RF"}       # pontas do desenho: com elas, LM/RM jogam por dentro
+
+
 def espn_lm_rm(form: str, codes: Iterable[str]) -> Optional[str]:
     """Leitura de LM/RM da ESPN pelo desenho do jogo: 'ala', 'volante', 'meia' ou None (aberto de fato)."""
     codes = {str(c).upper() for c in codes}
     if form.startswith(("3", "5")):
         return "ala"
-    wide_fwd = bool(codes & {"AM-L", "AM-R", "LW", "RW", "LF", "RF"})
+    wide_fwd = bool(codes & WIDE_FORWARDS)
     if wide_fwd and form.startswith("4-2"):
         return "volante"
     if wide_fwd:
         return "meia"
     return None
+
+
+def exact_roles(pos: pd.Series, source: pd.Series, formation: pd.Series, wide: pd.Series) -> pd.Series:
+    """Função EXATA de cada atuação ("" = a fonte só diz o setor, veio do banco ou o código é desconhecido), sem laço por
+    partida: a mesma leitura de `resolve_lineups`, para milhões de linhas. `formation` e `wide` (o time tem pontas no
+    desenho, `WIDE_FORWARDS`) vêm da escalação INTEIRA do time naquele jogo, não só das linhas que estão aqui."""
+    raw = pos.fillna("").astype(str).str.strip().str.upper()
+    src = source.fillna("").astype(str)
+    code, pairs = pd.factorize(pd.MultiIndex.from_arrays([raw, src]))
+    known = [r if ok else "" for r, ok in (classify(p, s) for p, s in pairs)]
+    role = pd.Series([known[i] for i in code], index=pos.index, dtype=object)
+    at = src.eq("espn") & raw.isin(["LM", "RM"])                         # o mesmo código é ala, volante, meia ou aberto
+    if at.any():
+        form, wide = formation.fillna("").astype(str), wide.fillna(0).astype(bool)
+        back3 = form.str.startswith(("3", "5"))
+        role[at & back3] = raw[at & back3].map({"LM": "LWB", "RM": "RWB"})
+        role[at & ~back3 & wide] = "CM"
+        role[at & ~back3 & wide & form.str.startswith("4-2")] = "DM"
+    return role
 
 
 def resolve_lineups(lu: pd.DataFrame) -> pd.DataFrame:

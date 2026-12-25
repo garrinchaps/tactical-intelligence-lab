@@ -57,6 +57,32 @@ def role_table(g: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
+def missing_table(db, g: pd.DataFrame) -> pd.DataFrame:
+    """Quem está sem posição na escalação: a partida não tem escalação, o time está escrito de outro jeito, o nome do
+    atleta está escrito de outro jeito ou ele não aparece na lista. Uma linha por fonte × motivo × competição."""
+    from src.data_lake.ids import player_core
+
+    raw = g["lpos"].fillna("").astype(str).str.strip()
+    w = g.loc[raw == "", ["match_id", "team_name", "player_name", "core", "src", "comp", "season", "starter"]]
+    ids = sorted({int(x) for x in w["match_id"].unique()})
+    with db.connect() as conn:
+        conn.execute("CREATE TEMP TABLE IF NOT EXISTS _sonda (match_id INTEGER PRIMARY KEY)")
+        conn.execute("DELETE FROM _sonda")
+        conn.executemany("INSERT INTO _sonda VALUES (?)", [(i,) for i in ids])
+        lu = pd.read_sql_query("SELECT l.match_id, l.team_name, l.player_name, l.position FROM _sonda t JOIN match_lineups l "
+                               "ON l.match_id = t.match_id", conn)
+    have = set(lu["match_id"])
+    by_name = {(m, n): (t, p) for m, n, t, p in zip(lu["match_id"], lu["player_name"], lu["team_name"], lu["position"])}
+    cores = set(zip(lu["match_id"], lu["player_name"].map(player_core)))
+    why = []
+    for m, t, n, c in zip(w["match_id"], w["team_name"], w["player_name"], w["core"]):
+        hit = by_name.get((m, n))
+        why.append("partida sem escalação guardada" if m not in have else
+                   ("time escrito de outro jeito" if hit[0] != t else "posição vazia na escalação") if hit else
+                   "nome escrito de outro jeito" if (m, c) in cores else "não está na escalação")
+    return w.assign(motivo=why)
+
+
 def main() -> int:
     logging.disable(logging.WARNING)
     import _base_real as BR
@@ -67,10 +93,24 @@ def main() -> int:
     from src.data_hub.db import DataHubDB
     from src.scout import evaluation as EV
 
-    text = to_md(EV.player_games(DataHubDB(), since="2023-01-01"), EV.METRICS)
+    db = DataHubDB()
+    g = EV.player_games(db, since="2023-01-01")
+    text = to_md(g, EV.METRICS) + "\n" + gap_md(missing_table(db, g), g)
     print(text)
     BR.write_summary(text)
     return 0
+
+
+def gap_md(w: pd.DataFrame, g: pd.DataFrame) -> str:
+    L = ["", f"### Por que falta a posição na escalação ({len(w)} atuações)", "", "| fonte | motivo | atuações | partidas |", "|---|---|---|---|"]
+    t = w.groupby(["src", "motivo"]).agg(n=("core", "size"), m=("match_id", "nunique")).reset_index()
+    L += [f"| {r.src} | {r.motivo} | {r.n} | {r.m} |" for r in t.sort_values("n", ascending=False).itertuples()]
+    no = w[w["motivo"] == "partida sem escalação guardada"]
+    allm = g.groupby(["src", "comp", "season"])["match_id"].nunique()
+    c = no.groupby(["src", "comp", "season"])["match_id"].nunique().sort_values(ascending=False)
+    L += ["", "Competições com mais partidas sem escalação guardada:", "", "| fonte | competição | temporada | sem escalação | de |", "|---|---|---|---|---|"]
+    L += [f"| {k[0]} | {k[1]} | {k[2]} | {v} | {allm[k]} |" for k, v in c.head(25).items()]
+    return "\n".join(L)
 
 
 def to_md(g: pd.DataFrame, metrics) -> str:
