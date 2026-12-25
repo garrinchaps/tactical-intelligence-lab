@@ -48,7 +48,7 @@ def _team_options_cached(q: str, limit: int, version: str) -> List[str]:
     if not cl.empty:
         names |= set(cl["nome"].astype(str))
     if not q.strip():
-        top = t.sort_values("jogos", ascending=False)["nome"].head(limit).tolist() if not t.empty else []
+        top = t.sort_values("jogos", ascending=False, kind="stable")["nome"].head(limit).tolist() if not t.empty else []
         return top
     sc = fast_scores(q, list(names))
     ranked = [n for n, v in sorted(sc.items(), key=lambda kv: -kv[1]) if v >= 0.6]
@@ -358,7 +358,7 @@ def _left_after(apps: pd.DataFrame, club_id) -> List[Any]:
 
     if apps is None or apps.empty:
         return []
-    a = apps.assign(d=pd.to_datetime(apps["data"], errors="coerce")).sort_values("d").groupby("transfermarkt_id").tail(1)
+    a = apps.assign(d=pd.to_datetime(apps["data"], errors="coerce")).sort_values("d", kind="stable").groupby("transfermarkt_id").tail(1)
     return a.loc[a["clube_id"].map(_tid) != _tid(club_id), "transfermarkt_id"].tolist()
 
 

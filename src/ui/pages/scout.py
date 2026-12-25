@@ -16,6 +16,7 @@ import streamlit as st
 from src.ui.perf import timed as _perf_timed
 
 from src.scout import engine as E
+from src.scout.ordering import rank_by
 from src.ui.context import heavy_cache as _heavy_cache
 from src.squad import data as D
 from src.ui.components import styled_dataframe, comparison_table, empty_state, page_header
@@ -140,8 +141,7 @@ def _window_cards(roster, decisions, loans=None):
     # rodada 19: o mesmo atleta vindo de duas fontes aparecia 2× (e quebrava a chave "scout_dec_gabriel_oliveira");
     # homônimos de idades diferentes continuam separados
     _age = pd.to_numeric(r.get("idade"), errors="coerce").round(0)
-    r = r.assign(_age=_age).sort_values("_q", ascending=False, na_position="last") \
-         .drop_duplicates(["nome", "_age"]).drop(columns="_age")
+    r = rank_by(r.assign(_age=_age), "_q").drop_duplicates(["nome", "_age"]).drop(columns="_age")
     used_keys: Dict[str, int] = {}
     known = set().union(*[s_ for _, s_ in SECTORS])
     # sem posição exata: usa o setor informado pela FotMob (goleiros/defensores/meias/atacantes) só para agrupar
@@ -161,7 +161,7 @@ def _window_cards(roster, decisions, loans=None):
         for tab, (label, roles) in zip(tabs_, groups):
             with tab:
                 part = r[r["papel"].isin(roles)] if roles else r[~r["papel"].isin(known)]
-                part = part.sort_values("_q", ascending=False, na_position="last")
+                part = rank_by(part, "_q")
                 if part.empty:
                     st.caption("Ninguém neste setor.")
                     continue
@@ -1084,7 +1084,7 @@ def _profile_groups(ranked: pd.DataFrame, roster: pd.DataFrame, budget: float, p
         if enrich is not None and not extra.empty:
             # rodada 27j: viabilidade e compatibilidade também para quem veio do mercado inteiro (antes "Sem estimativa
             # · 0%" e estrela fora do patamar — Bowen, Kim Min-jae — entrando no Cruzeiro). Só os 300 melhores da posição.
-            extra = extra.loc[pd.to_numeric(extra["qualidade"], errors="coerce").sort_values(ascending=False).index[:300]]
+            extra = rank_by(extra, "qualidade").head(300)
             extra = enrich(extra)
         extra = extra[~extra["nome"].isin(d["nome"])]
         extra.index = [10_000_000 + int(i) if isinstance(i, (int, np.integer)) else 10_000_000 + k
@@ -1107,10 +1107,10 @@ def _profile_groups(ranked: pd.DataFrame, roster: pd.DataFrame, budget: float, p
         """3 nomes: primeiro quem cumpre o perfil inteiro; faltando, completa com os mais próximos (mesma faixa de
         idade e dentro da verba) — nunca a lista vazia quando o mercado tem gente na faixa."""
         a_ = d[mask_strict & ~d.index.isin(taken)]
-        a_ = a_.loc[score[a_.index].sort_values(ascending=False).index].head(3)
+        a_ = rank_by(a_.assign(_s=score[a_.index]), "_s").head(3).drop(columns="_s")
         if len(a_) < 3:
             b_ = d[mask_loose & ~d.index.isin(taken) & ~d.index.isin(a_.index)]
-            b_ = b_.loc[score[b_.index].sort_values(ascending=False).index].head(3 - len(a_))
+            b_ = rank_by(b_.assign(_s=score[b_.index]), "_s").head(3 - len(a_)).drop(columns="_s")
             a_ = pd.concat([a_, b_.assign(_perfil_aproximado=True)])
         return a_
 
@@ -1509,7 +1509,7 @@ def render(_ctx=None):
             pd.to_numeric(likely.get("qualidade"), errors="coerce").fillna(45) * .65 +
             pd.to_numeric(likely.get("minutos_12m", pd.Series(0, index=likely.index)), errors="coerce").fillna(0).clip(0, 2500) / 2500 * 35
         )
-        likely = likely.sort_values("_selection_score", ascending=False).head(23)
+        likely = rank_by(likely, "_selection_score").head(23)
         foreign_count = int(sum(1 for n in likely["nacionalidade"].dropna().astype(str)
                                 if E.is_foreign_player(n, country) is True))
     financial["estrangeiros_atual"] = foreign_count
@@ -1803,7 +1803,7 @@ def render(_ctx=None):
                     display["Valor de mercado"] = display["Valor de mercado"].map(_money)
                 from src.ui.components import clickable_table      # rodada 27k: clique no nome abre o perfil
 
-                clickable_table(display.sort_values("Qualidade", ascending=False, na_position="last"),
+                clickable_table(display.sort_values("Qualidade", ascending=False, na_position="last", kind="stable"),
                                 key=f"scout_roster_tbl_{team}", name_col="Jogador", club=str(team or ""),
                                 age_col="Idade")
                 selected = st.selectbox("Abrir jogador do elenco", ["—"] + roster["nome"].astype(str).tolist(),
@@ -1900,7 +1900,7 @@ def render(_ctx=None):
                 values=pd.to_numeric(filt["valor_mercado_eur"],errors="coerce")
                 # rodada 24: sem valor publicado não some da busca (lacuna ≠ zero), só quando o mínimo pede valor
                 filt=filt[(values.isna() & (vmin<=0)) | values.between(vmin*1e6,vmax*1e6)]
-                filt=filt.sort_values("qualidade",ascending=False,na_position="last")
+                filt=rank_by(filt,"qualidade")           # r34: os 100 mostrados não dependem da máquina
                 st.caption(f"{len(filt):,} atletas dentro dos filtros.".replace(",","."))
                 if "potencial" not in filt and "potencial_teto" in filt:
                     filt = filt.assign(potencial=filt["potencial_teto"])
@@ -2008,7 +2008,7 @@ def render(_ctx=None):
                 gems=gems[ok].assign(_aff=affs[ok])
                 gems=gems.assign(_rank=pd.to_numeric(gems["potencial_teto"],errors="coerce")*.6
                                  + pd.to_numeric(gems["qualidade"],errors="coerce").fillna(40)*.25 + gems["_aff"]*.15)
-                gems=gems.sort_values(["_rank","confianca_pct"],ascending=False).head(60)
+                gems=rank_by(gems,["_rank","confianca_pct"]).head(60)
             if gems.empty:
                 empty_state("Nenhuma joia com amostra mínima", "Só aparecem jovens com dados estatísticos suficientes.", "💎")
             else:

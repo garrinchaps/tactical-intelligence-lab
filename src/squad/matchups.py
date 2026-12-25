@@ -222,7 +222,7 @@ def _stats_row(stats: pd.DataFrame, name: str) -> Optional[Dict[str, Any]]:
         hit = stats[stats["player_name"].map(lambda x: player_core(x).split()[-1:] == [last])] if last else hit
         if len(hit) != 1:
             return None
-    r = hit.sort_values("mins", ascending=False).iloc[0].to_dict()
+    r = hit.sort_values("mins", ascending=False, kind="stable").iloc[0].to_dict()
     return r if (r.get("mins") or 0) >= 180 else None
 
 

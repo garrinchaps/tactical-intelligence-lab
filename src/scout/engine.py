@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from src.data_lake.ids import player_core, team_core
+from src.scout.ordering import rank_by
 from src.squad.formations import FORMATIONS, fit, natural_role
 
 ROLE_LABELS = {
@@ -910,7 +911,7 @@ def attach_roster_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
         ro = ro[[not national_team_key(str(t or "")) for t in ro["team"]]]
     except Exception:
         pass
-    ro = ro.sort_values("fetched_at").drop_duplicates("player_id", keep="last")
+    ro = ro.sort_values("fetched_at", kind="stable").drop_duplicates("player_id", keep="last")
     by_id = ro.set_index("player_id")
     key = ids.astype("Int64")
     for src_col, dst in cols.items():
@@ -923,7 +924,7 @@ def attach_roster_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
             with db.connect() as conn:            # a coluna do nome na tabela é "name"
                 ro2 = pd.read_sql_query("SELECT player_id, name AS player_name, team, birth, country, market_value, "
                                         "height, position, fetched_at FROM fotmob_rosters", conn)
-            ro2 = ro2.sort_values("fetched_at").drop_duplicates("player_id", keep="last")
+            ro2 = ro2.sort_values("fetched_at", kind="stable").drop_duplicates("player_id", keep="last")
         ro2["_k"] = ro2["player_name"].map(lambda n: player_core(_safe_str(n))) + "|" + \
             ro2["team"].map(lambda t: _club_qkey(team_core(_safe_str(t))))
         ro2 = ro2[~ro2["_k"].duplicated(keep=False)].set_index("_k")
@@ -1258,9 +1259,9 @@ def build_market_universe(tm_players: Optional[pd.DataFrame], history: Optional[
             vals = vals.dropna(subset=["valor_mercado_eur"])
             if "data" in vals:
                 vals["_data"] = pd.to_datetime(vals["data"], errors="coerce")
-                vals = vals.sort_values("_data")
+                vals = vals.sort_values("_data", kind="stable")
             else:
-                vals = vals.sort_values("valor_mercado_eur")
+                vals = vals.sort_values("valor_mercado_eur", kind="stable")
             latest = vals.drop_duplicates("transfermarkt_id", keep="last")
             vmap = latest.set_index(latest["transfermarkt_id"].astype(str))["valor_mercado_eur"].to_dict()
             p["_valor_historico"] = p["transfermarkt_id"].astype(str).map(vmap)
@@ -1652,8 +1653,8 @@ def _team_matches(db, aliases: Sequence[str], n: int = 50) -> pd.DataFrame:
         return m
     m["_fixture"] = m.apply(lambda r: str(r["match_date"])[:10] + "|" + "|".join(sorted(
         (team_core(r["home_team_name"]), team_core(r["away_team_name"])))), axis=1)
-    return m.sort_values("data_level", key=lambda s: s.map({"EVENTS": 0, "BOXSCORE": 1}).fillna(9)).drop_duplicates(
-        "_fixture", keep="first").sort_values("match_date", ascending=False).head(n).drop(columns="_fixture")
+    return m.sort_values("data_level", key=lambda s: s.map({"EVENTS": 0, "BOXSCORE": 1}).fillna(9), kind="stable").drop_duplicates(
+        "_fixture", keep="first").sort_values("match_date", ascending=False, kind="stable").head(n).drop(columns="_fixture")
 
 
 def _coach_profile(db, names: Sequence[str], matches: pd.DataFrame) -> Dict[str, Any]:
@@ -2084,7 +2085,7 @@ def current_roster(db, club: Optional[Dict[str, Any]], aliases: Sequence[str],
     roster = roster[roster["nome"].str.strip() != ""].copy()
     roster["_core"] = roster["nome"].map(player_core)
     roster = roster.sort_values(["ultima_aparicao"] if "ultima_aparicao" in roster else ["nome"],
-                                ascending=False, na_position="last").drop_duplicates("_core", keep="first")
+                                ascending=False, na_position="last", kind="stable").drop_duplicates("_core", keep="first")
     roster["papel"] = [_role(x, y) for x, y in zip(roster.get("posicao", pd.Series("", index=roster.index)),
                                                   roster.get("funcao", pd.Series("", index=roster.index)))]
     if universe is not None and not universe.empty:
@@ -2103,7 +2104,7 @@ def buyer_financial_profile(db, club: Optional[Dict[str, Any]], roster: pd.DataF
                             tm_transfers: Optional[pd.DataFrame], season: Optional[int] = None) -> Dict[str, Any]:
     year = int(season or date.today().year)
     squad_value = pd.to_numeric(roster.get("valor_mercado_eur"), errors="coerce").sum() if not roster.empty else 0
-    top = roster.sort_values("qualidade", ascending=False, na_position="last").head(11) if not roster.empty else roster
+    top = rank_by(roster, "qualidade").head(11) if not roster.empty else roster
     xi_value = pd.to_numeric(top.get("valor_mercado_eur"), errors="coerce").sum() if not top.empty else 0
     club_id = str((club or {}).get("transfermarkt_id") or "")
     fees = []
@@ -2648,7 +2649,7 @@ def why_chosen(player: Dict[str, Any], roster: Optional[pd.DataFrame] = None) ->
     if roster is not None and not roster.empty and q is not None and {"papel", "qualidade"} <= set(roster.columns):
         same = roster[roster["papel"] == role].copy()
         same["qualidade"] = pd.to_numeric(same["qualidade"], errors="coerce")
-        same = same.dropna(subset=["qualidade"]).sort_values("qualidade", ascending=False)
+        same = rank_by(same.dropna(subset=["qualidade"]), "qualidade")
         if not same.empty:
             top = same.iloc[0]
             diff = q - float(top["qualidade"])
@@ -2776,7 +2777,7 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
             candidates = candidates[keep]
             if candidates.empty:
                 continue
-        candidates = candidates.sort_values("_scout_pre", ascending=False).head(max(60, int(max_per_position)))
+        candidates = rank_by(candidates, "_scout_pre").head(max(60, int(max_per_position)))
         for c in candidates.drop(columns=["_scout_pre"]).to_dict("records"):
             role_fit = float(c.pop("_scout_role_fit", 0))
             realism = transfer_realism(c, buyer, buyer_country, competition, season,
@@ -2832,7 +2833,8 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
     # "realismo" é um dicionário por linha: empate na nota fazia o pandas comparar dicionários e quebrar a aba.
     # Desempate pela pontuação numérica do realismo (mesmo critério de antes, sem o erro).
     out["_realismo_score"] = [float((r or {}).get("score") or 0) if isinstance(r, dict) else 0.0 for r in out["realismo"]]
-    out = out.sort_values(["score_scout", "_realismo_score"], ascending=False).drop(columns=["_realismo_score"])
+    # rodada 34 (3ª conferência): persistindo o empate, a regra declarada em `ordering` (antes, a ordem das linhas)
+    out = rank_by(out, ["score_scout", "_realismo_score"]).drop(columns=["_realismo_score"])
     return out.drop_duplicates("_core", keep="first").reset_index(drop=True)
 
 
@@ -2933,7 +2935,7 @@ def weight_sensitivity(parts_list, delta: float = .05, top: int = 5):
     nota final real use `final_weight_sensitivity`. Nenhuma das duas aparece na tela."""
     def order(weights):
         sc = [sum(weights[k] * p[k]["valor"] for k in weights) for p in parts_list]
-        return set(np.argsort(sc)[::-1][:top].tolist())
+        return set(np.argsort(-np.asarray(sc, dtype=float), kind="stable")[:top].tolist())
     base = order(SCOUT_WEIGHTS)
     out = {}
     for k in SCOUT_WEIGHTS:
@@ -3266,7 +3268,7 @@ def club_player_stats(db, team_names: Sequence[str], days: int = 365) -> pd.Data
     raw["_core"] = raw["player_name"].map(player_core)
     # mesmo jogo vindo de duas fontes (ESPN e FotMob) conta uma vez: fica a linha com mais minutos
     raw["_d"] = raw["match_date"].astype(str).str[:10]
-    raw = raw.sort_values("minutes", ascending=False).drop_duplicates(["_core", "_d"])
+    raw = raw.sort_values("minutes", ascending=False, kind="stable").drop_duplicates(["_core", "_d"])
     rows = []
     for core, g in raw.groupby("_core"):
         t = _player_season_totals(g)
@@ -3393,7 +3395,7 @@ def merge_rankings(universe: pd.DataFrame, evals: Optional[pd.DataFrame]) -> pd.
     if evals is not None and not evals.empty and "core" in evals:
         e = evals.copy()
         e["minutes"] = pd.to_numeric(e["minutes"], errors="coerce").fillna(0)
-        e = e.sort_values("minutes", ascending=False).drop_duplicates("core", keep="first")
+        e = e.sort_values("minutes", ascending=False, kind="stable").drop_duplicates("core", keep="first")
         lvl = pd.to_numeric(e.get("nivel_competicao"), errors="coerce").fillna(.5)
         d90 = pd.to_numeric(e.get("desempenho_90"), errors="coerce")
         nota = pd.to_numeric(e.get("geral_entre_ligas"), errors="coerce")
@@ -3849,10 +3851,10 @@ def youth_identities(db, ids: List[int], names: Optional[List[str]] = None) -> p
             "FROM _y_names y JOIN match_player_stats p ON p.player_name = y.n JOIN matches m ON m.match_id = p.match_id "
             "WHERE CAST(json_extract(p.stats_json, '$.fotmob_id') AS INTEGER) IN (SELECT i FROM _y_ids)", conn)
     ro = ro[[not national_team_key(str(t or "")) for t in ro["clube_base"]]] if not ro.empty else ro
-    ro = ro.sort_values("fetched_at").drop_duplicates("fotmob_id", keep="last").drop(columns=["fetched_at"], errors="ignore")
+    ro = ro.sort_values("fetched_at", kind="stable").drop_duplicates("fotmob_id", keep="last").drop(columns=["fetched_at"], errors="ignore")
     if not last.empty:
         last = last[[not national_team_key(str(t or "")) for t in last["team_name"]]]
-        last = last.sort_values("match_date").drop_duplicates("fotmob_id", keep="last")
+        last = last.sort_values("match_date", kind="stable").drop_duplicates("fotmob_id", keep="last")
         miss = last[~last["fotmob_id"].isin(ro["fotmob_id"])].rename(columns={"team_name": "clube_base"})
         ro = pd.concat([ro, miss[["fotmob_id", "clube_base"]]], ignore_index=True)
     return ro.reindex(columns=cols)

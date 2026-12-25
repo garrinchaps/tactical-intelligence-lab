@@ -23,6 +23,7 @@ import pandas as pd
 
 from src.recruitment import dimensions as Dm
 from src.recruitment.profile import RISK_CEILING, TRAITS, SearchProfile
+from src.scout.ordering import rank_by
 
 DIM_LABEL = {"A": "Qualidade esportiva", "B": "Adequação tática", "C": "Potencial", "D": "Viabilidade"}
 DIMS = ("A", "B", "C", "D")
@@ -108,7 +109,7 @@ def dedupe_people(df: pd.DataFrame) -> pd.DataFrame:
     d["_pessoa"] = [person_key(r) for r in d.to_dict("records")]
     m = pd.to_numeric(d["minutos_12m"], errors="coerce") if "minutos_12m" in d else pd.Series(0.0, index=d.index)
     d["_m"] = m.fillna(-1)
-    d = d.sort_values("_m", ascending=False).drop_duplicates("_pessoa", keep="first")
+    d = rank_by(d, "_m").drop_duplicates("_pessoa", keep="first")
     return d.drop(columns=["_m"])
 
 
@@ -194,7 +195,7 @@ def candidate_pool(universe: pd.DataFrame, profile: SearchProfile, buyer: Option
     # auditoria r29: o corte da pré-seleção é por overall/potencial, ANTES do encaixe na função — quem encaixa bem mas
     # tem overall menor pode ficar de fora; a contagem é dita na tela (nunca um corte calado)
     stats["fora_pre_selecao"] = max(0, len(u) - int(limit))
-    u = u.assign(_pre=key.values).sort_values("_pre", ascending=False).head(limit).drop(columns=["_pre"])
+    u = rank_by(u.assign(_pre=key.values), "_pre").head(limit).drop(columns=["_pre"])   # r34: desempate declarado
     return u, stats
 
 

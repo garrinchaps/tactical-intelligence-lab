@@ -29,6 +29,7 @@ import pandas as pd
 from src.recruitment import market_intel as MI
 from src.recruitment import squad_intel as SI
 from src.scout import roles as R
+from src.scout.ordering import rank_by
 
 BANDS = [
     ("gratis", "🆓 Sem custo de transferência", "contrato termina até a próxima janela"),
@@ -161,8 +162,9 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
         young_age = 24 if target.get("jovem_prioridade") else SI.YOUNG
         keep = (q >= floor - 1) | ((age <= young_age) & (pot >= min(young_best or floor, floor) + 2))
         pool = pool[keep.fillna(False).astype(bool)]
-    pool = pool.assign(_q=pd.to_numeric(pool.get("qualidade"), errors="coerce")).sort_values(
-        "_q", ascending=False, na_position="last").head(600)
+    # rodada 34 (3ª conferência): desempate declarado — antes, entre empatados na qualidade, quem entrava na faixa
+    # dependia do processador
+    pool = rank_by(pool.assign(_q=pd.to_numeric(pool.get("qualidade"), errors="coerce")), "_q").head(600)
     bands: Dict[str, List[Dict[str, Any]]] = {k: [] for k, _, _ in BANDS}
     out_list: List[Dict[str, Any]] = []
     for row in pool.to_dict("records"):
@@ -459,7 +461,7 @@ def find_named(universe: pd.DataFrame, name: str, roles: Optional[List[str]] = N
     if len(cand) > 1:
         q = pd.to_numeric(universe.loc[cand, "minutos_12m"], errors="coerce").fillna(0) \
             if "minutos_12m" in universe else pd.Series(0, index=cand)
-        top = q.sort_values(ascending=False)
+        top = q.sort_values(ascending=False, kind="stable")
         if top.iloc[1] > 0 and top.iloc[0] < 3 * top.iloc[1]:
             return list(top.index)
         return top.index[0]

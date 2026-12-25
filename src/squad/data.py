@@ -151,7 +151,7 @@ def club_lineups(club_id: Any, n_games: int = 20) -> pd.DataFrame:
     lu = table("tm_escalacoes", None, "clube_id", [club_id])
     if lu.empty:
         return pd.DataFrame()
-    games = lu.groupby("jogo_id")["data"].max().sort_values(ascending=False).head(n_games).index
+    games = lu.groupby("jogo_id")["data"].max().sort_values(ascending=False, kind="stable").head(n_games).index
     lu = lu[lu["jogo_id"].isin(games)]
     return pd.DataFrame({"jogo": lu["jogo_id"], "data": lu["data"].astype(str), "jogador": lu["nome"],
                          "titular": lu["tipo"].astype(str).str.contains("start", case=False).astype(int),
@@ -225,7 +225,7 @@ def squad_from_db(db, team_names: Sequence[str], n_games: int = 20) -> pd.DataFr
     d = pd.to_datetime(lu["data"], errors="coerce")
     lu = lu[d >= d.max() - pd.Timedelta(days=150)]
     # sai quem jogou por outro time depois E não está nos 5 jogos mais recentes daqui (homônimo não derruba titular)
-    last5 = set(lu.loc[lu["jogo"].isin(lu.drop_duplicates("jogo").sort_values("data").tail(5)["jogo"]), "jogador"])
+    last5 = set(lu.loc[lu["jogo"].isin(lu.drop_duplicates("jogo").sort_values("data", kind="stable").tail(5)["jogo"]), "jogador"])
     gone = moved_elsewhere(db, lu.groupby("jogador")["data"].max().to_dict(), team_names) - last5
     lu = lu[~lu["jogador"].isin(gone)]
     if lu.empty:
@@ -268,7 +268,7 @@ def recent_matches(db, team_names: Sequence[str], n: int = 20, before: Optional[
     ids = m.groupby("_k")["match_id"].apply(list)
     m = m.assign(_r=m["data_level"].map(rank)).sort_values(["_k", "_r"]).drop_duplicates("_k")
     m["ids"] = m["_k"].map(ids)
-    return m.drop(columns=["_k", "_r"]).sort_values("match_date", ascending=False).head(int(n))
+    return m.drop(columns=["_k", "_r"]).sort_values("match_date", ascending=False, kind="stable").head(int(n))
 
 
 def ensure_events(service, match_ids: Sequence[int], limit: int = 20, budget_s: float = 25.0) -> int:
@@ -342,7 +342,7 @@ def merged_stats(db, matches: pd.DataFrame, team_names: Sequence[str]) -> pd.Dat
     st["prio"] = (st["match_id"] != st["match_id"].map(canon)).astype(int) + 2 * st.get("_ev", 0).fillna(0).astype(int) \
         if "_ev" in st else (st["match_id"] != st["match_id"].map(canon)).astype(int)
     st["match_id"] = st["match_id"].map(canon)
-    st = st.sort_values("prio").drop_duplicates(["match_id", "mine", "stat_key"])
+    st = st.sort_values("prio", kind="stable").drop_duplicates(["match_id", "mine", "stat_key"])
     st["team_name"] = np.where(st["mine"], list(names)[0], "__rival__")
     return st.drop(columns=[c for c in ("mine", "prio", "_ev") if c in st.columns])
 

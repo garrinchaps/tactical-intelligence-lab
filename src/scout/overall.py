@@ -742,7 +742,7 @@ def fit_correction(s: pd.Series, ovr: pd.Series, comps: pd.DataFrame, age: pd.Se
                    targets: Dict[str, int], idx: Dict[str, int]) -> Optional[Dict[str, Any]]:
     """Aprende, nos jogadores de referência, quanto a régua erra em função de idade/liga/minutos/posição (em unidades
     da régua padronizada `s`, para manter a distribuição: só ~10 jogadores com 90+). Regressão ridge; None se < 25."""
-    pool = pd.DataFrame({"s": s, "o": ovr}).dropna().sort_values("s")
+    pool = pd.DataFrame({"s": s, "o": ovr}).dropna().sort_values("s", kind="stable")
     if len(pool) < 50:
         return None
     o_sorted, s_sorted = np.maximum.accumulate(pool["o"].values), pool["s"].values
@@ -1301,7 +1301,7 @@ def top_potential_ladder(raw: pd.Series, key: Optional[pd.Series] = None) -> pd.
     top_idx = out[out >= 88].index
     if len(top_idx) == 0:
         return out.round(0)
-    order = k.loc[top_idx].fillna(out.loc[top_idx]).sort_values(ascending=False).index
+    order = k.loc[top_idx].fillna(out.loc[top_idx]).sort_values(ascending=False, kind="stable").index
     rank = np.arange(1, len(order) + 1)
     lad = np.interp(np.log(rank), np.log(POT_LADDER_R), POT_LADDER_O)
     top_raw = out.loc[order].values

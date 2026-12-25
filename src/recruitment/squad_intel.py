@@ -35,6 +35,7 @@ import pandas as pd
 
 from src.recruitment import market_intel as MI
 from src.scout import roles as R
+from src.scout.ordering import rank_by
 
 GROUPS = [  # (chave, rótulo, posições naturais, vizinhas para improviso, dimensões-chave da posição)
     ("GK", "Goleiro", ["GK"], [], ["goleiro", "distribuicao"]),
@@ -196,7 +197,7 @@ def xray(roster: pd.DataFrame, universe: Optional[pd.DataFrame] = None, all_note
         if len(players) < 2:
             imp = r[r["papel"].isin(neighbors)].copy()
             imp["_q"] = pd.to_numeric(imp.get("qualidade"), errors="coerce")
-            for row in imp.sort_values("_q", ascending=False, na_position="last").head(2).to_dict("records"):
+            for row in rank_by(imp, "_q").head(2).to_dict("records"):
                 improvised.append({"nome": row.get("nome"), "papel": row.get("papel"),
                                    "qualidade": _n(row.get("qualidade")), "papel_no_elenco": "improvisado"})
         grp = classify(key, label, players, improvised, ref_q, key_dims, n_starters=st_map.get(key, 1))
