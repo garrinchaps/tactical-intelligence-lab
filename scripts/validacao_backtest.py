@@ -3,9 +3,9 @@
     cd app && python ../tool/scripts/validacao_backtest.py
 
 O código do backtest vem do checkout `tool` (este arquivo); a base e o cadastro são preparados por `_base_real.py`.
-Só números AGREGADOS vão para o resumo do GitHub Actions (no máximo os nomes dos 10 maiores erros de contratação);
-nenhum dado bruto, nenhuma credencial. O relatório completo fica em data/processed/validacao.json do runner (não é
-enviado como artefato).
+Só números AGREGADOS vão para o resumo do GitHub Actions (com nome, no máximo os 10 maiores erros e 12 casos em que o
+corte mudou a decisão); nenhum valor de mercado, taxa ou contrato de atleta, nenhum dado bruto, nenhuma credencial. O
+relatório completo fica em data/processed/validacao.json do runner (não é enviado como artefato).
 """
 from __future__ import annotations
 
@@ -32,7 +32,9 @@ def main() -> int:
     from src.validation import backtest as V
 
     args = ["--bootstrap", os.environ.get("TIL_VALIDACAO_BOOTSTRAP", "300"),
-            "--corte-exato", os.environ.get("TIL_VALIDACAO_EXATO", "40")]       # revisão do PR #52 (P1-2)
+            # revisão do PR #52 (P1-2) e 3ª conferência: -1 = corte EXATO em todas as contratações (N = amostra de N datas)
+            "--corte-exato", os.environ.get("TIL_VALIDACAO_EXATO", "-1"),
+            "--processos", os.environ.get("TIL_VALIDACAO_PROCESSOS", "3")]
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         args += ["--resumo-md", summary]
