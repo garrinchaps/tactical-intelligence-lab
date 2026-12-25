@@ -122,7 +122,9 @@ LAYERS = (("modelo", "modelo"), ("ajuste_brasil", "ajuste do Brasil"), ("faixa_d
 PARTS = (("clube", "clube"), ("clube_liga", "liga"), ("papel", "função"), ("idade", "idade"), ("minutos_12m", "minutos no ano"), ("jogos_12m", "jogos no ano"),
          ("rating_12m", "nota média dos jogos"), ("ovr_reputacao", "reputação (0–100)"), ("ovr_desempenho", "desempenho na função (0–100)"),
          ("ovr_nota_fotmob", "nota dos jogos ajustada pela liga (0–100)"), ("ovr_nivel", "nível do clube e da liga (0–100)"),
-         ("ovr_disponibilidade", "disponibilidade (0–100)"), ("selecao_principal_jogos", "jogos pela seleção"))
+         ("ovr_disponibilidade", "disponibilidade (0–100)"), ("selecao_principal_jogos", "jogos pela seleção"),
+         ("historico_ambiguo", "homônimos no cadastro sem prova de quem jogou"), ("sem_cadastro_mercado", "linha só com os jogos, sem cadastro"),
+         ("identidade_a_confirmar", "identidade a confirmar"), ("fonte_clube_observado", "de onde vem o clube"), ("ultimo_jogo", "último jogo"))
 
 SUMS = tuple((f"conta_{a}_{k}", f"conta: {b} {label}") for k, label in (("reputacao", "da reputação"), ("desempenho", "do desempenho"),
              ("nota_dos_jogos", "da nota dos jogos"), ("nivel", "do nível")) for a, b in (("desvio", "desvio"), ("peso", "peso (%)"))) + (

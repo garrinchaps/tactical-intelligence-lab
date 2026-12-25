@@ -28,7 +28,9 @@ REBUILT = ("evaluations", "scout_universe", "elo_", "overall_calibration", "cata
 
 # atletas cuja mudança foi pedida nas revisões, com a ficha completa no artefato
 CASES = ("Arnaud Kalimuendo", "Teo Rodríguez Pagano", "Dominik Szoboszlai", "Ivan Lima", "Lima", "Jhon Alex Palacios", "Sverre Nypan", "Jhon Jhon",
-         "José Rodríguez|Necaxa", "Henrik Bjørdal", "Ádám Nagy", "Mika Godts")
+         "José Rodríguez|Necaxa", "Henrik Bjørdal", "Ádám Nagy", "Mika Godts",
+         "Carlos Eduardo|Palmeiras", "Yuta Arai", "Victor Hugo|Al Taawoun", "Maga", "Boulaye Dia", "Franco Pardo", "Marcos Leonardo", "Diego González|Atlas",
+         "Franco Romero|Toluca", "André|São Paulo")
 
 
 def trace_layers() -> None:
