@@ -2888,6 +2888,10 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
     return unique
 
 
+# filtros de fábrica da lista "Três melhores por posição" (a aba e a comparação dos motores usam os mesmos)
+TOP3_DEFAULTS = {"age": (18, 30), "q": 55, "fee": 30.0}
+
+
 # ------------------------------------------------------------------ joias (rodada 34: UMA regra para a aba e a bateria)
 def gem_capacity(financial: Dict[str, Any]) -> Tuple[float, float]:
     """(capacidade estimada do clube, valor máximo padrão das joias), em euros. Capacidade = maior compra dos últimos 5

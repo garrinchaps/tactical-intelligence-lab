@@ -213,9 +213,10 @@ class Desempenho:
                        f"{int(round(min(gains))):+d} a {int(round(max(gains))):+d} pontos", evidencia="qualidade do Scout (0–100)")
 
 
-def _bar(b: Board, step: str, c: Dict[str, Any], why: str) -> None:
-    """Barra ESTE candidato. Rodada 34: a marca fica nele, não no nome — o homônimo sem problema continua na lista."""
-    c["barrado"] = True
+def _bar(b: Board, step: str, c: Dict[str, Any], why: str, rule: str) -> None:
+    """Barra ESTE candidato. Rodada 34: a marca fica nele, não no nome — o homônimo sem problema continua na lista.
+    `rule` é a etapa em código (as mesmas de `scout.trace`), para a comparação dos motores não ler o texto."""
+    c["barrado"] = rule
     twin = any(str(o.get("nome")) == str(c["nome"]) and o.get("pid") != c.get("pid")
                for r in b.facts.get("varredura", []) for v in r["faixas"].values() for o in v)
     b.veto(step, str(c["nome"]), why + (f" (o do {c.get('clube') or 'clube não informado'})" if twin else ""))
@@ -248,22 +249,22 @@ class Fiscalizador:
                     who = str(c["nome"])
                     key = c.get("pid") or who
                     if key in seen:
-                        _bar(b, self.name, c, "mesmo atleta em duas listas (duplicado)")
+                        _bar(b, self.name, c, "mesmo atleta em duas listas (duplicado)", "mesma_pessoa")
                         continue
                     seen.add(key)
                     if c.get("qualidade") is None:
-                        _bar(b, self.name, c, "sem nota medida: não dá para dizer que melhora o elenco")
+                        _bar(b, self.name, c, "sem nota medida: não dá para dizer que melhora o elenco", "sem_nota")
                         continue
                     mins = c.get("minutos_12m")
                     if mins is None or mins < self.MIN_MINUTES:
                         if b.pedido.get("realista") or c.get("faixa") in ("pronto", "alto"):
-                            _bar(b, self.name, c, f"amostra pequena ({0 if mins is None else int(mins)} min no ano)")
+                            _bar(b, self.name, c, f"amostra pequena ({0 if mins is None else int(mins)} min no ano)", "amostra")
                             continue
                         c.setdefault("alertas", []).append(f"amostra pequena ({0 if mins is None else int(mins)} min)")
                     if c.get("idade") is None:
                         c.setdefault("alertas", []).append("idade desconhecida em todas as fontes")
                         if b.pedido.get("idade_max"):
-                            _bar(b, self.name, c, "idade desconhecida e o pedido tem limite de idade")
+                            _bar(b, self.name, c, "idade desconhecida e o pedido tem limite de idade", "idade_desconhecida")
                             continue
                     if c.get("confianca") is not None and c["confianca"] < self.MIN_CONF:
                         c.setdefault("alertas", []).append(f"nota de baixa confiança ({c['confianca']:.0f}%)")
@@ -292,26 +293,26 @@ class Auditor:
                     if c.get("barrado"):
                         continue
                     for v in c.get("vetos", []):
-                        _bar(b, "Desempenho", c, v)
+                        _bar(b, "Desempenho", c, v, "caracteristicas")
                     if c.get("barrado"):
                         continue
                     if band in ("pronto", "alto") and c.get("ganho") is not None and c["ganho"] < 0:
-                        _bar(b, self.name, c, f"faixa de titular mas pior que o titular ({int(round(c['ganho'])):+d})")
+                        _bar(b, self.name, c, f"faixa de titular mas pior que o titular ({int(round(c['ganho'])):+d})", "nivel")
                         continue
                     pm = b.pedido.get("preco_max_eur")
                     if pm and band != "gratis" and c.get("valor_mercado_eur") and c["valor_mercado_eur"] > pm:
-                        _bar(b, self.name, c, f"valor {_money(c['valor_mercado_eur'])} acima do pedido ({_money(pm)})")
+                        _bar(b, self.name, c, f"valor {_money(c['valor_mercado_eur'])} acima do pedido ({_money(pm)})", "preco")
                         continue
                     amax = b.pedido.get("idade_max")
                     if amax and c.get("idade") is not None and c["idade"] > amax:
-                        _bar(b, self.name, c, f"{c['idade']:.0f} anos, acima do limite pedido ({amax:.0f})")
+                        _bar(b, self.name, c, f"{c['idade']:.0f} anos, acima do limite pedido ({amax:.0f})", "idade")
                         continue
                     amin = b.pedido.get("idade_min")      # r34: "mais de X anos" era lido e ignorado
                     if amin and c.get("idade") is not None and c["idade"] < amin:
-                        _bar(b, self.name, c, f"{c['idade']:.0f} anos, abaixo do mínimo pedido ({amin:.0f})")
+                        _bar(b, self.name, c, f"{c['idade']:.0f} anos, abaixo do mínimo pedido ({amin:.0f})", "idade")
                         continue
                     if fin.get("nivel") == "restrita" and band not in ("gratis", "barato", "jovem"):
-                        _bar(b, self.name, c, "finanças restritas: só sem custo, barato ou jovem barato")
+                        _bar(b, self.name, c, "finanças restritas: só sem custo, barato ou jovem barato", "preco")
                         continue
                     if r.get("situacao") == "D" and band != "alto":
                         c.setdefault("alertas", []).append("a posição não precisa de reforço (situação D)")

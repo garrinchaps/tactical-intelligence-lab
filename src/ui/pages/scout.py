@@ -1029,10 +1029,6 @@ def buyer_context(team: str, aliases, club: Optional[Dict[str, Any]], roster: pd
     return financial
 
 
-# filtros de fábrica da lista "Três melhores por posição" (a bateria dos motores usa os mesmos)
-TOP3_DEFAULTS = {"age": (18, 30), "q": 55, "fee": 30.0}
-
-
 def _ai_filter_form(key: str, nations: List[str], aff: Dict[str, Any], role_choices: Optional[List[str]] = None,
                     need_roles: Optional[List[str]] = None, defaults: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Rodada 22: os MESMOS filtros nas duas listas da IA (Top 5 e Três melhores): idade, qualidade, valor, nacionalidade
@@ -1708,7 +1704,7 @@ def render(_ctx=None):
                 roles = need_roles + [r for r in E.ROLE_LABELS if r not in need_roles]
                 # rodada 11/22: tudo num formulário, com os MESMOS filtros do Top 5 + a posição
                 f3 = _ai_filter_form("scout_top3", nations, aff, role_choices=roles, need_roles=need_roles,
-                                     defaults=TOP3_DEFAULTS)
+                                     defaults=E.TOP3_DEFAULTS)
                 role, age_band, quality_floor, maximum_fee, nation = f3["role"], f3["age"], f3["q"], f3["fee"], f3["nation"]
                 if False:
                     base_rank = ranked

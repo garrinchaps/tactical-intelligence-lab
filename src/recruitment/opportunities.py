@@ -333,7 +333,10 @@ def _no_band(c, free, target, best, young_best, cap, cheap, restricted, line):
         return "idade_desconhecida", line, "sem idade: não dá para dizer que é jovem"
     if c["idade"] is not None and fits({"idade": 26.0}):
         return "idade", line, f"{c['idade']:.0f} anos: fora do limite das faixas"
-    if fits({"valor_mercado_eur": 0.0}, cap=None):
+    free_of_price = fits({"valor_mercado_eur": 0.0}, cap=None)
+    if free_of_price == "barato" and not (cap and (c["valor_mercado_eur"] or 0) > cap):
+        return "custo", line, "útil, mas não é nível de titular e não é barato"       # cabe na verba: é critério, não teto
+    if free_of_price:
         return "preco", line, "acima do que as faixas aceitam pagar"
     if restricted and fits(restricted=False):
         return "preco", line, "finanças restritas: só sem custo, barato ou jovem"

@@ -34,7 +34,7 @@ on:
         description: "Raio-X do elenco + etapas de conferência em clubes reais (sim/nao; resumo só com contagens, detalhe em artefato de 1 dia)"
         default: "nao"
       motores:
-        description: "R34: os 4 motores do Scout lado a lado em 5 clubes (sim/nao; resumo sem nomes, detalhe em artefato de 1 dia)"
+        description: "R34: os 4 motores do Scout lado a lado (sim = base cheia, site = base reduzida, nao; resumo sem nomes, detalhe em artefato de 1 dia)"
         default: "nao"
         type: string
 
@@ -111,12 +111,14 @@ jobs:
           path: app/raio_x.md
           retention-days: 1
       - name: Quatro motores do Scout lado a lado (rodada 34)
-        if: inputs.motores == 'sim'
+        if: inputs.motores == 'sim' || inputs.motores == 'site'
         working-directory: app
         timeout-minutes: 40
+        env:
+          TIL_MOTORES_BASE: ${{ inputs.motores == 'site' && 'site' || 'cheia' }}
         run: python ../tool/scripts/motores_scout.py
       - name: Guardar o detalhe dos motores
-        if: inputs.motores == 'sim'
+        if: inputs.motores == 'sim' || inputs.motores == 'site'
         uses: actions/upload-artifact@v4
         with:
           name: motores_scout
