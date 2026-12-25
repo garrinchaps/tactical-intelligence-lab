@@ -154,42 +154,31 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
     """Rodada 29 (validação): `since`/`until` fixam a janela [since, until) — `until` exclusivo garante que o backtest
     (src/validation/backtest.py) só enxergue jogos ANTES da data de corte. Sem eles, vale a janela de `days` até hoje."""
     from src.data_hub.gender import comp_sql
-    from src.squad.positions import WIDE_FORWARDS, exact_roles
 
     if since is None:
         since = (date.today() - timedelta(days=int(days))).isoformat()
-    end_sql = " AND match_date < ?" if until else ""
+    window = f"SELECT match_id FROM matches WHERE match_date >= ?{' AND match_date < ?' if until else ''}"
     end_m = " AND m.match_date < ?" if until else ""
     cols = ", ".join(f"json_extract(p.stats_json, '$.\"{k}\"') AS {short}" for short, (k, _, _) in METRICS.items())
-    wide = ", ".join(f"'{c}'" for c in sorted(WIDE_FORWARDS))
     q = f"""SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, {cols},
                    m.match_date, m.competition_name AS comp, m.season_name AS season, m.home_team_name, m.away_team_name,
-                   m.home_score, m.away_score, l.starter, l.lpos, f.formation, f.wide, s.value AS team_poss,
-                   COALESCE(m.data_source, '') AS src
+                   m.home_score, m.away_score, l.starter, l.lpos, l.lteam, l.n AS _names, COALESCE(m.data_source, '') AS src
             FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
-            LEFT JOIN (SELECT match_id, team_name, player_name, MAX(is_starter) AS starter, MAX(position) AS lpos
-                       FROM match_lineups
-                       WHERE match_id IN (SELECT match_id FROM matches WHERE match_date >= ?{end_sql})
-                       GROUP BY match_id, team_name, player_name) l
-                   ON l.match_id = p.match_id AND l.player_name = p.player_name AND l.team_name = p.team_name
-            LEFT JOIN (SELECT match_id, team_name, MAX(formation) AS formation,
-                              MAX(UPPER(TRIM(COALESCE(position, ''))) IN ({wide})) AS wide
-                       FROM match_lineups
-                       WHERE match_id IN (SELECT match_id FROM matches WHERE match_date >= ?{end_sql}
-                                          AND COALESCE(data_source, '') = 'espn')
-                       GROUP BY match_id, team_name) f
-                   ON f.match_id = p.match_id AND f.team_name = p.team_name
-            LEFT JOIN match_team_stats s ON s.match_id = p.match_id AND s.team_name = p.team_name
-                   AND s.stat_key = 'possession_pct'
+            LEFT JOIN (SELECT match_id, player_name, COUNT(*) AS n, MAX(is_starter) AS starter, MAX(position) AS lpos,
+                              MAX(team_name) AS lteam
+                       FROM match_lineups WHERE match_id IN ({window}) GROUP BY match_id, player_name) l
+                   ON l.match_id = p.match_id AND l.player_name = p.player_name
             WHERE m.match_date >= ?{end_m} AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}
               AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')"""
+    span = [since, until] if until else [since]
     with db.connect() as conn:
-        params = ([since, until] if until else [since]) * 3
-        g = pd.read_sql_query(q, conn, params=params)
-    if g.empty:
-        return g
+        g = pd.read_sql_query(q, conn, params=span * 2)
+        if g.empty:
+            return g
+        g = _attach_sides(conn, g, window, span)
     from src.data_lake.ids import player_core, team_core
     from src.squad.planner import national_team_key
+    from src.squad.positions import exact_roles
 
     g = g[~g["team_name"].map(lambda t: bool(national_team_key(str(t or ""))))].copy()   # seleção não entra
     g["core"] = g["player_name"].map(player_core)
@@ -202,12 +191,13 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
     # rodada 27p: a chave inclui o TIME — homônimos de clubes diferentes no mesmo dia não somem mais
     g["_tc"] = g["team_name"].map(team_core)
     g = g.sort_values(["_n", "minutes"], ascending=False).drop_duplicates(["core", "day", "_tc"]).drop(columns=["_n", "_tc"])
-    home = g["team_name"].map(team_core) == g["home_team_name"].map(team_core)
-    g["home"] = home
-    g["opponent"] = np.where(home, g["away_team_name"], g["home_team_name"])
+    # rodada 34: o lado vem de `match_sides`; time que não dá para situar fica sem adversário (antes virava visitante)
+    home, known = g["side"].eq("h"), g["side"].ne("")
+    g["home"] = home.astype("boolean").where(known)
+    g["opponent"] = g["away_team_name"].where(home, g["home_team_name"]).where(known, None)
     gf = np.where(home, g["home_score"], g["away_score"]).astype(float)
     ga = np.where(home, g["away_score"], g["home_score"]).astype(float)
-    g["result"] = np.where(gf > ga, "V", np.where(gf == ga, "E", "D"))
+    g["result"] = pd.Series(np.where(gf > ga, "V", np.where(gf == ga, "E", "D")), index=g.index, dtype=object).where(known, None)
     g["starter"] = pd.to_numeric(g["starter"], errors="coerce")
     g["starter"] = g["starter"].fillna((g["minutes"] >= 60).astype(float))   # sem escalação: 60+ min ≈ titular
     # posição: a da ESCALAÇÃO (desenho do jogo) primeiro; a do número por jogador só se não houver; "D?/M?/F?" = só setor
@@ -216,6 +206,54 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
     pos = g["lpos"].where(g["lpos"].notna() & (g["lpos"].astype(str).str.strip() != ""), g["position"])
     g["role"] = exact_roles(pos, g["src"], g["formation"], g["wide"])
     return g.reset_index(drop=True)
+
+
+def _attach_sides(conn, g: pd.DataFrame, window: str, span: List[str]) -> pd.DataFrame:
+    """Rodada 34: escalação, desenho e posse entram pelo LADO do jogo (`match_sides`), não pelo nome do time. A FotMob escreve o clube
+    de um jeito na escalação e de outro nos números do atleta ("Inter" × "Internazionale") em 1 de cada 3 atuações da base real."""
+    from src.data_hub.match_sides import match_sides
+    from src.squad.positions import WIDE_FORWARDS
+
+    ends = g.drop_duplicates("match_id").set_index("match_id")[["home_team_name", "away_team_name"]]
+    side = lambda d: match_sides(d["match_id"], d["team_name"], *(d["match_id"].map(ends[c]) for c in ends))
+
+    def by_team(sql: str) -> pd.DataFrame:                            # uma linha por time em cada partida, com o lado
+        d = pd.read_sql_query(sql, conn, params=span)
+        d = d[d["match_id"].isin(ends.index)].reset_index(drop=True)
+        return d.assign(side=side(d))
+
+    wide = ", ".join(f"'{c}'" for c in sorted(WIDE_FORWARDS))
+    xi = by_team(f"SELECT match_id, team_name, MAX(formation) AS formation, MAX(UPPER(TRIM(COALESCE(position, ''))) IN ({wide})) AS wide "
+                 f"FROM match_lineups WHERE match_id IN ({window}) GROUP BY match_id, team_name")
+    poss = by_team(f"SELECT match_id, team_name, value AS team_poss FROM match_team_stats WHERE stat_key = 'possession_pct' "
+                   f"AND match_id IN ({window})")
+    g["side"] = side(g)
+    # a escalação foi achada pelo nome do atleta na partida: de que time ela é?
+    side_of = dict(zip(zip(xi["match_id"], xi["team_name"]), xi["side"]))
+    lside = pd.Series([side_of.get(k, "") for k in zip(g["match_id"], g["lteam"])], index=g.index, dtype=object)
+    twice = g["_names"].fillna(0).ge(2)                               # homônimos nos dois times
+    # nome do time que não dá para situar: vale o lado em que TODOS os atletas dele estão escalados
+    told = g.assign(l=lside)[lside.ne("") & ~twice].groupby(["match_id", "team_name"])["l"].agg(["min", "max"])
+    told = told["min"].where(told["min"] == told["max"])
+    team = pd.MultiIndex.from_arrays([g["match_id"], g["team_name"]])
+    g["side"] = g["side"].where(g["side"].ne(""), pd.Series(told.reindex(team).to_numpy(), index=g.index)).fillna("")
+    g["starter"] = pd.to_numeric(g["starter"], errors="coerce").astype(float)
+    g.loc[twice | (lside.ne("") & g["side"].ne("") & lside.ne(g["side"])), ["starter", "lpos"]] = np.nan
+    for i, m, t, n, s in g.loc[twice, ["match_id", "team_name", "player_name", "side"]].itertuples(name=None):
+        rows = conn.execute("SELECT team_name, is_starter, position FROM match_lineups WHERE match_id = ? AND player_name = ?",
+                            (int(m), n)).fetchall()
+        own = [r for r in rows if r[0] == t] or [r for r in rows if s and side_of.get((m, r[0])) == s]
+        if own:
+            g.at[i, "starter"], g.at[i, "lpos"] = own[0][1], own[0][2]
+    # posse e desenho do time; sem lado, só com o nome idêntico
+    key = lambda d: pd.MultiIndex.from_arrays([d["match_id"], d["side"].where(d["side"].ne(""), "=" + d["team_name"].astype(str))])
+    mine = key(g)
+    for d, cols in ((poss, ["team_poss"]), (xi, ["formation", "wide"])):
+        d = d.set_axis(key(d))
+        d = d[~d.index.duplicated()]
+        for c in cols:
+            g[c] = d[c].reindex(mine).to_numpy()
+    return g.drop(columns=["lteam", "_names"])
 
 
 def opponent_strength(db, comps: Sequence[str], days: int = 400, *, since: Optional[str] = None,
@@ -372,7 +410,8 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     out["good_games"] = idx.map(rated.assign(_g=rated["rating"] >= 7.0).groupby(key)["_g"].sum()).fillna(0).astype(int)
     out["rating_vs_team"] = idx.map((rated["rating"] - rated["team_rating"]).groupby([rated[k] for k in key]).mean())
     g["_ga"] = g["goals"].fillna(0) + g["assists"].fillna(0)
-    for tag, mask in (("strong", g["vs_strong"]), ("weak", g["vs_weak"]), ("home", g["home"]), ("away", ~g["home"])):
+    at_home = g["home"].astype("boolean")                          # sem lado conhecido (vazio) = nem em casa nem fora
+    for tag, mask in (("strong", g["vs_strong"]), ("weak", g["vs_weak"]), ("home", at_home.fillna(False)), ("away", (~at_home).fillna(False))):
         part = g[mask & (g["minutes"] >= 20)]
         P = part.groupby(key)
         out[f"games_{tag}"] = idx.map(P.size()).fillna(0).astype(int)

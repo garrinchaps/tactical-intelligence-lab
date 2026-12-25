@@ -110,10 +110,52 @@ def main() -> int:
     db = DataHubDB()
     g = EV.player_games(db, since="2023-01-01")
     w = missing_table(db, g)
-    text = to_md(g, EV.METRICS) + "\n" + gap_md(w, g) + "\n" + side_md(side_table(db, g), w)
+    text = to_md(g, EV.METRICS) + "\n" + gap_md(w, g) + "\n" + side_md(side_table(db, g), w) + "\n" + twice_md(g)
     print(text)
     BR.write_summary(text)
     return 0
+
+
+def twice_table(g: pd.DataFrame) -> pd.DataFrame:
+    """A mesma atuação contada 2×: o mesmo atleta em duas FONTES, até 1 dia de diferença (fuso) e o mesmo placar."""
+    from src.data_lake.ids import team_core
+
+    x = g[["core", "day", "src", "match_id", "team_name", "home_team_name", "away_team_name", "home_score", "away_score", "comp", "minutes"]].copy()
+    x["d"] = pd.to_datetime(x["day"], errors="coerce")
+    e, f = x[x["src"] == "espn"], x[x["src"] != "espn"]
+    p = e.merge(f, on=["core", "home_score", "away_score"], suffixes=("", "_b"))
+    p = p[(p["d"] - p["d_b"]).abs().dt.days <= 1]
+    c = {k: p[k].map(team_core) for k in ("team_name", "team_name_b", "home_team_name", "home_team_name_b", "away_team_name", "away_team_name_b")}
+    ends = (c["home_team_name"] == c["home_team_name_b"]).astype(int) + (c["away_team_name"] == c["away_team_name_b"]).astype(int)
+    return p.assign(times_iguais=ends, clube_igual=c["team_name"] == c["team_name_b"], dias=(p["d"] - p["d_b"]).dt.days)
+
+
+def twice_md(g: pd.DataFrame) -> str:
+    from src.data_lake.ids import team_core
+    from src.scout.evaluation import canonical_league
+
+    p = twice_table(g)
+    L = ["", f"### A mesma atuação lida em duas fontes e contada 2× ({len(p)} pares prováveis em {len(g)} atuações)", "",
+         "| times do jogo com o mesmo núcleo | diferença de dias | clube do atleta igual | pares |", "|---|---|---|---|"]
+    for (n, d, c), x in p.groupby(["times_iguais", "dias", "clube_igual"]):
+        L.append(f"| {n} de 2 | {d} | {'sim' if c else 'não'} | {len(x)} |")
+    top = p.groupby(["team_name", "team_name_b"]).size().sort_values(ascending=False).head(15)
+    L += ["", "Clubes: " + " · ".join(f"{a} | {b} | {n}" for (a, b), n in top.items())]
+    own = g["home_team_name"].where(g["side"] == "h", g["away_team_name"]).where(g["side"] != "", g["team_name"]) if "side" in g else g["team_name"]
+    k = pd.DataFrame({"core": g["core"], "comp": g["comp"], "liga": g["comp"].map(canonical_league), "season": g["season"], "time": g["team_name"],
+                      "clube": own.map(team_core), "min": g["minutes"]})
+    t = k.groupby(["core", "comp", "season", "clube"]).agg(nomes=("time", "nunique"), min=("min", "sum"))
+    u = k.groupby(["core", "liga", "season", "clube"]).agg(nomes=("time", "nunique"), comps=("comp", "nunique"), min=("min", "sum"))
+    L += ["", f"Temporada partida pela grafia do clube: {int((t['nomes'] > 1).sum())} de {len(t)} (atleta × competição × temporada × clube), "
+              f"{int(t.loc[t['nomes'] > 1, 'min'].sum())} minutos. Pela grafia da competição: {int((u['comps'] > 1).sum())} de {len(u)}, "
+              f"{int(u.loc[u['comps'] > 1, 'min'].sum())} minutos."]
+    m = k.drop_duplicates(["core", "season", "liga", "comp"]).merge(k.drop_duplicates(["core", "season", "liga", "comp"]), on=["core", "season", "liga"])
+    m = m[m["comp_x"] < m["comp_y"]].groupby(["comp_x", "comp_y"]).size().sort_values(ascending=False).head(12)
+    L += ["", "Competições com duas grafias: " + (" · ".join(f"{a} = {b} ({n})" for (a, b), n in m.items()) or "nenhuma")]
+    s = k.drop_duplicates(["core", "comp", "clube", "season"])[["comp", "season"]].value_counts()
+    L += ["", "Temporadas por competição (as 6 com mais atletas): " + " · ".join(
+        f"{c}: " + ", ".join(f"{y} ({n})" for y, n in s[c].items()) for c in k["comp"].value_counts().index[:6])]
+    return "\n".join(L)
 
 
 def side_md(t: pd.DataFrame, w: pd.DataFrame) -> str:
