@@ -1037,12 +1037,15 @@ def attach_espn_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
     er = er.drop_duplicates(["_k", "birth"], keep="last")
     er = er[~er["_k"].duplicated(keep=False)].set_index("_k")
     k = _roster_key(hist, er.index)
+    has_birth = hist["nascimento_fm"].map(_safe_str).ne("")
     for src_col, dst in (("birth", "nascimento_fm"), ("citizenship", "nacionalidade_fm")):
         miss = hist[dst].isna() | hist[dst].astype(str).str.strip().isin(["", "None", "nan"])
         if miss.any():
             val = k[miss].map(er[src_col])
             val = val.where(val.astype(str).str.strip().ne("") & val.notna(), None)
             hist.loc[miss, dst] = val.values
+    now = hist["nascimento_fm"].map(_safe_str).ne("")
+    hist["nascimento_fm_fonte"] = np.where(has_birth, "FotMob", np.where(now, "ESPN", None))
     # rodada 28r: quem só entrou do banco tem "SUB" em todas as escalações e ficava SEM posição — fora do Scout
     # (na base de teste, 128 de 499 atletas: Alan Patrick, Arthur Cabral, Carlos Vinícius…). A posição do elenco
     # da ESPN (G/D/M/F: só o setor) entra quando os jogos não dão nenhuma.
@@ -1081,7 +1084,9 @@ _CITY_QUALIFIER = {"st", "saint", "sankt", "san", "petersburg", "peterburg", "mo
                    "sl", "sad", "ca", "cr", "se", "gd", "cp", "if", "bk", "ff", "aik", "hjk", "kaa", "krc", "rsc",
                    "us", "uc", "ssd", "asd", "acr", "spal", "calcio", "club", "de", "futbol", "foot", "ball",
                    # rodada 28n: "Deportivo Toluca" (cadastro) = "Toluca" (jogos) — o Helinho aparecia duas vezes
-                   "deportivo"}
+                   "deportivo",
+                   # rodada 34: o nome por extenso dos nórdicos ("Västerås Sportklubb FK" = "Västerås SK")
+                   "sportklubb", "sportklub", "boldklub"}
 
 
 def _club_qkey(core: str) -> str:
@@ -1129,18 +1134,20 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
         h["core_nome"] = h["core"]
     h["core_nome"] = h["core_nome"].fillna(h["core"]).astype(str)
     cand_by_name: Dict[str, List[Dict[str, Any]]] = {}
-    for rec in h[[c for c in ("core", "core_nome", "ultimo_time", "clube_fm", "posicao_observada", "posicao_fm",
+    also_called: Dict[str, List[Dict[str, Any]]] = {}               # rodada 34: as outras grafias dos jogos (apelido: vale menos que o nome)
+    for rec in h[[c for c in ("core", "core_nome", "ultimo_time", "clube_fm", "posicao_observada", "posicao_fm", "nascimento_fm_fonte",
                               "nascimento_fm", "nacionalidade_fm", "minutos_12m", "times_hist", "grafias") if c in h]].to_dict("records"):
-        for name in dict.fromkeys((rec["core_nome"], *_safe_str(rec.get("grafias")).split("|"))):    # rodada 34: qualquer das grafias dos jogos
-            if name:
-                cand_by_name.setdefault(name, []).append(rec)
+        cand_by_name.setdefault(rec["core_nome"], []).append(rec)
+        rec["_names"] = [player_core(rec["core_nome"]), *(x for x in _safe_str(rec.get("grafias")).split("|") if x and x != rec["core_nome"])]
+        for name in rec["_names"][1:]:
+            also_called.setdefault(name, []).append(rec)
     # rodada 27: o nome muda entre as fontes ("Kaiki" × "Kaiki Bruno", "Gleison Bremer" × "Bremer", "Khéphren
     # Thuram-Ulien" × "Khéphren Thuram"). Índice por palavra do nome para achar esses casos — só valem com o CLUBE
     # conferindo (e sem nascimento/posição em conflito).
     tok_index: Dict[str, List[Dict[str, Any]]] = {}
     for recs in cand_by_name.values():
         for rec in recs:
-            for w in set(player_core(rec["core_nome"]).split()):
+            for w in {w for name in rec["_names"] for w in name.split()}:
                 if len(w) >= 4:
                     tok_index.setdefault(w, []).append(rec)
     tm_dup = p["_core"].duplicated(keep=False)
@@ -1156,11 +1163,16 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
         def fuzzy_cands():
             mine = set(core.split())
             pool = {id(r): r for w in mine if len(w) >= 4 for r in tok_index.get(w, [])}.values()
-            return [r for r in pool if player_core(r["core_nome"]) != core and
-                    (mine < set(player_core(r["core_nome"]).split()) or set(player_core(r["core_nome"]).split()) < mine)]
+            return [r for r in pool if r["_names"][0] != core and any(mine < set(n.split()) or set(n.split()) < mine for n in r["_names"])]
 
         cands = cand_by_name.get(core)
         fuzzy = False
+        aliases = also_called.get(core)
+        if aliases and len(aliases) <= 40:                          # outra grafia: só com o clube conferindo, e quando o nome exato não tem prova
+            exact = _market_options(cands or [], False, club_c, fam, b0, nat_c)
+            if not exact or max(s for s, _ in exact) < 2:
+                found = _market_options(aliases, True, club_c, fam, b0, nat_c)
+                cands, fuzzy = (aliases, True) if found else (cands, False)
         if not cands:
             cands, fuzzy = fuzzy_cands(), True
             if not cands or len(cands) > 40:
@@ -1191,7 +1203,7 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
                     tie = len(options) > 1 and options[1][0] == best[0]
         if needs_confirmation and (best[0] < 2 or tie):
             continue                                        # homônimo sem confirmação: fica separado
-        scored.append((best[0], i, best[1]))
+        scored.append((best[0] + (0 if fuzzy else .25), i, best[1]))    # rodada 34: no empate, o nome exato
     taken: set = set()
     for score, i, key in sorted(scored, key=lambda t: -t[0]):
         if key in taken:
@@ -1208,20 +1220,24 @@ def _market_options(cands, fuzzy, club_c, fam, b0, nat_c):
         for c in cands:
             score = 0.0
             b1 = pd.to_datetime(c.get("nascimento_fm"), errors="coerce")
+            clash = False
             if pd.notna(b0) and pd.notna(b1):
-                if abs((b0 - b1).days) > 400:
+                clash = abs((b0 - b1).days) > 400
+                # rodada 34: a ESPN publica a mesma data para homônimos; só a dela não separa o nome exato no mesmo clube
+                if clash and (fuzzy or _safe_str(c.get("nascimento_fm_fonte")) != "ESPN"):
                     continue                                    # outra pessoa
-                score += 3
+                score += 0 if clash else 3
             cf = _fam_of(c.get("posicao_fm")) or _fam_of(c.get("posicao_observada"))
             if cf and cf != fam:
                 continue                                        # goleiro × linha
             clubs = {team_core(_safe_str(c.get(k))) for k in ("ultimo_time", "clube_fm") if _safe_str(c.get(k))}
             past = {x for x in str(c.get("times_hist") or "").split("|") if x}
-            same_club = bool(club_c) and any(_club_like(club_c, x) for x in clubs | past)
-            if fuzzy and not same_club:
+            today = bool(club_c) and any(_club_like(club_c, x) for x in clubs)
+            same_club = today or bool(club_c) and any(_club_like(club_c, x) for x in past)
+            if (fuzzy or clash) and not same_club:
                 continue                                        # nome diferente só junta com o clube conferindo
             if same_club:
-                score += 2
+                score += 2.5 if today else 2                    # rodada 34: o clube de hoje vale mais que um clube antigo
             n1 = _country_core(c.get("nacionalidade_fm")) if _safe_str(c.get("nacionalidade_fm")) else ""
             if nat_c and n1:
                 if nat_c == n1 or n1 in nat_c or nat_c in n1:

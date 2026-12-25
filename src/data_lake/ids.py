@@ -51,6 +51,7 @@ ALIASES: Dict[str, str] = {
     "atletico-pr": "athletico paranaense", "atletico paranaense": "athletico paranaense", "vasco": "vasco da gama",
     "cr vasco da gama": "vasco da gama", "rb bragantino": "bragantino", "red bull bragantino": "bragantino",
     "sport recife": "sport", "sport club do recife": "sport", "america-mg": "america mineiro", "america mg": "america mineiro",
+    "mirasol": "mirassol",                                           # rodada 34: o cadastro do Transfermarkt escreve com um S só
     "sao paulo fc": "sao paulo", "se palmeiras": "palmeiras", "sc corinthians paulista": "corinthians",
     "cr flamengo": "flamengo", "botafogo-rj": "botafogo", "botafogo rj": "botafogo", "gremio fbpa": "gremio",
     "sc internacional": "internacional", "ec bahia": "bahia", "ec vitoria": "vitoria", "fortaleza ec": "fortaleza",
