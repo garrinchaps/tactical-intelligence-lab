@@ -199,7 +199,9 @@ def xray(roster: pd.DataFrame, universe: Optional[pd.DataFrame] = None, all_note
             for row in imp.sort_values("_q", ascending=False, na_position="last").head(2).to_dict("records"):
                 improvised.append({"nome": row.get("nome"), "papel": row.get("papel"),
                                    "qualidade": _n(row.get("qualidade")), "papel_no_elenco": "improvisado"})
-        groups.append(classify(key, label, players, improvised, ref_q, key_dims, n_starters=st_map.get(key, 1)))
+        grp = classify(key, label, players, improvised, ref_q, key_dims, n_starters=st_map.get(key, 1))
+        grp["excesso"] = surplus(players, st_map.get(key, 1))
+        groups.append(grp)
     order = {"A": 0, "B": 1, "C": 2, "D": 3}
     groups.sort(key=lambda x: (order[x["situacao"]], -(x["urgencia"] or 0)))
     return {"clube": club, "grupos": groups, "referencia": None if ref_q is None else round(ref_q, 1),
@@ -380,4 +382,27 @@ def formation_plan(formation: str) -> Optional[Dict[str, Any]]:
             starters[key] = starters.get(key, 0) + 1
             used |= set(next(g[2] for g in GROUPS if g[0] == key))
     return {"formacao": formation, "usadas": used, "titulares": starters}
+
+
+SURPLUS_AGE = 25             # abaixo disto, sobra de elenco ainda é desenvolvimento
+SURPLUS_MINUTES = 900        # joga pouco no último ano
+
+
+def surplus(players: List[Dict[str, Any]], n_starters: int = 1) -> List[Dict[str, Any]]:
+    """Rodada 34 — detector de redundância: quem sobra na posição além dos titulares + 2 reservas, não é jovem em
+    desenvolvimento, tem 25+ anos e jogou menos de 900 min no último ano. É sugestão de liberar/emprestar, com o
+    motivo; idade ou minutos desconhecidos = não entra (nunca chuta)."""
+    staying = [p for p in players if p.get("fica")]
+    depth = n_starters + 2
+    if len(staying) <= depth:
+        return []
+    out = []
+    for p in staying[depth:]:                              # já vêm ordenados por qualidade (melhor primeiro)
+        age, mins = p.get("idade"), p.get("minutos_12m")
+        if p.get("jovem") or age is None or mins is None or age < SURPLUS_AGE or mins >= SURPLUS_MINUTES:
+            continue
+        out.append({"nome": p.get("nome"), "idade": age, "minutos_12m": mins, "qualidade": p.get("qualidade"),
+                    "motivo": f"{len(staying)} opções para {n_starters} vaga(s); {age:.0f} anos e {mins:.0f} min no "
+                              "último ano — pode ser liberado ou emprestado"})
+    return out
 
