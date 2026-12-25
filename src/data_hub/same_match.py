@@ -1,17 +1,23 @@
 """A mesma partida publicada por duas fontes, reconhecida pelos ATLETAS em comum — não pela grafia dos clubes (rodada 34).
 
+`groups` liga os registros, `club_names` e `season_names` dão um nome só ao clube e à temporada, e `one_source` deixa uma fonte por
+partida. Usado nas notas dos Rankings (`scout.evaluation`), no histórico do Scout (`scout.engine`) e no xG do clube.
+
 A FotMob escreve "Ajax" e a ESPN "Ajax Amsterdam": pelo nome, um jogo virava dois e cada atleta jogava duas vezes (64.511 atuações na
 base real, sondagem 51719040798). Dois jogos diferentes no mesmo dia não têm os mesmos atletas nos dois times: essa é a prova."""
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 
+from src.data_hub.match_sides import closeness
+
 BOTH, ONE = 5, 6                 # atletas em comum que provam o jogo: somados os dois times; ou de um time só (a outra lista ilegível)
 OVERLAP, OVERLAP_ONE = .5, .6    # parte do menor elenco: metade dispensa o placar igual; com um time só, 60% E o placar igual
+RIVAL = 1                        # com um time só, o nome do rival não pode ser outro (`closeness`: 1 = metade das palavras)
 COMMON = 12                      # nome em mais atuações que isso no mesmo dia ("Gabriel") não prova nada
 RULES = ("os dois times, metade do elenco", "os dois times, mesmo placar", "um time só, 60% dele e mesmo placar",
          "um dia de diferença, metade do elenco e mesmo placar")
@@ -42,7 +48,7 @@ def links(d: pd.DataFrame, codes=None, refused: Optional[int] = None) -> pd.Data
     """Os pares de registros da mesma partida real: mi, mj (posição da partida em ordem de id), i, j (o time em comum), n (atletas dos
     dois times em comum) e `regra` (`RULES`). `d` como em `groups`. `refused` (auditoria): traz também, com regra −1, os pares recusados
     com essa quantidade de atletas em comum."""
-    match, ids, node, owner, _ = codes or _codes(d)
+    match, ids, node, owner, other = codes or _codes(d)
     code, days = pd.factorize(d["day"].fillna("").astype(str).str[:10])                  # sem data: não liga a nada
     t = pd.to_datetime(pd.Series(days), errors="coerce").sub(pd.Timestamp("1850-01-01")).dt.days.to_numpy(dtype=float)[code]
     core = d["core"].fillna("").astype(str)
@@ -64,16 +70,23 @@ def links(d: pd.DataFrame, codes=None, refused: Optional[int] = None) -> pd.Data
     mi, mj, i, j, n1, n2 = (top[c].to_numpy() for c in ("mi", "mj", "i", "j", "n", "n2"))
     score, near = (s[mi] == s[mj]).all(axis=1), top["dias"].to_numpy() == 0              # placar desconhecido não é placar igual
     both, half = (n2 >= 2) & (n1 + n2 >= BOTH), n1 + n2 >= OVERLAP * np.minimum(whole[mi], whole[mj])
-    one = (n1 >= ONE) & (n1 >= OVERLAP_ONE * np.minimum(size[i], size[j])) & score
-    rule = np.select([near & both & half, near & both & score, near & one, ~near & both & half & score], [0, 1, 2, 3], -1)
+    one = near & (n1 >= ONE) & (n1 >= OVERLAP_ONE * np.minimum(size[i], size[j])) & score & ~(both & (half | score))
+    if "name" in d and one.any():                                                        # torneio curto: o time joga 2× no dia, contra outro
+        name = d["name"].fillna("").astype(str).groupby(node).first()
+        for x in np.flatnonzero(one):
+            a, b = other[i[x]], other[j[x]]
+            one[x] = a < 0 or b < 0 or closeness(name[a], name[b]) >= RIVAL
+    rule = np.select([near & both & half, near & both & score, one, ~near & both & half & score], [0, 1, 2, 3], -1)
     keep = (rule >= 0) | (False if refused is None else n1 + n2 >= refused)
     return pd.DataFrame({"mi": mi, "mj": mj, "i": i, "j": j, "n": (n1 + n2).astype("int64"), "regra": rule})[keep].reset_index(drop=True)
 
 
 def groups(d: pd.DataFrame) -> Tuple[pd.Series, pd.Series]:
     """`d`: uma linha por atuação, com match_id, team (o time dentro da partida), core (nome normalizado do atleta), day, home_score e
-    away_score. Devolve (jogo, time) de cada linha: jogo = o menor match_id da partida real; time = o mesmo número para o mesmo time
-    dessa partida em todas as fontes. A prova de que é a mesma partida está em `links`."""
+    away_score; e `name`, o nome do time (sem ele não se distinguem dois jogos curtos do mesmo time no mesmo dia).
+
+    Devolve (jogo, time) de cada linha: jogo = o menor match_id da partida real; time = o mesmo número para o mesmo time dessa partida em
+    todas as fontes. A prova de que é a mesma partida está em `links`."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
@@ -92,3 +105,118 @@ def groups(d: pd.DataFrame) -> Tuple[pd.Series, pd.Series]:
     lead = pd.Series(np.arange(len(ids))).groupby(whole).transform("min").to_numpy()
     game = np.where(bad, np.arange(len(ids)), lead)
     return pd.Series(ids[game[match]], index=d.index), pd.Series(squad[node], index=d.index)
+
+
+def twins(d: pd.DataFrame) -> pd.Series:
+    """As linhas das partidas publicadas em mais de um registro (`game` vem de `groups`)."""
+    return d.groupby("game")["match_id"].transform("nunique").gt(1)
+
+
+def one_source(d: pd.DataFrame, measured: pd.Series, fill: Sequence[str]) -> pd.DataFrame:
+    """Cada partida real com UMA fonte: a que MEDE mais números naquele jogo (`measured`: quantos, por match_id; contar números escritos
+    premiava quem escreve os zeros). Das outras vêm só as colunas de `fill` que faltarem e o atleta que ela não lista.
+
+    Antes a escolha era atleta por atleta, pelo nome do clube: nomes diferentes contavam o jogo 2× e, com nomes iguais, um jogo ficava
+    em duas partidas (a % dos minutos do time caía pela metade). `d`: match_id, game, squad (de `groups`), core, player_name, minutes e as
+    colunas de `fill`, com índice único. O `match_id` continua sendo o da fonte da linha; o índice das linhas que ficam também."""
+    twin = twins(d)
+    if not twin.any():
+        return d
+    x = d[twin]
+    rank = x.groupby("match_id").agg(game=("game", "first"), n=("core", "size"))
+    rank = rank.assign(mede=measured.reindex(rank.index).fillna(0)).reset_index()
+    rank = rank.sort_values(["game", "mede", "n", "match_id"], ascending=[True, False, False, True], kind="stable")
+    main = rank.drop_duplicates("game")["match_id"]
+    order = x["match_id"].map(pd.Series(range(len(rank)), index=rank["match_id"]))
+    x = x.assign(_o=order).sort_values(["_o", "minutes", "player_name"], ascending=[True, False, True], kind="stable")
+    x = x.drop_duplicates(["match_id", "squad", "core"])
+    is_main = x["match_id"].isin(set(main))
+    a, b = x[is_main].copy(), x[~is_main]
+    donor = b.drop_duplicates(["squad", "core"]).set_index(["squad", "core"])
+    key = pd.MultiIndex.from_frame(a[["squad", "core"]])
+    for c in fill:
+        got = pd.Series(donor[c].reindex(key).to_numpy(), index=a.index)
+        gap = a[c].isna() if pd.api.types.is_numeric_dtype(a[c]) else a[c].isna() | a[c].astype(str).str.strip().eq("")
+        a[c] = a[c].where(~(gap & got.notna()), got)
+    alone = b[~pd.MultiIndex.from_frame(b[["squad", "core"]]).isin(key)].drop_duplicates(["squad", "core"])
+    extra = _not_listed(alone, a[~key.isin(donor.index)])
+    return pd.concat([d[~twin], a.drop(columns="_o"), extra.drop(columns="_o")]).sort_index()
+
+
+def _not_listed(alone: pd.DataFrame, mine: pd.DataFrame) -> pd.DataFrame:
+    """Dos atletas que só a outra fonte lista (`alone`), os que faltam mesmo na principal. Se a principal também tem nomes sem par
+    (`mine`), são as mesmas pessoas com outra grafia: saem tantos quantos, primeiro os de nome parecido, depois os de minutos iguais."""
+    spare = mine.groupby("squad").size().reindex(alone["squad"]).fillna(0).to_numpy()
+    n = alone.groupby("squad")["core"].transform("size").to_numpy()
+    keep = alone[spare == 0]
+    some = alone[(spare > 0) & (n > spare)]
+    if some.empty:
+        return keep.copy()
+    from src.scout.engine import name_match
+
+    out = [keep]
+    theirs = dict(tuple(mine.groupby("squad")))
+    for squad, x in some.groupby("squad"):
+        for m in theirs[squad].sort_values("core", kind="stable").itertuples():
+            like = [not name_match(m.player_name, p) for p in x["player_name"]]
+            x = x.assign(_l=like, _d=(x["minutes"] - m.minutes).abs()).sort_values(["_l", "_d", "core"], kind="stable").iloc[1:]
+        out.append(x.drop(columns=["_l", "_d"]))
+    return pd.concat(out).copy()
+
+
+def club_names(d: pd.DataFrame) -> pd.Series:
+    """Um nome só por clube: o mais usado. Une o que duas fontes escreveram no MESMO jogo (em 2 jogos ou mais e em 80% dos jogos em
+    comum daquele nome) e, dentro da competição, as grafias do mesmo núcleo ("Santos" × "Santos FC")."""
+    from src.data_lake.ids import team_core
+
+    u = d[["match_id", "game", "squad", "comp", "team_name"]].drop_duplicates(["match_id", "squad", "team_name"])
+    freq = u["team_name"].value_counts()
+    better = lambda a, b: (-freq.get(a, 0), a) < (-freq.get(b, 0), b)
+    to: Dict[str, str] = {}
+    pairs: Dict[tuple, int] = {}
+    total: Dict[str, int] = {}
+    linked = u[u.groupby("squad")["match_id"].transform("nunique").gt(1)]
+    for names in linked.groupby("squad")["team_name"].unique():
+        for x in names:
+            total[x] = total.get(x, 0) + 1
+            for y in names:
+                if x != y:
+                    pairs[(x, y)] = pairs.get((x, y), 0) + 1
+    for (x, y), n in sorted(pairs.items(), key=lambda i: (-i[1], i[0])):
+        if n >= 2 and n >= .8 * total[x] and better(y, x):
+            to.setdefault(x, y)
+
+    def last(name: str) -> str:
+        seen = {name}
+        while to.get(name) and to[name] not in seen:
+            name = to[name]
+            seen.add(name)
+        return name
+
+    name = d["team_name"].map({n: last(n) for n in freq.index}).fillna(d["team_name"])
+    k = pd.DataFrame({"comp": u["comp"], "name": name[u.index]}).groupby(["comp", "name"], as_index=False).size()
+    k["core"] = k["name"].map(team_core)
+    k = k[k["core"].ne("")].sort_values(["comp", "core", "size", "name"], ascending=[True, True, False, True], kind="stable")
+    k["best"] = k.groupby(["comp", "core"])["name"].transform("first")
+    k = k[k["best"] != k["name"]].set_index(["comp", "name"])["best"]
+    if k.empty:
+        return name
+    return pd.Series(k.reindex(pd.MultiIndex.from_arrays([d["comp"], name])).to_numpy(), index=d.index).fillna(name)
+
+
+def season_names(d: pd.DataFrame) -> pd.Series:
+    """Um rótulo só por temporada: a ESPN chama 2026/27 de "2026" e a FotMob de "2026-2027" (`comp_names.harmonize_seasons`)."""
+    from src.data_hub.comp_names import comp_key, harmonize_seasons
+
+    u = d[["comp", "season", "day"]].drop_duplicates().reset_index(drop=True)
+    u["key"] = harmonize_seasons(u, "comp", "season", "day")
+    u["ck"] = u["comp"].map(comp_key)
+    n = u.merge(d.groupby(["comp", "season", "day"], as_index=False).size(), on=["comp", "season", "day"])
+    n = n[n["key"].str.contains("/").eq(n["season"].astype(str).str.contains("[/-]"))]       # "2026" não serve de rótulo para 2026/27
+    n = n.groupby(["ck", "key", "season"], as_index=False)["size"].sum()
+    n = n.sort_values(["size", "season"], ascending=[False, True], kind="stable").drop_duplicates(["ck", "key"])
+    label = n.set_index(["ck", "key"])["season"]
+    u["label"] = label.reindex(pd.MultiIndex.from_frame(u[["ck", "key"]])).to_numpy()
+    u["label"] = u["label"].where(u["label"].notna(), u["key"])
+    return pd.Series(u.set_index(["comp", "season", "day"])["label"].reindex(pd.MultiIndex.from_frame(d[["comp", "season", "day"]])).to_numpy(),
+                     index=d.index)

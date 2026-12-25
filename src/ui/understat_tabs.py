@@ -125,7 +125,7 @@ def _real_match(db, df: pd.DataFrame) -> pd.Series:
     game = df.drop_duplicates("mid").set_index("mid")
     lu["core"], lu["day"] = lu["player_name"].map(lambda n: player_core(str(n or ""))), lu["match_id"].map(game["data"]).astype(str).str[:10]
     lu["home_score"], lu["away_score"] = lu["match_id"].map(game["gm"]), lu["match_id"].map(game["gv"])
-    real = dict(zip(lu["match_id"], groups(lu)[0]))
+    real = dict(zip(lu["match_id"], groups(lu.assign(name=lu["team"]))[0]))
     return df["mid"].map(lambda m: real.get(m, m))
 
 

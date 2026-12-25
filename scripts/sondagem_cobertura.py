@@ -168,7 +168,7 @@ def linked_md(a: pd.DataFrame, g: pd.DataFrame) -> str:
 
     raw = a["home_team_name"].where(a["side"].eq("h"), a["away_team_name"]).where(a["side"].ne(""), a["team_name"])
     team = a["side"].where(a["side"].ne(""), "=" + a["team_name"].astype(str))
-    d = a[["match_id", "core", "day", "home_score", "away_score"]].assign(team=team)
+    d = a[["match_id", "core", "day", "home_score", "away_score"]].assign(team=team, name=raw)
     ids = pd.Series(sorted(a["match_id"].unique()))
     info = a.drop_duplicates("match_id").set_index("match_id")[["src", "comp", "season", "day", "home_team_name", "away_team_name", "home_score", "away_score"]]
     e = SM.links(d, refused=3)

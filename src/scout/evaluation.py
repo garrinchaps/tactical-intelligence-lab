@@ -178,7 +178,7 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
         if g.empty:
             return g
         g = _attach_sides(conn, g, window, span)
-    from src.data_hub.same_match import groups
+    from src.data_hub import same_match as SM
     from src.data_lake.ids import player_core, team_core
     from src.squad.planner import national_team_key
     from src.squad.positions import exact_roles
@@ -198,11 +198,13 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
     # clube e o rótulo da temporada são decididos antes, com as duas à vista
     g = g.reset_index(drop=True)
     team = g["side"].where(g["side"].ne(""), "=" + g["team_name"].astype(str))
-    g["game"], g["squad"] = groups(g[["match_id", "core", "day", "home_score", "away_score"]].assign(team=team))
-    g["team_name"], g["season"] = _club_names(g), _season_names(g)
+    g["game"], g["squad"] = SM.groups(g[["match_id", "core", "day", "home_score", "away_score"]].assign(team=team, name=g["team_name"]))
+    g["team_name"], g["season"] = SM.club_names(g), SM.season_names(g)
     if audit is not None:
         audit["antes"] = g
-    g = _one_source(g)
+    x = g[SM.twins(g)]
+    measured = x[[*METRICS, "rating"]].notna().groupby(x["match_id"]).any().sum(axis=1)
+    g = SM.one_source(g, measured, ("rating", "team_poss", "starter", "role")).reset_index(drop=True)
     # o que sobrar (jogo com poucos atletas em comum): mesmo atleta, dia e clube → a linha com mais números
     g["_n"] = g[list(METRICS)].notna().sum(axis=1)
     # rodada 27p: a chave inclui o TIME — homônimos de clubes diferentes no mesmo dia não somem mais
@@ -219,114 +221,6 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
     g["starter"] = pd.to_numeric(g["starter"], errors="coerce")
     g["starter"] = g["starter"].fillna((g["minutes"] >= 60).astype(float))   # sem escalação: 60+ min ≈ titular
     return g.reset_index(drop=True)
-
-
-def _one_source(g: pd.DataFrame) -> pd.DataFrame:
-    """Rodada 34 — cada partida real com UMA fonte: a que MEDE mais números naquele jogo (contar números escritos premiava quem escreve
-    os zeros). Das outras fontes vêm só a nota, a escalação e a posse que faltarem e o atleta que ela não lista.
-
-    Antes a escolha era atleta por atleta, pelo nome do clube: nomes diferentes contavam o jogo 2× e, com nomes iguais, um jogo ficava
-    em duas partidas (a % dos minutos do time caía pela metade). `game` é a partida real; `match_id` continua sendo a da fonte da linha."""
-    twin = g.groupby("game")["match_id"].transform("nunique").gt(1)
-    if not twin.any():
-        return g
-    x = g[twin]
-    has = x[[*METRICS, "rating"]].notna().groupby(x["match_id"]).any().sum(axis=1).rename("mede")
-    rank = x.groupby("match_id").agg(game=("game", "first"), n=("core", "size")).join(has).reset_index()
-    rank = rank.sort_values(["game", "mede", "n", "match_id"], ascending=[True, False, False, True], kind="stable")
-    main = rank.drop_duplicates("game")["match_id"]
-    order = x["match_id"].map(pd.Series(range(len(rank)), index=rank["match_id"]))
-    x = x.assign(_o=order).sort_values(["_o", "minutes", "player_name"], ascending=[True, False, True], kind="stable")
-    x = x.drop_duplicates(["match_id", "squad", "core"])
-    is_main = x["match_id"].isin(set(main))
-    a, b = x[is_main].copy(), x[~is_main]
-    donor = b.drop_duplicates(["squad", "core"]).set_index(["squad", "core"])
-    key = pd.MultiIndex.from_frame(a[["squad", "core"]])
-    for c in ("rating", "team_poss", "starter"):
-        a[c] = a[c].fillna(pd.Series(donor[c].reindex(key).to_numpy(), index=a.index))
-    a["role"] = a["role"].where(a["role"].ne(""), pd.Series(donor["role"].reindex(key).to_numpy(), index=a.index).fillna(""))
-    alone = b[~pd.MultiIndex.from_frame(b[["squad", "core"]]).isin(key)].drop_duplicates(["squad", "core"])
-    extra = _not_listed(alone, a[~key.isin(donor.index)])
-    return pd.concat([g[~twin], a.drop(columns="_o"), extra.drop(columns="_o")]).sort_index().reset_index(drop=True)
-
-
-def _not_listed(alone: pd.DataFrame, mine: pd.DataFrame) -> pd.DataFrame:
-    """Dos atletas que só a outra fonte lista (`alone`), os que faltam mesmo na principal. Se a principal também tem nomes sem par
-    (`mine`), são as mesmas pessoas com outra grafia: saem tantos quantos, primeiro os de nome parecido, depois os de minutos iguais."""
-    spare = mine.groupby("squad").size().reindex(alone["squad"]).fillna(0).to_numpy()
-    n = alone.groupby("squad")["core"].transform("size").to_numpy()
-    keep = alone[spare == 0]
-    some = alone[(spare > 0) & (n > spare)]
-    if some.empty:
-        return keep.copy()
-    from src.scout.engine import name_match
-
-    out = [keep]
-    theirs = dict(tuple(mine.groupby("squad")))
-    for squad, x in some.groupby("squad"):
-        for m in theirs[squad].sort_values("core", kind="stable").itertuples():
-            like = [not name_match(m.player_name, p) for p in x["player_name"]]
-            x = x.assign(_l=like, _d=(x["minutes"] - m.minutes).abs()).sort_values(["_l", "_d", "core"], kind="stable").iloc[1:]
-        out.append(x.drop(columns=["_l", "_d"]))
-    return pd.concat(out).copy()
-
-
-def _club_names(g: pd.DataFrame) -> pd.Series:
-    """Um nome só por clube: o mais usado. Une o que duas fontes escreveram no MESMO jogo (em 2 jogos ou mais e em 80% dos jogos em
-    comum daquele nome) e, dentro da competição, as grafias do mesmo núcleo ("Santos" × "Santos FC")."""
-    from src.data_lake.ids import team_core
-
-    u = g[["match_id", "game", "squad", "comp", "team_name"]].drop_duplicates(["match_id", "squad", "team_name"])
-    freq = u["team_name"].value_counts()
-    better = lambda a, b: (-freq.get(a, 0), a) < (-freq.get(b, 0), b)
-    to: Dict[str, str] = {}
-    pairs: Dict[tuple, int] = {}
-    total: Dict[str, int] = {}
-    linked = u[u.groupby("squad")["match_id"].transform("nunique").gt(1)]
-    for names in linked.groupby("squad")["team_name"].unique():
-        for x in names:
-            total[x] = total.get(x, 0) + 1
-            for y in names:
-                if x != y:
-                    pairs[(x, y)] = pairs.get((x, y), 0) + 1
-    for (x, y), n in sorted(pairs.items(), key=lambda i: (-i[1], i[0])):
-        if n >= 2 and n >= .8 * total[x] and better(y, x):
-            to.setdefault(x, y)
-
-    def last(name: str) -> str:
-        seen = {name}
-        while to.get(name) and to[name] not in seen:
-            name = to[name]
-            seen.add(name)
-        return name
-
-    name = g["team_name"].map({n: last(n) for n in freq.index}).fillna(g["team_name"])
-    k = pd.DataFrame({"comp": u["comp"], "name": name[u.index]}).groupby(["comp", "name"], as_index=False).size()
-    k["core"] = k["name"].map(team_core)
-    k = k[k["core"].ne("")].sort_values(["comp", "core", "size", "name"], ascending=[True, True, False, True], kind="stable")
-    k["best"] = k.groupby(["comp", "core"])["name"].transform("first")
-    k = k[k["best"] != k["name"]].set_index(["comp", "name"])["best"]
-    if k.empty:
-        return name
-    return pd.Series(k.reindex(pd.MultiIndex.from_arrays([g["comp"], name])).to_numpy(), index=g.index).fillna(name)
-
-
-def _season_names(g: pd.DataFrame) -> pd.Series:
-    """Um rótulo só por temporada: a ESPN chama 2026/27 de "2026" e a FotMob de "2026-2027" (`comp_names.harmonize_seasons`)."""
-    from src.data_hub.comp_names import comp_key, harmonize_seasons
-
-    u = g[["comp", "season", "day"]].drop_duplicates().reset_index(drop=True)
-    u["key"] = harmonize_seasons(u, "comp", "season", "day")
-    u["ck"] = u["comp"].map(comp_key)
-    n = u.merge(g.groupby(["comp", "season", "day"], as_index=False).size(), on=["comp", "season", "day"])
-    n = n[n["key"].str.contains("/").eq(n["season"].astype(str).str.contains("[/-]"))]       # "2026" não serve de rótulo para 2026/27
-    n = n.groupby(["ck", "key", "season"], as_index=False)["size"].sum()
-    n = n.sort_values(["size", "season"], ascending=[False, True], kind="stable").drop_duplicates(["ck", "key"])
-    label = n.set_index(["ck", "key"])["season"]
-    u["label"] = label.reindex(pd.MultiIndex.from_frame(u[["ck", "key"]])).to_numpy()
-    u["label"] = u["label"].where(u["label"].notna(), u["key"])
-    return pd.Series(u.set_index(["comp", "season", "day"])["label"].reindex(pd.MultiIndex.from_frame(g[["comp", "season", "day"]])).to_numpy(),
-                     index=g.index)
 
 
 def _attach_sides(conn, g: pd.DataFrame, window: str, span: List[str]) -> pd.DataFrame:

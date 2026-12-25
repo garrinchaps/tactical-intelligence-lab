@@ -184,6 +184,25 @@ def test_o_que_prova_que_e_a_mesma_partida(name):
         assert squad[d["team"] == "a"].iloc[0] == squad[d["team"] == "X"].iloc[0] != squad[d["team"] == "b"].iloc[0] == squad[d["team"] == "Y"].iloc[0]
 
 
+@pytest.mark.parametrize("rival, junta", [("Atlético Goianiense", False), ("Bahia", False), ("Atletico-MG", True), ("Atlético", True), (None, True)])
+def test_torneio_no_mesmo_dia_o_rival_decide(rival, junta):
+    """Pré-temporada: o mesmo time joga duas vezes no dia e empata as duas. Quando os atletas do rival não batem, é o nome dele que
+    separa os dois jogos; sem nenhum rival escrito (a fonte lista um time só), o elenco, o dia e o placar bastam."""
+    from src.data_hub import same_match as SM
+
+    a = [dict(r, name={"a": "Cruzeiro", "b": "Atlético Mineiro"}[r["team"]]) for r in _rows(10, "2026-01-15", (0, 0), a=A, b=B)]
+    b = [dict(r, name={"X": "Cruzeiro", "Y": rival}[r["team"]]) for r in _rows(20, "2026-01-15", (0, 0), X=A, **({"Y": OTHER} if rival else {}))]
+    game, _ = SM.groups(pd.DataFrame(a + b))
+    assert game.nunique() == (1 if junta else 2)
+
+
+def test_nas_notas_o_torneio_do_mesmo_dia_conta_dois_jogos(tmp_path):
+    ms = [match(1, "fotmob", "AZ", "PSV", score=(0, 0)), match(2, "fotmob", "AZ", "Ajax", score=(0, 0), ax=squad("Amsterdam"))]
+    db = base(tmp_path, ms)
+    g = EV.player_games(db, since="2026-01-01")
+    assert g["game"].nunique() == 2 and len(g[g["team_name"] != "AZ"]) == 22
+
+
 def test_tres_registros_do_mesmo_jogo_viram_um():
     from src.data_hub import same_match as SM
 
