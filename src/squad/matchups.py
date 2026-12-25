@@ -85,9 +85,10 @@ def _totals_sql(where: str, of: str, by: str, having: str = "") -> str:
     """Total de cada número por jogador e os minutos em que ele foi MEDIDO (`<número>_m`). A regra é a de `scout.measured`: se a fonte escreveu o número
     para alguém do grupo (linha ou gol) naquela partida, ausente é zero; senão é lacuna. `where` escolhe as atuações, `of` as que entram na soma."""
     names = list(KEYS.values())
+    read = ", ".join("json_extract(p.stats_json, '$.\"" + k + "\"') AS " + v for k, v in KEYS.items())      # fora da f-string: o Python 3.11 não aceita `\` lá
     return f"""WITH a AS MATERIALIZED (
                 SELECT p.match_id, p.player_name, p.team_name, p.minutes AS mins,
-                       {", ".join(f"json_extract(p.stats_json, '$.\"{k}\"') AS {v}" for k, v in KEYS.items())}
+                       {read}
                 FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
                 WHERE COALESCE(p.minutes, 0) > 0 AND {where}),
               g AS (SELECT match_id, drb_past IS NOT NULL AS linha, {", ".join(f"COUNT({v}) AS {v}" for v in names)} FROM a GROUP BY 1, 2)
