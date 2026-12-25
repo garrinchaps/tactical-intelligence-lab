@@ -23,7 +23,14 @@ orig2 = E.match_market_to_history
 def spy2(p, hist, *a, **k):
     r = orig2(p, hist, *a, **k); keep["p"] = p.assign(_lig=r); return r
 E.match_market_to_history = spy2
-db = DataHubDB(); u = S.build_universe(db)["universe"]; h = keep["h"]
+import tempfile
+from pathlib import Path
+from src.scout import evaluation as EV
+tmp = Path(tempfile.mkdtemp())
+for k, v in list(vars(EV).items()):
+    if isinstance(v, Path) and "processed" in str(v): setattr(EV, k, tmp / v.name)
+db = DataHubDB(); EV.save(EV.build(db)); print("Rankings montados agora:", sorted(x.name for x in tmp.iterdir()))
+u = S.build_universe(db)["universe"]; h = keep["h"]
 print("## Liga e casos")
 txt = lambda c, d=None: (u if d is None else d)[c].map(E._safe_str) if c in (u if d is None else d) else pd.Series("", index=(u if d is None else d).index)
 m = pd.to_numeric(u["minutos_12m"], errors="coerce").fillna(0); li, cl, q = txt("clube_liga"), txt("clube"), pd.to_numeric(u["qualidade"], errors="coerce")
