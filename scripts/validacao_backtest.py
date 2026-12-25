@@ -9,6 +9,7 @@ relatório completo fica em data/processed/validacao.json do runner (não é env
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
@@ -38,7 +39,22 @@ def main() -> int:
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         args += ["--resumo-md", summary]
-    return V.main(args)
+    code = V.main(args)
+    print("::group::números agregados com intervalos (JSON, sem nomes)")
+    print(json.dumps(aggregated(json.loads(V.OUT_PATH.read_text(encoding="utf-8"))), ensure_ascii=False))
+    print("::endgroup::")
+    return code
+
+
+def aggregated(rep: dict) -> dict:
+    """Só as partes sem atleta nenhum: contextos, controles e contagens (os casos com nome ficam fora)."""
+    drop = ("maiores_erros", "discordancias")
+    con = {k: {a: b for a, b in (rep.get(k) or {}).items() if a not in drop} for k in ("contratacoes",
+                                                                                      "contratacoes_pelos_jogos")}
+    for c in con.values():
+        if c.get("sensibilidade_do_corte"):
+            c["sensibilidade_do_corte"] = {a: b for a, b in c["sensibilidade_do_corte"].items() if a not in drop}
+    return {"base": rep.get("base"), "contextos": rep.get("contextos"), "por_funcao": rep.get("por_funcao"), **con}
 
 
 if __name__ == "__main__":

@@ -235,3 +235,19 @@ def test_cadastro_do_futuro_nao_muda_o_passado(base, mode):
         out.append(D[D["data"] == T_DATE].sort_values("core")[prior].reset_index(drop=True))
     assert len(out[0]) == 3 and out[0]["valor"].notna().all() and out[0]["titular_valor"].notna().any()
     pd.testing.assert_frame_equal(*out)
+
+
+def test_json_do_registro_publico_nao_tem_nome_de_atleta(base):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from scripts.validacao_backtest import aggregated
+    import json
+
+    db, trf = base
+    rep = B.run(db, [CUT], B.config(), n_boot=20, transfers=trf, valuations=pd.DataFrame(), names=_names(),
+                use_lake=False, exact_dates=-1)
+    out = json.dumps(aggregated(json.loads(json.dumps(rep, default=str))), ensure_ascii=False)
+    assert "Atleta" in json.dumps(rep, default=str, ensure_ascii=False)          # o completo tem casos com nome
+    assert "Atleta" not in out and "regua_menos_simples" in out and "contextos" in out
