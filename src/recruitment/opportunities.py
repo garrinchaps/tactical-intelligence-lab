@@ -434,9 +434,10 @@ def explain(universe: pd.DataFrame, name: str, group: Dict[str, Any], club: str,
     if price_max is not None and not free and (val is None or val > price_max):
         return no("preco", ("valor de mercado desconhecido" if val is None else f"valor de mercado € {val / 1e6:.1f} mi")
                   + f" × limite pedido € {price_max / 1e6:.1f} mi")
-    mins = _n(row.get("minutos_12m")) or 0
-    if realista and mins < 450:
-        return no("amostra", f"só {mins:.0f} min no último ano — amostra pequena para um pedido realista")
+    mins = _n(row.get("minutos_12m"))
+    if realista and (mins or 0) < 450:
+        return no("amostra", ("minutos do último ano desconhecidos" if mins is None else f"só {mins:.0f} min no último ano")
+                  + " — amostra pequena para um pedido realista")
     keep = universe.index[universe["clube"].map(lambda c: team_core(str(c)) in own)] if "clube" in universe \
         else universe.index[:0]
     sub = universe.loc[[hit] + [i for i in keep if i != hit]]

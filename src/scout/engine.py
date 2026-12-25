@@ -1121,6 +1121,55 @@ def _club_like(a: str, b: str) -> bool:
     return len(ta & tb) / len(ta | tb) >= .66
 
 
+def active_loans(db) -> pd.DataFrame:
+    """Empréstimos em andamento que a FotMob publicou: atleta, clube onde joga e clube dono. Sem a tabela = nenhum conhecido (não é "nenhum")."""
+    cols = ["name", "clube", "dono"]
+    from src.data_hub.sources.fotmob import FotmobProvider as F
+
+    with db.connect() as conn:
+        have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if not {"fotmob_loans", F.TEAMS_TABLE} <= have:
+            return pd.DataFrame(columns=cols)
+        rows = conn.execute(f"""SELECT l.name, l.direction, l.other_club, t.name FROM fotmob_loans l
+            JOIN (SELECT team_id, MIN(name) AS name FROM {F.TEAMS_TABLE} GROUP BY team_id) t ON t.team_id = l.team_id
+            WHERE COALESCE(l.other_club, '') <> '' AND (COALESCE(l.to_date, '') = '' OR l.to_date >= date('now'))""").fetchall()
+    return pd.DataFrame([(n, t, o) if d == "in" else (n, o, t) for n, d, o, t in rows], columns=cols)
+
+
+def own_contract(u: pd.DataFrame, loans: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+    """Rodada 34 — `fim_contrato` só quando descreve o vínculo de HOJE. A data é do clube do cadastro (`clube_tm`); quem trocou de clube, ou seguiu
+    jogando depois de ela vencer, assinou outro contrato, que nenhuma fonte aberta publica: lacuna, nunca "agente livre". A data antiga fica em
+    `contrato_anterior` e o porquê em `contrato_obs`. Emprestado conhecido (`active_loans`): vale o contrato com o dono, em `clube_proprietario`."""
+    if u is None or u.empty or "fim_contrato" not in u or "contrato_obs" in u:
+        return u
+    out = u.copy()
+    text = lambda c: out[c].map(_safe_str) if c in out else pd.Series("", index=out.index)
+    end = pd.to_datetime(out["fim_contrato"], errors="coerce")
+    club, old = text("clube"), text("clube_tm")
+    seen = _boolean_mask(out["clube_observado"]) if "clube_observado" in out else pd.Series(False, index=out.index)
+    look = end.notna() & seen & club.ne("") & old.ne("")
+    pairs = pd.Series(list(zip(club.where(look, ""), old.where(look, ""))), index=out.index)
+    other = {q: bool(q[0]) and not _club_like(team_core(q[0]), team_core(q[1])) for q in set(pairs)}
+    moved = pairs.map(other).astype(bool)
+    owner = {}
+    for n, c, d in loans[["name", "clube", "dono"]].itertuples(index=False) if loans is not None and len(loans) else ():
+        owner[(player_core(_safe_str(n)), team_core(_safe_str(c)))] = _safe_str(d)
+    core = out["_core"].astype(str) if "_core" in out else out["nome"].map(lambda x: player_core(_safe_str(x)))
+    owns = pd.Series([owner.get((n, team_core(c)), "") if owner and c else "" for n, c in zip(core, club)], index=out.index)
+    lent = moved & pd.Series([bool(d) and _club_like(team_core(d), team_core(c)) for d, c in zip(owns, old)], index=out.index)
+    last = pd.to_datetime(out["ultimo_jogo"], errors="coerce") if "ultimo_jogo" in out else pd.Series(pd.NaT, index=out.index)
+    stale = end.notna() & last.notna() & (last > end) & ~moved
+    gone = (moved & ~lent) | stale
+    out["contrato_anterior"] = end.where(gone)
+    out["fim_contrato"] = end.mask(gone)
+    out["clube_proprietario"] = owns
+    out["contrato_obs"] = np.select(
+        [lent, moved, stale],
+        ["emprestado: o contrato é com o " + owns, "a data do cadastro é do contrato com o " + old + "; a do clube atual não é conhecida",
+         "o contrato do cadastro venceu e ele seguiu jogando: renovou, sem a data nova"], "")
+    return out
+
+
 def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
     """Rodada 24 — cadastro (Transfermarkt) × pessoas do histórico. Nunca só pelo nome:
     nascimento diferente (> 13 meses) ou goleiro × jogador de linha = pessoas diferentes; clube igual, nascimento igual
@@ -2502,12 +2551,12 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
     elif months_left is not None and months_left <= 12:
         fee = market * .48
         price_basis = "estimativa com contrato entrando no último ano"
-    elif (_num(candidate.get("minutos_12m")) or 0) < 600:
+    elif (played := _num(candidate.get("minutos_12m"))) is not None and played < 600:      # rodada 34: minutos desconhecidos não são poucos
         fee = market * .72
         price_basis = "estimativa de desconto por baixa utilização recente"
     else:
         fee = market * 1.18
-        price_basis = "estimativa de taxa acima da referência de mercado"
+        price_basis = "estimativa de taxa acima da referência de mercado" + ("" if played is not None else " (minutos desconhecidos)")
     if proxy and fee is not None:
         ratio = fee / max(proxy, 1.0)
         finance = float(np.clip(100 - max(0, ratio - .18) * 72, 8, 96))

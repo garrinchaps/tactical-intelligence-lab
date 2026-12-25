@@ -100,6 +100,7 @@ def build_universe(db) -> Dict[str, Any]:
     except Exception:
         pass
     universe = add_traits(finalize_overall(universe))   # rodada 20: overall 0–100 calibrado com craques de referência
+    universe = E.own_contract(universe, E.active_loans(db))   # rodada 34: a data do contrato é do clube do cadastro
     universe = with_attributes(universe)                # rodada 23: atributos 1–20 estilo FM (medidos)
     stamp = pd.to_datetime(players.get("ingestao_utc"), errors="coerce").max() if "ingestao_utc" in players else None
     out = {"universe": universe, "clubs": clubs, "status": "carregado", "identidade": IDENTITY_VERSION,
@@ -288,10 +289,10 @@ def load() -> Optional[Dict[str, Any]]:
             try:
                 u = data.get("universe")
                 if isinstance(u, pd.DataFrame):
-                    from src.scout.engine import canonical_clubs, merge_club_aliases, merge_verified_player_duplicates
+                    from src.scout.engine import canonical_clubs, merge_club_aliases, merge_verified_player_duplicates, own_contract
 
                     u = merge_club_aliases(canonical_clubs(_today_cores(u)))
-                    data["universe"] = merge_verified_player_duplicates(u)   # a junção entre fontes fica para a nova
+                    data["universe"] = own_contract(merge_verified_player_duplicates(u))   # a junção entre fontes fica para a nova
             except Exception:
                 pass
         return data
@@ -344,6 +345,9 @@ def load() -> Optional[Dict[str, Any]]:
                 if col in u:
                     m = {x: canonical_league(x) for x in u[col].dropna().unique()}
                     u[col] = u[col].map(lambda x, m=m: m.get(x, x))
+            from src.scout.engine import own_contract
+
+            data["universe"] = own_contract(u)         # rodada 34: fotografia feita antes da regra (sem a lista de empréstimos)
     except Exception:
         pass
     return data

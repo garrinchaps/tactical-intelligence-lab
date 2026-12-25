@@ -224,7 +224,7 @@ def contract_status(row: Dict[str, Any], all_notes: List[Dict[str, Any]], club: 
                     "texto": PLAYER_KINDS[t] + f" ({n['status_rotulo']})"}
     if months is None:
         return {"situacao": "sem_informacao", "meses": None, "fonte": None, "status": None,
-                "texto": "contrato sem data na base"}
+                "texto": str(row.get("contrato_obs") or "") or "contrato sem data na base"}
     lab = STATUS["cadastro"][0]
     if months <= 0:
         return {"situacao": "incerto", "meses": months, "fonte": "Transfermarkt (cadastro)", "status": lab,

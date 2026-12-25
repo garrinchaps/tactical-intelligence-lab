@@ -13,6 +13,12 @@ from src.ui.components import comparison_table, empty_state, hero
 from src.ui.crests import crest_img
 
 
+def _millions(v) -> str:
+    """€ em milhões; sem o número na fonte, lacuna (não € 0)."""
+    n = pd.to_numeric(v, errors="coerce")
+    return "—" if pd.isna(n) or n <= 0 else f"€ {n / 1e6:.1f} mi"
+
+
 def _norm(s: str) -> str:
     from src.data_lake.ids import player_core
 
@@ -528,8 +534,8 @@ def render(_ctx=None) -> None:
             else:
                 x = r.sort_values("ultima_temporada", ascending=False).iloc[0]
                 c = st.columns(5)
-                c[0].metric("Valor atual", f"€ {round((x.get('valor_mercado_eur') or 0) / 1e6, 1)} mi")
-                c[1].metric("Maior valor", f"€ {round((x.get('maior_valor_eur') or 0) / 1e6, 1)} mi")
+                c[0].metric("Valor atual", _millions(x.get("valor_mercado_eur")))
+                c[1].metric("Maior valor", _millions(x.get("maior_valor_eur")))
                 c[2].metric("Posição", f"{x.get('funcao') or x.get('posicao') or '—'}")
                 c[3].metric("Nascimento", str(x.get("nascimento", "—"))[:10])
                 c[4].metric("Contrato até", str(x.get("fim_contrato", "—"))[:10])

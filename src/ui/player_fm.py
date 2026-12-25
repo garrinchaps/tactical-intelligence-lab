@@ -47,6 +47,15 @@ def _date(v: Any) -> str:
     return "n/d" if pd.isna(d) else d.strftime("%d/%m/%Y")
 
 
+def key_line(row: Dict[str, Any]) -> str:
+    """Valor, contrato, minutos e nota média; o que não se sabe aparece como lacuna, nunca como zero."""
+    import html
+
+    mins, note = _num(row.get("minutos_12m")), html.escape(_txt(row.get("contrato_obs")) or "")
+    return (f'Valor {_money(row.get("valor_mercado_eur"))} · contrato até {_date(row.get("fim_contrato"))}{f" ({note})" if note else ""} · minutos no ano '
+            f'{"sem dado" if mins is None else int(mins)} · nota média {row.get("rating_12m") if _num(row.get("rating_12m")) else "—"}')
+
+
 def header(row: Dict[str, Any]) -> None:
     from src.scout import attributes as AT
     from src.scout import snapshot as S
@@ -78,9 +87,7 @@ def header(row: Dict[str, Any]) -> None:
     with c1:
         fm.panel("Informação-chave", fm.CYAN)
         st.markdown(f'<div class="fm-stars"><div class="lb">{" · ".join(b for b in bits if b)}</div>'
-                    f'<div class="tx">Valor {_money(row.get("valor_mercado_eur"))} · contrato até '
-                    f'{_date(row.get("fim_contrato"))} · minutos no ano {int(_num(row.get("minutos_12m")) or 0)}'
-                    f' · nota média {row.get("rating_12m") if _num(row.get("rating_12m")) else "—"}</div></div>',
+                    f'<div class="tx">{key_line(row)}</div></div>',
                     unsafe_allow_html=True)
     with c2:
         fm.stars_line("Capacidade atual", AT.stars(ovr, ref), AT.level_label(ovr, ref, liga or "liga"),
