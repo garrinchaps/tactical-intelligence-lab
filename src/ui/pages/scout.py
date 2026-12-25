@@ -725,11 +725,12 @@ def _fill_from_club_games(r, universe, team):
     if cs is None or cs.empty:
         return r
     by_core = cs.set_index("_core")
-    core = r["_core"].copy()
+    core = r["_core"].map(E.written_names(cs)).fillna(r["_core"])          # rodada 34: o elenco pode usar a outra grafia do atleta
     miss = ~core.isin(by_core.index)
     if miss.any():
         canon = canonical_names(r.loc[miss, "nome"].astype(str).tolist(), cs["nome_jogos"].astype(str).tolist())
-        core.loc[miss] = [player_core(canon.get(n, n)) for n in r.loc[miss, "nome"].astype(str)]
+        named = dict(zip(cs["nome_jogos"], cs["_core"]))
+        core.loc[miss] = [named.get(canon.get(n, n), player_core(canon.get(n, n))) for n in r.loc[miss, "nome"].astype(str)]
     hit = core.isin(by_core.index)
     if not hit.any():
         return r

@@ -1,14 +1,14 @@
 """A mesma partida publicada por duas fontes, reconhecida pelos ATLETAS em comum — não pela grafia dos clubes (rodada 34).
 
-`groups` liga os registros, `club_names` e `season_names` dão um nome só ao clube e à temporada, e `one_source` deixa uma fonte por
-partida. Usado nas notas dos Rankings (`scout.evaluation`), no histórico do Scout (`scout.engine`) e no xG do clube.
+`groups` liga os registros, `club_names`, `season_names` e `athlete_names` dão um nome só ao clube, à temporada e ao atleta, e
+`one_source` deixa uma fonte por partida. Usado nas notas dos Rankings (`scout.evaluation`), no histórico do Scout (`scout.engine`) e no xG do clube.
 
 A FotMob escreve "Ajax" e a ESPN "Ajax Amsterdam": pelo nome, um jogo virava dois e cada atleta jogava duas vezes (64.511 atuações na
 base real, sondagem 51719040798). Dois jogos diferentes no mesmo dia não têm os mesmos atletas nos dois times: essa é a prova."""
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Collection, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import pandas as pd
@@ -19,6 +19,9 @@ BOTH, ONE = 5, 6                 # atletas em comum que provam o jogo: somados o
 OVERLAP, OVERLAP_ONE = .5, .6    # parte do menor elenco: metade dispensa o placar igual; com um time só, 60% E o placar igual
 RIVAL = 1                        # com um time só, o nome do rival não pode ser outro (`closeness`: 1 = metade das palavras)
 COMMON = 12                      # nome em mais atuações que isso no mesmo dia ("Gabriel") não prova nada
+GAP = 3                          # minutos: a mesma atuação em duas fontes difere no máximo por isso
+SHARE = .8                       # atleta com dois nomes: parte dos jogos sem par que os dois dividem
+PROOF = 3                        # …e quantos jogos com os mesmos minutos, quando os nomes não se parecem
 RULES = ("os dois times, metade do elenco", "os dois times, mesmo placar", "um time só, 60% dele e mesmo placar",
          "um dia de diferença, metade do elenco e mesmo placar")
 
@@ -202,6 +205,90 @@ def club_names(d: pd.DataFrame) -> pd.Series:
     if k.empty:
         return name
     return pd.Series(k.reindex(pd.MultiIndex.from_arrays([d["comp"], name])).to_numpy(), index=d.index).fillna(name)
+
+
+def _alike(a: str, b: str) -> bool:
+    """Os dois nomes podem ser da mesma pessoa? Escritos de outro jeito (`engine.name_match`) ou um dentro do outro ("Kaiki" × "Kaiki Bruno")."""
+    from src.scout.engine import name_match
+
+    x, y = set(a.split()), set(b.split())
+    return ((x < y or y < x) and any(len(w) >= 4 for w in x & y)) or name_match(a, b)
+
+
+def _pairs(d: pd.DataFrame, node: np.ndarray, core: np.ndarray) -> Tuple[pd.DataFrame, pd.Series]:
+    """Os pares de nomes que ocupam a mesma vaga, um em cada fonte: a, b (nós), n (jogos), eq (jogos com os mesmos minutos) e a parte dos
+    jogos sem par (`share`). E em quantos jogos de duas fontes cada nome aparece."""
+    x = pd.DataFrame({"m": d["match_id"].to_numpy(), "s": d["squad"].to_numpy(), "k": node, "c": core,
+                      "min": pd.to_numeric(d["minutes"], errors="coerce").to_numpy()})[core >= 0]
+    x = x[x.groupby("s")["m"].transform("nunique").gt(1)].drop_duplicates(["m", "s", "k"])
+    a = x[x.groupby(["s", "c"])["m"].transform("nunique") < x.groupby("s")["m"].transform("nunique")]      # a outra fonte não o lista
+    p = a.merge(a, on="s", suffixes=("", "_b"))
+    p = p[(p["m"] < p["m_b"]) & (p["c"] != p["c_b"])]
+    p = pd.DataFrame({"a": np.minimum(p["k"], p["k_b"]), "b": np.maximum(p["k"], p["k_b"]), "s": p["s"], "eq": (p["min"] - p["min_b"]).abs() <= GAP})
+    p = p.groupby(["a", "b", "s"], as_index=False)["eq"].max().groupby(["a", "b"], as_index=False).agg(n=("eq", "size"), eq=("eq", "sum"))
+    alone, listed = a.groupby("k")["s"].nunique(), x.groupby("k")["s"].nunique()
+    p["share"] = p["n"] / np.minimum(p["a"].map(alone), p["b"].map(alone))
+    return p[p["eq"] >= 1].reset_index(drop=True), listed
+
+
+def athlete_names(d: pd.DataFrame, known: Collection[str] = frozenset()) -> pd.Series:
+    """Um nome só por atleta em cada clube. A ESPN escreve "Andy Robertson" e a FotMob "Andrew Robertson"; como a fonte que fica
+    (`one_source`) varia de jogo para jogo, ele virava duas pessoas com parte dos jogos cada uma (execução 51782125280: 2.083 → 429 minutos).
+
+    A prova são os jogos: os dois nomes ocupam a mesma vaga, um em cada fonte, com os mesmos minutos. Com nomes parecidos basta um jogo;
+    sem isso ("Hulk" × "Givanildo Vieira"), `PROOF` jogos, em `SHARE` de todos os que os dois disputaram, e nenhum outro candidato à altura.
+    Nunca se juntam dois nomes da mesma lista, nem dois ids diferentes da FotMob; na dúvida, ficam separados. O nome que fica é o do
+    cadastro (`known`: núcleos sem homônimo), depois o que tem id da FotMob, depois o mais usado.
+
+    `d`: match_id, squad (de `groups`), team_name (de `club_names`), core, minutes e, quando houver, _fid. Devolve o núcleo de cada linha."""
+    core, cores = pd.factorize(d["core"].where(d["core"].fillna("").astype(str).ne("")), sort=True)
+    team = pd.factorize(d["team_name"].fillna("").astype(str), sort=True)[0].astype("int64")
+    node = np.where(core >= 0, team * (len(cores) + 1) + core, -1)
+    p, listed = _pairs(d, node, core)
+    name = pd.Series(core, index=node).groupby(level=0).first().map(lambda c: cores[c] if c >= 0 else "")
+    fid = pd.to_numeric(d["_fid"], errors="coerce").to_numpy() if "_fid" in d else np.full(len(d), np.nan)
+    has = (core >= 0) & ~np.isnan(fid)
+    ids: Dict[int, Set[float]] = pd.Series(fid[has], index=node[has]).groupby(level=0).agg(set).to_dict()
+    same = pd.DataFrame({"t": team[has], "f": fid[has], "k": node[has]}).drop_duplicates().sort_values(["t", "f", "k"])
+    same = same[same["k"].map(lambda k: len(ids[k])).eq(1) & same.duplicated(["t", "f"], keep=False)]       # o mesmo id com duas grafias
+    first = same.groupby(["t", "f"])["k"].transform("first")
+    renamed = [(int(a), int(b)) for a, b in zip(first, same["k"]) if a != b]
+    pick = sorted({int(k) for k in pd.concat([p["a"], p["b"]])} | {k for e in renamed for k in e})
+    rows = d["match_id"][np.isin(node, pick)]
+    seen: Dict[int, set] = rows.groupby(node[np.isin(node, pick)]).agg(set).to_dict()
+    clash = lambda x, y: bool(seen[x] & seen[y]) or bool(ids.get(x) and ids.get(y) and not ids[x] & ids[y])
+    group: Dict[int, List[int]] = {}
+
+    def join(x: int, y: int) -> None:
+        gx, gy = group.get(x, [x]), group.get(y, [y])
+        if gx is not gy and not any(clash(i, j) for i in gx for j in gy):
+            whole = [*gx, *gy]
+            group.update({k: whole for k in whole})
+
+    for x, y in renamed:
+        join(x, y)
+    p = p[np.array([not clash(a, b) for a, b in zip(p["a"], p["b"])], dtype=bool)]
+    like = np.array([_alike(name[a], name[b]) for a, b in zip(p["a"], p["b"])], dtype=bool)
+    for alike in (True, False):
+        e = p[like == alike]
+        e = e.assign(w=e["eq"]) if alike else e.assign(w=e["eq"] / np.maximum(e["a"].map(listed), e["b"].map(listed)))
+        if not alike:
+            e = e[~e["a"].isin(group.keys()) & ~e["b"].isin(group.keys())]
+        near: Dict[int, List[Tuple[float, int]]] = {}
+        for a, b, w in zip(e["a"], e["b"], e["w"]):
+            near.setdefault(a, []).append((w, b))
+            near.setdefault(b, []).append((w, a))
+        good = e[e["share"] >= SHARE] if alike else e[(e["eq"] >= PROOF) & (e["w"] >= SHARE)]
+        order = good.assign(x=good["a"].map(name), y=good["b"].map(name)).sort_values(["w", "x", "y", "a"], ascending=[False, True, True, True], kind="stable")
+        for a, b, w in zip(order["a"], order["b"], order["w"]):
+            limit = .2 * w if alike else w - .2                                          # outro candidato à altura: não se escolhe no chute
+            if not any(v > limit and k != j and (not alike or clash(k, j)) for i, j in ((a, b), (b, a)) for v, k in near[i]):
+                join(a, b)
+    if not group:
+        return d["core"]
+    used = pd.Series(node).value_counts()
+    best = {k: min((name[i] not in known, i not in ids, -int(used[i]), name[i]) for i in g)[-1] for k, g in group.items()}
+    return pd.Series(node, index=d.index).map(best).fillna(d["core"])
 
 
 def season_names(d: pd.DataFrame) -> pd.Series:

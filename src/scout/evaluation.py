@@ -182,7 +182,8 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
     cols = ", ".join(f"json_extract(p.stats_json, '$.\"{k}\"') AS {short}" for short, (k, _, _) in METRICS.items())
     q = f"""SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, {cols},
                    m.match_date, m.competition_name AS comp, m.season_name AS season, m.home_team_name, m.away_team_name,
-                   m.home_score, m.away_score, l.starter, l.lpos, l.lteam, l.n AS _names, COALESCE(m.data_source, '') AS src
+                   m.home_score, m.away_score, l.starter, l.lpos, l.lteam, l.n AS _names, COALESCE(m.data_source, '') AS src,
+                   json_extract(p.stats_json, '$."fotmob_id"') AS _fid
             FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
             LEFT JOIN (SELECT match_id, player_name, COUNT(*) AS n, MAX(is_starter) AS starter, MAX(position) AS lpos,
                               MAX(team_name) AS lteam
@@ -218,8 +219,10 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
     team = g["side"].where(g["side"].ne(""), "=" + g["team_name"].astype(str))
     g["game"], g["squad"] = SM.groups(g[["match_id", "core", "day", "home_score", "away_score"]].assign(team=team, name=g["team_name"]))
     g["team_name"], g["season"] = SM.club_names(g), SM.season_names(g)
+    written = g["core"]
+    g["core"] = SM.athlete_names(g, registry_cores())                                        # cada fonte escreve o atleta de um jeito
     if audit is not None:
-        audit["antes"] = g
+        audit["antes"] = g.assign(written=written)
     x = g[SM.twins(g)]
     measured = x[[*METRICS, "rating"]].notna().groupby(x["match_id"]).any().sum(axis=1)
     g = SM.one_source(g, measured, ("rating", "team_poss", "starter", "role")).reset_index(drop=True)
@@ -228,7 +231,7 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
     # rodada 27p: a chave inclui o TIME — homônimos de clubes diferentes no mesmo dia não somem mais
     g["_tc"] = g["team_name"].map(team_core)
     g = g.sort_values(["_n", "minutes", "match_id", "player_name"], ascending=[False, False, True, True], kind="stable")
-    g = g.drop_duplicates(["core", "day", "_tc"]).drop(columns=["_n", "_tc", "squad"])
+    g = g.drop_duplicates(["core", "day", "_tc"]).drop(columns=["_n", "_tc", "squad", "_fid"])
     # rodada 34: o lado vem de `match_sides`; time que não dá para situar fica sem adversário (antes virava visitante)
     home, known = g["side"].eq("h"), g["side"].ne("")
     g["home"] = home.astype("boolean").where(known)
@@ -729,6 +732,18 @@ def validate(games: pd.DataFrame, ev: pd.DataFrame) -> Dict[str, Any]:
 
 
 # ------------------------------------------------------------------ montagem, idades/valores, cache
+def registry_cores() -> frozenset:
+    """Os nomes do cadastro do Transfermarkt sem homônimo: a grafia que idade, valor e transferências usam (`same_match.athlete_names`)."""
+    try:
+        from src.data_lake.ids import player_core
+        from src.squad import data as D
+
+        names = D.table("tm_jogadores", ["nome"])["nome"].astype(str).map(player_core)
+    except Exception:
+        return frozenset()
+    return frozenset(names[~names.duplicated(keep=False)]) - {""}
+
+
 def _ages_values() -> tuple:
     try:
         from src.data_lake.ids import player_core

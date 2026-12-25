@@ -554,8 +554,8 @@ def quality_map() -> Dict[str, Dict[str, float]]:
             values = aliases if isinstance(aliases, (list, tuple, set)) else str(aliases).split("|")
             for alias in values:
                 a = player_core(str(alias))
-                if a and a.casefold() not in {"nan", "none"}:
-                    k = f"{a}|{cmap.get(str(clubs.loc[i]), team_core(str(clubs.loc[i])))}"
+                k = f"{a}|{cmap.get(str(clubs.loc[i]), team_core(str(clubs.loc[i])))}"
+                if a and a.casefold() not in {"nan", "none"} and k not in out["a"]:                      # quem se chama assim vem antes
                     out["q"][k], out["p"][k] = qv.loc[i], pv.loc[i]
     # rodada 27: nome ÚNICO no universo (sem homônimo) também vale sem o clube — o Rankings mostra o clube da
     # competição (Salah no Liverpool) e o Scout o clube atual; antes a qualidade ficava vazia

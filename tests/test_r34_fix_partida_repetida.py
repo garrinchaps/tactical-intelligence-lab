@@ -263,6 +263,7 @@ def test_a_sondagem_mostra_a_prova_de_cada_uniao_e_o_que_se_perdeu(tmp_path, mon
     assert "(7 registros de partida → 5 partidas reais)" in text
     assert "| os dois times, metade do elenco | 1 |" in text and "| um dia de diferença, metade do elenco e mesmo placar | 1 |" in text
     assert "Recusadas com 3 ou mais atletas em comum: 1." in text
-    assert "leonel alkmaar = leonel alkmaar souza (2)" in text or "leonel alkmaar souza = leonel alkmaar (2)" in text
+    assert "Atletas com duas grafias que viraram um nome: 1 pares de nomes, 3 atuações renomeadas. Nomes parecidos: 1" in text
+    assert "leonel alkmaar souza = leonel alkmaar (AZ" in text and "Continuam com dois nomes parecidos (mesmo time e jogo): 0 pares" in text
     assert "PSV Eindhoven → PSV" in text or "PSV → PSV Eindhoven" in text
     assert "PSV" in text.split("As trocas MENOS parecidas: ")[1].splitlines()[0]

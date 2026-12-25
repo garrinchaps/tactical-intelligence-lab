@@ -497,10 +497,12 @@ def _one_match_once(raw: pd.DataFrame):
     Rankings). Antes era pelo nome do clube: com nomes diferentes o atleta virava duas pessoas, e com nomes iguais ficava a linha com
     mais números escritos (a da ESPN) e a nota da FotMob sumia.
 
-    Devolve as linhas que ficam, com o nome do clube e o rótulo da temporada mais usados e `_side` (o lado do jogo), e todas as grafias
-    de cada clube. Sem `stats_json`, a fonte da partida é a que dá nota a mais atletas."""
+    Devolve as linhas que ficam, com o nome do clube e o rótulo da temporada mais usados, um nome por atleta em `_core` (as outras grafias
+    dele em `_grafias`) e `_side` (o lado do jogo), e todas as grafias de cada clube. Sem `stats_json`, a fonte da partida é a que dá nota
+    a mais atletas."""
     from src.data_hub import same_match as SM
     from src.data_hub.match_sides import match_sides
+    from src.scout.evaluation import registry_cores
 
     raw = raw.sort_values(["match_id", "team_name", "player_name"], kind="stable").reset_index(drop=True)        # a consulta não tem ordem
     raw["_side"] = match_sides(raw["match_id"], raw["team_name"], raw["home_team_name"], raw["away_team_name"])
@@ -514,6 +516,14 @@ def _one_match_once(raw: pd.DataFrame):
     d["team_name"], d["season"] = SM.club_names(d), SM.season_names(d).where(raw["season_name"].notna())
     pairs = pd.DataFrame({"name": d["team_name"], "raw": raw["team_name"]}).dropna().drop_duplicates()
     spellings = pairs.groupby("name")["raw"].agg(sorted).to_dict()
+    own, d["core"] = d["core"], SM.athlete_names(d, registry_cores())                       # cada fonte escreve o atleta de um jeito
+    pick = _national(d["team_name"]) & d["_fid"].isna() & d["core"].eq(own)                 # na seleção, a grafia que ele tem no clube
+    new = pd.DataFrame({"own": own, "core": d["core"]})[own.ne(d["core"])].drop_duplicates()
+    new = new[~new["own"].duplicated(keep=False) & ~new["own"].isin(d.loc[d["_fid"].notna(), "core"])].set_index("own")["core"]
+    d["core"] = d["core"].where(~pick, own.map(new).fillna(d["core"]))
+    other = pd.DataFrame({"team_name": d["team_name"], "core": d["core"], "own": own})[own.ne(d["core"])].drop_duplicates()
+    other = other.groupby(["team_name", "core"])["own"].agg(lambda c: "|".join(sorted(c)))
+    d["_grafias"] = other.reindex(pd.MultiIndex.from_frame(d[["team_name", "core"]])).fillna("").to_numpy() if len(other) else ""
     twin = SM.twins(d)
     if twin.any() and "stats_json" not in raw:
         d = SM.one_source(d, d["rating"].notna().groupby(d["match_id"]).sum(), ("rating", "position", "_fid"))
@@ -529,7 +539,22 @@ def _one_match_once(raw: pd.DataFrame):
                               for m, have in seen.items()})
         d = SM.one_source(d, measured, ("rating", "position", "_fid"))                      # o id só a FotMob traz
         raw = raw.loc[d.index]
-    return raw.assign(team_name=d["team_name"], season_name=d["season"], rating=d["rating"], position=d["position"], _fid=d["_fid"]), spellings
+    return raw.assign(team_name=d["team_name"], season_name=d["season"], rating=d["rating"], position=d["position"], _fid=d["_fid"],
+                      _core=d["core"], _grafias=d["_grafias"]), spellings
+
+
+def written_names(d: pd.DataFrame, by: Sequence[str] = ()) -> Dict[Any, str]:
+    """{outra grafia (e as colunas `by`): o nome que ficou} de quem as fontes escrevem de mais de um jeito (`_grafias`). Fica de fora a
+    grafia que também é o nome de outro atleta, ou que serve a dois."""
+    x = d[["_core", "_grafias", *by]].drop_duplicates()
+    x = x[x["_grafias"].fillna("").ne("")]
+    x = x.assign(other=x["_grafias"].str.split("|")).explode("other")
+    key = lambda t, c: list(zip(t[c], *(t[b] for b in by))) if by else t[c].tolist()
+    mine, out, twice = set(key(d, "_core")), {}, set()
+    for k, name in zip(key(x, "other"), x["_core"]):
+        if out.setdefault(k, name) != name:
+            twice.add(k)
+    return {k: v for k, v in out.items() if k not in mine and k not in twice}
 
 
 ACTIVE_DAYS = 365          # rodada 24: janela para "atleta ativo" (entra no universo mesmo sem cadastro de mercado)
@@ -688,7 +713,10 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     ).dropna().drop_duplicates().tolist()
     club_map = {name: team_core(name) for name in club_values}
     raw["_club_core"] = raw["team_name"].map(club_map)
+    written = raw["_core"].astype(str) + "|" + raw["_grafias"]
     raw = assign_person_ids(raw)
+    written = pd.DataFrame({"p": raw["_pid"], "c": raw["_core"], "w": written}).drop_duplicates()
+    aliases = {p: "|".join(sorted({x for w in g["w"] for x in w.split("|")} - {"", *g["c"]})) for p, g in written.groupby("p", sort=False)}
 
     # A chave do confronto depende só dos metadados da partida; calculá-la no nível de match_id
     # elimina um apply(axis=1) sobre centenas de milhares de aparições.
@@ -812,6 +840,7 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
 
     ordered = raw.sort_values("match_date", ascending=False, kind="stable")
     latest = ordered.drop_duplicates("_pid", keep="first").set_index("_pid")
+    named = ordered[ordered["player_name"].map(player_map).eq(ordered["_core"])].drop_duplicates("_pid").set_index("_pid")["player_name"]
     recent_games = ordered.groupby("_pid", sort=False, group_keys=False).head(15)
     games_by_core = {
         # rodada 26: sem o stats_json de cada jogo (nenhuma tela usa e deixava a fotografia do Scout gigante)
@@ -832,7 +861,8 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     career_by_core = career.to_dict("index") if not career.empty else {}
     for core, all_data in career_by_core.items():
         recent = recent_by_core.get(core, {})
-        all_data["nome_observado"] = _safe_str(latest.at[core, "player_name"])
+        all_data["nome_observado"] = _safe_str(named.get(core) or latest.at[core, "player_name"])
+        all_data["grafias"] = aliases.get(core, "")
         all_data["posicao_observada"] = _safe_str(positions.get(core, ""))
         all_data["nacionalidade_observada"] = None
         all_data["pid"] = core
@@ -860,7 +890,7 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
         dup = result["core_nome"].duplicated(keep=False)
         result["core"] = result["core_nome"].where(~dup, result["core_nome"] + "#" + result["pid"].astype(str))
         result["homonimo"] = dup
-        result = attach_roster_identity(db, result)
+        result = attach_roster_identity(db, result.assign(_clubes=result["ultimo_time"].map(spellings))).drop(columns=["_clubes"])
     report(f"Histórico agregado: {len(result):,} jogadores")
     return result
 
@@ -871,6 +901,13 @@ def _fotmob_ids(raw: pd.DataFrame) -> pd.Series:
     return pd.to_numeric(text.str.extract(r'"fotmob_id"\s*:\s*"?(\d+)', expand=False), errors="coerce")
 
 
+def _national(teams: pd.Series) -> pd.Series:
+    """O time é uma seleção?"""
+    from src.squad.planner import national_team_key
+
+    return teams.map({t: bool(national_team_key(str(t))) for t in teams.dropna().unique()}).fillna(False).astype(bool)
+
+
 def assign_person_ids(raw: pd.DataFrame) -> pd.DataFrame:
     """Rodada 24 — identidade da PESSOA em cada registro de jogo, nunca só pelo nome.
 
@@ -878,7 +915,9 @@ def assign_person_ids(raw: pd.DataFrame) -> pd.DataFrame:
     2) registro sem id (ESPN, API-Football…) → o id FotMob do MESMO nome no MESMO clube, se houver um só;
     3) sem id e sem casamento pelo clube, mas o nome tem id em outro clube → pessoa separada "nm:<nome>|<clube>"
        (pode ser homônimo; só se junta quando nome, clube e época batem);
-    4) nome que nunca aparece com id → "nm:<nome>" (comportamento antigo das bases sem id)."""
+    4) nome que nunca aparece com id → "nm:<nome>" (comportamento antigo das bases sem id).
+    Rodada 34: o jogo de SELEÇÃO sem id é do atleta com aquele nome quando só existe um id com ele (todo convocado tem um clube); antes
+    virava uma segunda pessoa sem clube, e o atleta passava a ter "homônimo"."""
     r = raw
     if "_fid" not in r:
         r["_fid"] = _fotmob_ids(r)
@@ -893,6 +932,8 @@ def assign_person_ids(raw: pd.DataFrame) -> pd.DataFrame:
         hit = pd.Series([by_club.get(k, np.nan) for k in club_key], index=r.index)
         cores_with_id = set(w["_core"])
         none = ~has
+        alone = w.groupby("_core")["_fid"].agg(["first", "nunique"])
+        hit = hit.fillna(r["_core"].map(alone["first"].where(alone["nunique"] == 1)).where(_national(r["team_name"])))
         ok = none & hit.notna()
         pid[ok] = "fm" + hit[ok].astype("int64").astype(str)
         r.loc[ok, "_fid"] = hit[ok]
@@ -906,6 +947,19 @@ def assign_person_ids(raw: pd.DataFrame) -> pd.DataFrame:
     mode_core = cnt.drop_duplicates("_pid", keep="last").set_index("_pid")["_core"]
     r["_core"] = r["_pid"].map(mode_core)
     return r
+
+
+def _roster_key(hist: pd.DataFrame, keys: pd.Index) -> pd.Series:
+    """"nome|clube" de cada pessoa no elenco publicado (`keys`); se o que ficou não está lá, outra grafia dela (`grafias`) ou do clube
+    (`_clubes`) (rodada 34)."""
+    empty, keys = pd.Series("", index=hist.index), set(keys)
+    key = lambda t: _club_qkey(team_core(_safe_str(t)))
+    name, club = hist.get("core_nome", hist.get("core", empty)).map(_safe_str), hist.get("ultimo_time", empty).map(key)
+    out = []
+    for n, c, g, w in zip(name, club, hist.get("grafias", empty), hist.get("_clubes", empty)):
+        clubs = [c, *map(key, w)] if isinstance(w, list) else [c]
+        out.append(next((f"{x}|{y}" for x in (n, *_safe_str(g).split("|")) for y in clubs if x and f"{x}|{y}" in keys), f"{n}|{c}"))
+    return pd.Series(out, index=hist.index, dtype=object)
 
 
 def attach_roster_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
@@ -951,9 +1005,7 @@ def attach_roster_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
         ro2 = ro2[~ro2["_k"].duplicated(keep=False)].set_index("_k")
         miss = hist["nascimento_fm"].isna()
         if miss.any():
-            nm = hist.get("core_nome", hist.get("core", pd.Series("", index=hist.index))).map(_safe_str)
-            cl = hist.get("ultimo_time", pd.Series("", index=hist.index)).map(lambda t: _club_qkey(team_core(_safe_str(t))))
-            k = (nm + "|" + cl).where(miss)
+            k = _roster_key(hist, ro2.index).where(miss)
             for src_col, dst in cols.items():
                 hist.loc[miss, dst] = k[miss].map(ro2[src_col]).values
     except Exception:                                       # noqa: BLE001
@@ -982,9 +1034,7 @@ def attach_espn_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
         er["team"].map(lambda t: _club_qkey(team_core(_safe_str(t))))
     er = er.drop_duplicates(["_k", "birth"], keep="last")
     er = er[~er["_k"].duplicated(keep=False)].set_index("_k")
-    nm = hist.get("core_nome", hist.get("core", pd.Series("", index=hist.index))).map(_safe_str)
-    cl = hist.get("ultimo_time", pd.Series("", index=hist.index)).map(lambda t: _club_qkey(team_core(_safe_str(t))))
-    k = nm + "|" + cl
+    k = _roster_key(hist, er.index)
     for src_col, dst in (("birth", "nascimento_fm"), ("citizenship", "nacionalidade_fm")):
         miss = hist[dst].isna() | hist[dst].astype(str).str.strip().isin(["", "None", "nan"])
         if miss.any():
@@ -1078,8 +1128,10 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
     h["core_nome"] = h["core_nome"].fillna(h["core"]).astype(str)
     cand_by_name: Dict[str, List[Dict[str, Any]]] = {}
     for rec in h[[c for c in ("core", "core_nome", "ultimo_time", "clube_fm", "posicao_observada", "posicao_fm",
-                              "nascimento_fm", "nacionalidade_fm", "minutos_12m", "times_hist") if c in h]].to_dict("records"):
-        cand_by_name.setdefault(rec["core_nome"], []).append(rec)
+                              "nascimento_fm", "nacionalidade_fm", "minutos_12m", "times_hist", "grafias") if c in h]].to_dict("records"):
+        for name in dict.fromkeys((rec["core_nome"], *_safe_str(rec.get("grafias")).split("|"))):    # rodada 34: qualquer das grafias dos jogos
+            if name:
+                cand_by_name.setdefault(name, []).append(rec)
     # rodada 27: o nome muda entre as fontes ("Kaiki" × "Kaiki Bruno", "Gleison Bremer" × "Bremer", "Khéphren
     # Thuram-Ulien" × "Khéphren Thuram"). Índice por palavra do nome para achar esses casos — só valem com o CLUBE
     # conferindo (e sem nascimento/posição em conflito).
@@ -1389,6 +1441,9 @@ def build_market_universe(tm_players: Optional[pd.DataFrame], history: Optional[
     p["pid"] = p["pid"].where(p["pid"].notna() & p["pid"].astype(str).ne("") & p["pid"].astype(str).ne("nan"),
                               tm_pid.where(p["transfermarkt_id"].notna(), "nm:" + p["_core"].astype(str) + "|"
                                            + p["clube"].map(lambda c: team_core(_safe_str(c)))))
+    if "grafias" in p:                                          # rodada 34: as outras grafias dos jogos também acham o atleta
+        other = ["|".join(x for x in _safe_str(g).split("|") if x and x != c) or None for g, c in zip(p["grafias"], p["_core"].astype(str))]
+        p = p.assign(grafias=pd.Series(other, index=p.index, dtype=object)).rename(columns={"grafias": "apelidos_core"})
     p["minutos"] = pd.to_numeric(p["minutos"], errors="coerce")
     p["minutos_12m"] = pd.to_numeric(p["minutos_12m"], errors="coerce")
     p["jogos"] = pd.to_numeric(p["jogos"], errors="coerce")
@@ -3405,6 +3460,7 @@ def club_player_stats(db, team_names: Sequence[str], days: int = 365) -> pd.Data
     raw["_rating_weight"] = raw["_rating_num"].fillna(0) * raw["_rating_minutes"]
     out = _history_group_totals(raw, ["_core"]).reset_index()
     out["nome_jogos"] = out["_core"].map(raw.groupby("_core")["player_name"].agg(lambda v: v.mode().iat[0]))
+    out["_grafias"] = out["_core"].map(raw.groupby("_core")["_grafias"].first())
     return out.assign(minutos_12m=out["minutos"], jogos_12m=out["jogos"], rating_12m=out["rating_media"])
 
 
@@ -3533,6 +3589,10 @@ def merge_rankings(universe: pd.DataFrame, evals: Optional[pd.DataFrame]) -> pd.
         e["_nota"] = nota.round(1)
         e = e.set_index("core")
         core = u["_core"].astype(str) if "_core" in u else u["nome"].map(player_core)
+        if "apelidos_core" in u:                              # rodada 34: os Rankings (janela mais curta) podem usar outra grafia dele
+            mine = set(core)
+            other = u["apelidos_core"].map(lambda a: [x for x in _safe_str(a).split("|") if x in e.index and x not in mine])
+            core = core.where(core.isin(e.index) | other.map(len).ne(1), other.map(lambda x: x[0] if x else ""))
         blocked = core.duplicated(keep=False)
         if "historico_ambiguo" in u:
             blocked = blocked | u["historico_ambiguo"].fillna(False).astype(bool)
@@ -3785,7 +3845,9 @@ def fill_homonyms_from_club(db, universe: pd.DataFrame, days: int = 365) -> pd.D
 
     raw["_core"] = raw["player_name"].map({n: player_core(n) for n in raw["player_name"].dropna().unique()})
     raw, spellings = _one_match_once(raw)                    # rodada 34: a mesma partida em duas fontes contava em dobro
-    raw = raw[raw["_core"].isin(set(u.loc[need, "_core"].astype(str)))].copy()
+    wanted = set(u.loc[need, "_core"].astype(str))
+    other = {k: v for k, v in written_names(raw, ("team_name",)).items() if k[0] in wanted}      # (grafia do cadastro, clube) → nome que ficou
+    raw = raw[raw["_core"].isin(wanted | set(other.values()))].copy()
     # o mesmo nome de clube em ligas nacionais de dois países ("Athletic Club") são dois clubes: não dá para dizer de qual é o jogo
     land = raw["competition_name"].map({c: comp_country(c) for c in raw["competition_name"].dropna().unique()})
     raw = raw[~land.groupby([raw["_core"], raw["team_name"]]).transform("nunique").gt(1)]
@@ -3805,6 +3867,7 @@ def fill_homonyms_from_club(db, universe: pd.DataFrame, days: int = 365) -> pd.D
     cores = pd.Series({club: team_core(club) for club in spellings})
     only = cores[~cores.duplicated(keep=False) & cores.ne("")]
     values = dict(zip(zip(g["_core"], g["team_name"]), g[["mins", "games", "rating"]].itertuples(index=False, name=None)))
+    values.update({k: values[(core, k[1])] for k, core in other.items() if (core, k[1]) in values})
     club_of, by_core = dict(zip(names["exact"], names["team_name"])), {core: club for club, core in only.items()}
     for c in ("minutos_12m", "jogos_12m", "rating_12m", "minutos", "jogos", "fonte_clube_observado"):
         if c not in u.columns:                    # rodada 28p: .at numa coluna nova vira erro no pandas 4

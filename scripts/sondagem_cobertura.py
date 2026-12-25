@@ -197,7 +197,16 @@ def linked_md(a: pd.DataFrame, g: pd.DataFrame) -> str:
     L += ["", f"Clubes com o nome trocado pelo mais usado: {len(names)} pares. " + " · ".join(f"{x} → {y} ({n})" for (x, y), n in names.head(30).items())]
     far = sorted(names.items(), key=lambda r: (closeness(*r[0]), -r[1], r[0]))           # dois clubes juntados por engano apareceriam aqui
     L += ["", "As trocas MENOS parecidas: " + " · ".join(f"{x} → {y} ({n})" for (x, y), n in far[:60])]
-    # atletas: quem a outra fonte escreve de outro jeito fica com dois nomes na base
+    # atletas: quem cada fonte escreve de um jeito fica com um nome só (`same_match.athlete_names`)
+    one = a[a["written"] != a["core"]]
+    one = one.groupby(["written", "core"]).agg(n=("match_id", "size"), t=("team_name", lambda t: t.mode().iat[0])).reset_index()
+    like = [SM._alike(x, y) for x, y in zip(one["written"], one["core"])]
+    show = lambda t: " · ".join(f"{r.written} = {r.core} ({r.t}, {r.n})" for r in t.itertuples())
+    L += ["", f"Atletas com duas grafias que viraram um nome: {len(one)} pares de nomes, {int(one['n'].sum())} atuações renomeadas. Nomes parecidos: "
+              f"{sum(like)}; só pelos jogos e minutos: {len(one) - sum(like)}."]
+    odd = one[[not x for x in like]].sort_values(["n", "written"], ascending=[True, True])      # um engano apareceria aqui, com poucos jogos
+    L += ["", "Só pelos jogos, as de MENOS jogos: " + show(odd.head(60)), "", "Só pelos jogos, as de mais: " + show(odd.iloc[::-1].head(30)),
+          "", "Parecidas, amostra: " + show(one[like].sample(min(40, sum(like)), random_state=7))]
     twin = a[a["game"].map(size).gt(1)]
     kept = set(zip(g["match_id"], g["core"]))
     twin = twin.assign(usada=[k in kept for k in zip(twin["match_id"], twin["core"])])
@@ -212,7 +221,7 @@ def linked_md(a: pd.DataFrame, g: pd.DataFrame) -> str:
     both = both[[name_match(x, y) for x, y in zip(both["player_name"], both["player_name_p"])]] if len(both) else both
     al = both.groupby(["core", "core_p"]).size().sort_values(ascending=False)
     split = a[a["core"].isin({x for x, _ in al.index}) & ~a["game"].map(size).gt(1)]
-    L += [f"Mesmo atleta com dois nomes (nome parecido, mesmo time e jogo): {len(al)} pares de nomes em {int(al.sum())} atuações; o nome da segunda "
+    L += [f"Continuam com dois nomes parecidos (mesmo time e jogo): {len(al)} pares de nomes em {int(al.sum())} atuações; o nome da segunda "
           f"fonte aparece em outras {len(split)} atuações que ficam noutra pessoa. " + " · ".join(f"{x} = {y} ({n})" for (x, y), n in al.head(20).items())]
     # o que a fonte escolhida não mede e a outra mede
     cov = coverage(twin)
