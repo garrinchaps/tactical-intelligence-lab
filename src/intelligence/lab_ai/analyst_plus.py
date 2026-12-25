@@ -20,7 +20,7 @@ from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
-from src.intelligence.lab_ai.reasoning import Game, _block, _f, _fold, fmt
+from src.intelligence.lab_ai.reasoning import FULL, Game, _block, _f, _fold, fmt
 from src.intelligence.lab_ai.situations import (_shots_by, col, has_col, mentions, pos_pt, positions, setor_of,
                                                  starters, team_word)
 
@@ -670,7 +670,7 @@ def h_subs_impact(g: Game, q: str, team: str, memory) -> Optional[str]:
                     bits.append(f"{int(v)} {lab}")
         timed = g.shots is not None and not g.shots.empty                          # rodada 34: sem o minuto dos chutes, "0 antes → 0 depois" era lacuna
         sb, xb = _shots_window(g, t, max(0, m - 15), m) if timed else (0, None)
-        sa, xa = _shots_window(g, t, m, min(95, m + 15)) if timed else (0, None)
+        sa, xa = _shots_window(g, t, m, m + 15) if timed else (0, None)
         mb, ma = _momentum_window(g, t, max(0, m - 15), m), _momentum_window(g, t, m, m + 15)
         delta = (xa - xb if xa is not None and xb is not None else (sa - sb) / 10) + ((ma - mb) / 50 if mb is not None and ma is not None else 0)
         score.append((delta + (rating or 6) / 10, name, t))
@@ -798,7 +798,7 @@ def h_bench_unused(g: Game, q: str, team: str, memory) -> Optional[str]:
         unused = [n for n in bench["player_name"].astype(str) if n not in played]
         if not unused:
             continue
-        sc = _score_at(g, 95)
+        sc = _score_at(g, FULL)
         need = "ataque" if sc.get(t, 0) <= sc.get(g.other(t), 0) else "defesa"
         info = []
         lpos = dict(zip(bench["player_name"].astype(str), bench.get("position", pd.Series(dtype=str)).astype(str)))

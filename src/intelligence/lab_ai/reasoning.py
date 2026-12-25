@@ -321,6 +321,9 @@ def _ratio(a: Optional[float], b: Optional[float]) -> Optional[float]:
 
 
 # ------------------------------------------------------------------------------------------------- estado do jogo
+FULL = 999.0                          # "até o apito final": rodada 34 — parar nos 95' apagava a prorrogação inteira
+
+
 def match_end(g: Game) -> float:
     """Duração do jogo para contar minutos à frente: 120 quando houve prorrogação (lance, gol ou troca depois dos 100'),
     senão 90. Uma conta só para todas as leituras (antes uma usava 90 e outra 95: "~74" e "~79 min na frente")."""
@@ -1154,12 +1157,12 @@ def r_subs(g: Game, q: str, focus: str) -> Answer:
             continue
         m0 = min(_f(e["minute"]) for e in mine)
         before_m, after_m = _momentum_window(g, t, max(0, m0 - 15), m0), _momentum_window(g, t, m0, m0 + 15)
-        bx, ax = _xg_window(g, t, max(0, m0 - 15), m0), _xg_window(g, t, m0, min(95, m0 + 15))
+        bx, ax = _xg_window(g, t, max(0, m0 - 15), m0), _xg_window(g, t, m0, m0 + 15)
         bits = []
         if before_m is not None and after_m is not None:
             bits.append(f"pressão (momentum da FotMob) {before_m:+.0f} nos 15 min antes → {after_m:+.0f} nos 15 depois")
         if bx is not None and ax is not None:
-            bits.append(f"xG {fmt(bx)} → {fmt(ax)}")
+            bits.append(f"xG {fmt(bx)} nos 15 min antes → {fmt(ax)} nos 15 depois")
         gl = [e for e in g.timeline if e.get("type") == "Goal" and e.get("team") == t and (_f(e.get("minute")) or 0) >= m0]
         if gl:
             bits.append(f"{len(gl)} gol(s) depois da 1ª troca")
@@ -1440,7 +1443,7 @@ def r_story(g: Game, q: str, focus: str) -> Answer:
     goals = st["goals"]
     if not goals:
         return None
-    marks = [0.0] + [float(_f(e["minute"])) for e in goals] + [95.0]
+    marks = [0.0] + [float(_f(e["minute"])) for e in goals] + [FULL]
     lines = []
     sh = sa = 0
     for i, e in enumerate(goals):
@@ -1453,7 +1456,7 @@ def r_story(g: Game, q: str, focus: str) -> Answer:
             sa += 1
         lines.append(f"**{minute(e['minute'])} gol de {g.pt(e.get('team') or '')}** ({e.get('player') or 'autor não informado'}) "
                      f"→ {fmt(sh, 0)} x {fmt(sa, 0)}" + (f". Antes dele ({int(a)}'–{int(b)}'): {win}" if win else ""))
-    w_end = _window_stats(g, marks[-2], 95)
+    w_end = _window_stats(g, marks[-2], FULL)
     end = _fmt_window(g, w_end)
     if end:
         lines.append(f"Depois do último gol ({int(marks[-2])}' ao fim): {end}")
