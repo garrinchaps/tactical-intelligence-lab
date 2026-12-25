@@ -4,7 +4,7 @@ As correções da rodada (goleiros sem nota, zero falso da ESPN, atuação conta
 mudam as notas dos Rankings e do Scout quando o PR for integrado. Aqui se mede quanto, para quem decide. Dizer que mudou não é dizer que
 melhorou: a única medida de qualidade daqui é a estabilidade entre metades da temporada; acerto pede desfecho (`validation.backtest`).
 
-O que sai em `compare` e `to_md` é agregado (público). `leaders`, `movers`, `lost` e `split_people` trazem nomes, sem valor de mercado, taxa nem contrato."""
+O que sai em `compare` e `to_md` é agregado (público). `leaders`, `movers`, `lost`, `split_people` e `case_files` trazem nomes, sem valor de mercado, taxa nem contrato."""
 
 from __future__ import annotations
 
@@ -115,6 +115,49 @@ def lost_ratings(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame, again: pd.Da
             why = UNRATED if str(b.at[j, "papel"] or "").strip() not in ("", "nan", "None") else NO_ROLE
         rows.append((i, j, why))
     return pd.DataFrame(rows, columns=["a", "b", "motivo"])
+
+
+LAYERS = (("modelo", "modelo"), ("ajuste_brasil", "ajuste do Brasil"), ("faixa_da_liga", "colocação na própria liga"), ("so_base", "só jogos de base"),
+          ("estimada_pela_base", "estimada pela seleção de base"), ("ancora_referencia", "referência do dono"), ("fase_recente", "fase recente"))
+PARTS = (("clube", "clube"), ("clube_liga", "liga"), ("papel", "função"), ("idade", "idade"), ("minutos_12m", "minutos no ano"), ("jogos_12m", "jogos no ano"),
+         ("rating_12m", "nota média dos jogos"), ("ovr_reputacao", "reputação (0–100)"), ("ovr_desempenho", "desempenho na função (0–100)"),
+         ("ovr_nota_fotmob", "nota dos jogos ajustada pela liga (0–100)"), ("ovr_nivel", "nível do clube e da liga (0–100)"),
+         ("ovr_disponibilidade", "disponibilidade (0–100)"), ("selecao_principal_jogos", "jogos pela seleção"))
+
+
+def _cell(r: Dict[str, Any], c: str) -> str:
+    v = r.get(c)
+    if v is None or (isinstance(v, float) and np.isnan(v)) or str(v).strip() in ("", "nan", "None", "<NA>"):
+        return "sem dado"
+    return f"{v:g}" if isinstance(v, (int, float, np.number)) else str(v)
+
+
+def case_files(a: pd.DataFrame, b: pd.DataFrame, names: Sequence[str]) -> List[str]:
+    """Ficha de cada atleta pedido ("Nome" ou "Nome|Clube"), antes e depois: os dados da nota, o que falta e a nota depois de cada camada. Com
+    nomes (artefato de 1 dia) e sem o valor de mercado: só se ele existe."""
+    L: List[str] = []
+    for ask in names:
+        name, _, club = ask.partition("|")
+        L += ["", f"### {ask}", "", "| | antes | depois |", "|---|---|---|"]
+        found = []
+        for d in (a, b):
+            hit = d[d["_core"].astype(str).eq(player_core(name)) | d["nome"].astype(str).map(player_core).eq(player_core(name))]
+            if "apelidos_core" in d and hit.empty:
+                hit = d[d["apelidos_core"].fillna("").astype(str).map(lambda s: player_core(name) in s.split("|"))]
+            if club:
+                hit = hit[hit["clube"].fillna("").astype(str).map(team_core).str.contains(team_core(club), regex=False)]
+            hit = hit.assign(_m=_num(hit, "minutos_12m").fillna(-1)).sort_values("_m", ascending=False, kind="stable")
+            found.append((hit.iloc[0].to_dict() if len(hit) else {}, len(hit)))
+        (x, nx), (y, ny) = found
+        L.append(f"| linhas com esse nome | {nx} | {ny} |")
+        if not x and not y:
+            continue
+        L += [f"| {label} | {_cell(x, c)} | {_cell(y, c)} |" for c, label in PARTS]
+        has = lambda r: "sem dado" if _cell(r, "valor_mercado_eur") == "sem dado" else "tem"
+        L.append(f"| valor de mercado | {has(x)} | {has(y)} |")
+        L += [f"| nota: {label} | {_cell(x, 'camada_' + k)} | {_cell(y, 'camada_' + k)} |" for k, label in LAYERS]
+        L += [f"| **{label}** | {_cell(x, c)} | {_cell(y, c)} |" for c, label in (("qualidade", "nota do Scout"), ("potencial", "potencial"))]
+    return L
 
 
 def split_people(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame, n: int = 1000) -> List[str]:

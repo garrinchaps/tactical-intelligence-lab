@@ -26,6 +26,31 @@ SEASON = ("2025-07-01", "2026-07-01")                    # temporada inteira, j�
 REBUILT = ("evaluations", "scout_universe", "elo_", "overall_calibration", "catalogo_")
 
 
+# atletas cuja mudança foi pedida nas revisões, com a ficha completa no artefato
+CASES = ("Arnaud Kalimuendo", "Teo Rodríguez Pagano", "Dominik Szoboszlai", "Ivan Lima", "Lima", "Jhon Alex Palacios", "Sverre Nypan", "Jhon Jhon",
+         "José Rodríguez|Necaxa", "Henrik Bjørdal", "Ádám Nagy", "Mika Godts")
+
+
+def trace_layers() -> None:
+    """A nota depois de cada camada fica na fotografia (`camada_*`), nas duas versões, sem mudar conta nenhuma: a auditoria das camadas já
+    recebe todas; aqui só se guarda o que ela recebeu."""
+    from src.scout import overall as O
+
+    audit, final, kept = O.layer_audit, O.finalize_overall, []
+
+    def keep(layers):
+        kept[:] = [(name, values.copy()) for name, values in layers]
+        return audit(layers)
+
+    def finalize(*args, **kw):
+        kept.clear()
+        out = final(*args, **kw)
+        same = [(f"camada_{name}", v) for name, v in kept if v.index.equals(out.index)]
+        return out.assign(**dict(same)) if same else out
+
+    O.layer_audit, O.finalize_overall = keep, finalize
+
+
 def _resources() -> float:
     try:
         import resource
@@ -89,6 +114,7 @@ def build() -> None:
     from src.scout import evaluation as EV
     from src.scout import snapshot as S
 
+    trace_layers()
     db, out = DataHubDB(), {}
     t = time.time()
     res = EV.build(db)
@@ -178,7 +204,7 @@ def names(RC, a: tuple, b: tuple) -> List[str]:
     p = RC.pair(a[0], b[0])[0]
     L = ["## Os 30 primeiros do mercado, antes e depois", *RC.leaders(a[0], b[0], p), "", "## Quem mais mudou na nota do Scout (900+ minutos)",
          *RC.movers(a[0], b[0], p), "", "## Quem perdeu os minutos do ano", *RC.lost(a[0], b[0], p), "",
-         *RC.split_people(a[0], b[0], p), "", "## Listas dos motores"]
+         *RC.split_people(a[0], b[0], p), "", "## Fichas pedidas", *RC.case_files(a[0], b[0], CASES), "", "## Listas dos motores"]
     tag = lambda p: f"{p['nome']} ({p['clube']}, {p['papel']})"
     for cell, engines in a[2].items():
         for m, x in engines.items():

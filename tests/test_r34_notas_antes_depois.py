@@ -281,3 +281,26 @@ def test_o_texto_mostra_as_duas_classificacoes_e_os_nomes_ficam_no_artefato():
     ev = ranking([("ana", "L", "26", "AZ", "ST", 900, 60.0)], {})
     text = RC.to_md(RC.compare((a, ev, {}), (b, ev, {})))
     assert RC.SPLIT in text and RC.NO_MINUTES in text and "Nypan" not in text
+
+
+def test_ficha_do_atleta_pedido_mostra_camadas_e_diz_o_que_falta():
+    a, b = split_market()
+    a["camada_modelo"], b["camada_modelo"] = 66.0, np.nan
+    text = "\n".join(RC.case_files(a.assign(valor_mercado_eur=5e6), b.assign(valor_mercado_eur=np.nan), ["Sverre Nypan", "Bia|PSV", "Ninguém"]))
+    assert "| nota: modelo | 66 | sem dado |" in text and "| minutos no ano | 900 | sem dado |" in text
+    assert "| linhas com esse nome | 1 | 2 |" in text and "| linhas com esse nome | 0 | 0 |" in text
+    assert "| valor de mercado | tem | sem dado |" in text and "5000000" not in text and "5e+06" not in text
+
+
+def test_as_camadas_da_nota_ficam_na_fotografia_sem_mudar_a_nota(AD, monkeypatch):
+    from src.scout import overall as O
+    from tests.test_r27_overall_base import _universe
+
+    monkeypatch.setattr(O, "finalize_overall", O.finalize_overall)
+    monkeypatch.setattr(O, "layer_audit", O.layer_audit)
+    plain = O.finalize_overall(_universe(), calibrate_now=False, weights=O.DEFAULT_WEIGHTS)
+    AD.trace_layers()
+    out = O.finalize_overall(_universe(), calibrate_now=False, weights=O.DEFAULT_WEIGHTS)
+    pd.testing.assert_series_equal(out["qualidade"], plain["qualidade"])
+    pd.testing.assert_series_equal(out["camada_fase_recente"], out["qualidade"], check_names=False)
+    assert {f"camada_{k}" for k, _ in RC.LAYERS} <= set(out.columns) and out["camada_modelo"].notna().any()
