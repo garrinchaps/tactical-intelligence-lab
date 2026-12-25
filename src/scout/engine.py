@@ -1217,9 +1217,13 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
                     tok_index.setdefault(w, []).append(rec)
     tm_dup = p["_core"].duplicated(keep=False)
     births = pd.to_datetime(p.get("nascimento"), errors="coerce")
+    # rodada 34: cadastro parado antes do primeiro ano dos jogos (5 anos). "Lima" (1983, no Benfica até 2014) não é o Ivan Lima que passou pelo Benfica
+    # depois: apelido ou parte do nome + clube ANTIGO não basta
+    seasons = pd.to_numeric(p["ultima_temporada"], errors="coerce") if "ultima_temporada" in p else pd.Series(np.nan, index=p.index)
+    stopped = seasons < date.today().year - 6
     scored: List[Tuple[float, Any, str]] = []
-    for i, core, club, pos, fun, nat, dup in zip(p.index, p["_core"].astype(str), p["clube"], p["posicao"], p["funcao"],
-                                                 p["nacionalidade"], tm_dup):
+    for i, core, club, pos, fun, nat, dup, old in zip(p.index, p["_core"].astype(str), p["clube"], p["posicao"], p["funcao"],
+                                                      p["nacionalidade"], tm_dup, stopped):
         club_c = team_core(_safe_str(club)) if _safe_str(club) else ""
         fam = "GK" if _role(pos, fun) == "GK" else "OUT"
         b0 = births.get(i)
@@ -1238,8 +1242,8 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
         if aliases and len(aliases) <= 40:                          # rodada 34: outra grafia dos jogos, só quando o nome exato não tem prova
             exact = _market_options(cands or [], False, club_c, fam, b0, nat_c)
             if not exact or max(s for s, _ in exact) < 2:
-                named = _market_options(aliases, False, club_c, fam, b0, nat_c)
-                if _market_options(aliases, True, club_c, fam, b0, nat_c):          # o clube confere
+                named = _market_options(aliases, False, club_c, fam, b0, nat_c, old)
+                if _market_options(aliases, True, club_c, fam, b0, nat_c, old):          # o clube confere
                     cands, fuzzy = aliases, True
                 elif named and (not exact or max(s for s, _ in named) >= 3):        # quem mudou de clube: a grafia que a fonte publica é o nome dele
                     second, shared, cands = True, bool(cands), aliases
@@ -1247,11 +1251,11 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
             cands, fuzzy = fuzzy_cands(), True
             if not cands or len(cands) > 40:
                 continue
-        options = _market_options(cands, fuzzy, club_c, fam, b0, nat_c)
+        options = _market_options(cands, fuzzy, club_c, fam, b0, nat_c, old and (fuzzy or second))
         if not options and not fuzzy:
             fc = fuzzy_cands()
             if fc and len(fc) <= 40:
-                options = _market_options(fc, True, club_c, fam, b0, nat_c)
+                options = _market_options(fc, True, club_c, fam, b0, nat_c, old)
                 cands, fuzzy = fc, True
         if not options:
             continue
@@ -1265,7 +1269,7 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
         if needs_confirmation and (best[0] < 2 or tie) and not fuzzy:
             fc = fuzzy_cands()
             if fc and len(fc) <= 40:
-                fuzzy_options = _market_options(fc, True, club_c, fam, b0, nat_c)
+                fuzzy_options = _market_options(fc, True, club_c, fam, b0, nat_c, old)
                 fuzzy_options.sort(key=lambda t: -t[0])
                 if fuzzy_options:
                     options, cands, fuzzy = fuzzy_options, fc, True
@@ -1289,8 +1293,9 @@ def _clubs_of(rec: Dict[str, Any], past: bool = True) -> set:
     return now | {x for x in _safe_str(rec.get("times_hist")).split("|") if x} if past else now
 
 
-def _market_options(cands, fuzzy, club_c, fam, b0, nat_c):
-    """Pontua cada pessoa candidata do histórico para uma linha do cadastro (ver match_market_to_history)."""
+def _market_options(cands, fuzzy, club_c, fam, b0, nat_c, stopped=False):
+    """Pontua cada pessoa candidata do histórico para uma linha do cadastro (ver match_market_to_history). `stopped`: cadastro parado antes dos jogos,
+    para quem não é achado pelo nome principal — aí o clube antigo não prova nada."""
     options = []
     if True:
         for c in cands:
@@ -1308,6 +1313,8 @@ def _market_options(cands, fuzzy, club_c, fam, b0, nat_c):
                 continue                                        # goleiro × linha
             today = bool(club_c) and any(_club_like(club_c, x) for x in _clubs_of(c, past=False))
             same_club = today or bool(club_c) and any(_club_like(club_c, x) for x in _clubs_of(c))
+            if stopped and not today and score < 3:
+                continue
             if (fuzzy or clash) and not same_club:
                 continue                                        # nome diferente só junta com o clube conferindo
             if same_club:
