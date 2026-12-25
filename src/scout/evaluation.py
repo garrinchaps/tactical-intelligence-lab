@@ -22,6 +22,7 @@ import re
 import time
 import unicodedata
 from datetime import date, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -134,10 +135,16 @@ def canonical_league(name: Any) -> Any:
     return LEAGUE_NAMES.get(k, name)
 
 
+@lru_cache(maxsize=None)
+def _tier_patterns() -> tuple:
+    return tuple((re.compile(_fold(pat)), v) for pat, v in TIERS)
+
+
+@lru_cache(maxsize=20_000)
 def prior_level(comp: str) -> float:
     c = _fold(comp)
-    for pat, v in TIERS:
-        if re.search(_fold(pat), c):
+    for pat, v in _tier_patterns():
+        if pat.search(c):
             return v
     return .6
 
@@ -260,8 +267,13 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     # rodada 28t (TIL-013): moda e titularidades sem função Python por grupo (era ~75% do tempo: 571 mil atuações
     # levavam ~5 min). Mesmo resultado: moda = valor mais frequente, empate → o menor (como Series.mode().iat[0]).
     g["_starter1"] = (g["starter"] >= 1).astype(int)
+    # último jogo: o máximo é tirado do código da data em ordem (o máximo de TEXTO rodava grupo a grupo em Python)
+    code, days = pd.factorize(g["day"], sort=True)
+    g["_day_code"] = code
     out = G.agg(games=("match_id", "size"), minutes=("minutes", "sum"), starts=("_starter1", "sum"),
-                last_game=("day", "max")).reset_index()
+                last_game=("_day_code", "max")).reset_index()
+    out["last_game"] = pd.Series(days, dtype=g["day"].dtype).reindex(out["last_game"].where(out["last_game"] >= 0)
+                                                                     ).to_numpy()
     out.insert(len(key), "player_name", pd.Series(out.set_index(key).index.map(_group_mode(g, key, "player_name")),
                                                   index=out.index))
     out["starts"] = out["starts"].astype(int)
@@ -361,9 +373,8 @@ def league_factors(players: pd.DataFrame) -> pd.DataFrame:
     prior = {c: prior_level(c) for c in comps}
     p = players[(players["minutes"] >= 270) & players["rating"].notna()]
     pairs: Dict[str, List[float]] = {c: [] for c in comps}
+    p = p[p.groupby("core")["comp"].transform("nunique") >= 2]        # quem jogou uma só não forma par (laço só no resto)
     for core, x in p.groupby("core"):
-        if x["comp"].nunique() < 2:
-            continue
         xs = x.groupby("comp")["rating"].mean()
         mean = xs.mean()
         for c, v in xs.items():
