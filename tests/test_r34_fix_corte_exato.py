@@ -68,3 +68,27 @@ def test_titular_mudou_e_a_pessoa_nao_os_minutos(tmp_path):
     same = (Q.set_index("core")["titular"] == X.set_index("core")["titular"]).mean()
     assert sc["titular_mudou_pct"] == round(100 * (1 - same), 1)
     assert sc["minutos_do_titular_mudaram_pct"] >= sc["titular_mudou_pct"]
+
+
+def test_discordancias_listam_caso_motivo_e_concentracao():
+    """2ª conferência: não basta a % — cada caso que muda de decisão aparece com motivo e direção, e a concentração por
+    função/competição é medida."""
+    rows = []
+    for i in range(30):
+        fam = "CB" if i < 10 else "ST"
+        disc = i < 6                                         # 6 discordâncias, todas de zagueiro
+        rows.append({"jogador_tri": f"J{i}", "data": "2025-01-10", "de_tri": "A", "para": "B", "familia_tri": fam,
+                     "competicao_tri": "Liga", "titular_tri": "t1", "titular_exa": "t2" if i < 2 else "t1",
+                     "modelo_tri": 60.0, "modelo_exa": 62.0 if disc else 60.0, "titular_modelo_tri": 61.0,
+                     "titular_modelo_exa": 61.0, "sucesso_exa": i % 2 == 0})
+    both = pd.DataFrame(rows)
+    pt = both["modelo_tri"] >= both["titular_modelo_tri"]
+    px = both["modelo_exa"] >= both["titular_modelo_exa"]
+    d = B.discordance_detail(both, pt, px)
+    assert d["n_discordancias"] == 6 and len(d["discordancias"]) == 6
+    assert d["por_direcao"] == {"passa só no exato": 6}
+    assert d["por_motivo"]["titular trocado (outro jogador era o titular na data exata)"] == 2
+    assert d["concentracao"] and d["concentracao"][0]["grupo"] == "função: CB"
+    sc = {"datas": 1, "n": 30, "n_discordancias": 6, **d}
+    md = "\n".join(B._starter_md({"sensibilidade_do_corte": sc}))
+    assert "J0" in md and "concentração: função: CB" in md

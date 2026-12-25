@@ -47,7 +47,7 @@ def main() -> int:
     from src.validation import backtest as V
 
     args = ["--bootstrap", os.environ.get("TIL_VALIDACAO_BOOTSTRAP", "300"),
-            "--corte-exato", os.environ.get("TIL_VALIDACAO_EXATO", "20")]       # revisão do PR #52 (P1-2)
+            "--corte-exato", os.environ.get("TIL_VALIDACAO_EXATO", "40")]       # revisão do PR #52 (P1-2)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         args += ["--resumo-md", summary]

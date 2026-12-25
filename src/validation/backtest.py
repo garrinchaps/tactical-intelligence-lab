@@ -642,11 +642,52 @@ def _transfer_rows(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, An
                      "modelo": s["modelo"], "nota_anterior": s["nota_anterior"], "minutos": s["minutos"],
                      "valor": np.log1p(v) if v else np.nan, "minutos_novo": mins, "nota_novo": nota_novo,
                      "sucesso": mins >= SUCCESS_MIN, "familia": s["family"],
-                     "titular": tit.get("core"), "titular_modelo": tit.get("modelo"),
+                     "competicao": s.get("comp"), "titular": tit.get("core"), "titular_modelo": tit.get("modelo"),
                      "titular_minutos": tit.get("minutos"),
                      "titular_minutos_total": tit.get("minutos_total"),
                      "titular_nota_anterior": tit.get("nota_anterior"), "corte_usado": q})
     return pd.DataFrame(rows), excl
+
+
+def discordance_detail(both: pd.DataFrame, pt: pd.Series, px: pd.Series, max_cases: int = 40) -> Dict[str, Any]:
+    """2ª conferência do PR #52: os CASOS em que trimestral e exato discordam — quem, função, competição, motivo e
+    direção — e se eles se concentram em alguma função ou competição (taxa ≥ 2× a geral com ≥ 3 casos)."""
+    if both is None or both.empty:
+        return {"discordancias": [], "concentracao": []}
+    dis = pt != px
+    cases = []
+    for i in both.index[dis.to_numpy()]:
+        r = both.loc[i]
+        if r.get("titular_tri") != r.get("titular_exa"):
+            why = "titular trocado (outro jogador era o titular na data exata)"
+        else:
+            dm = abs(float(r["modelo_exa"]) - float(r["modelo_tri"]))
+            dt = abs(float(r["titular_modelo_exa"]) - float(r["titular_modelo_tri"]))
+            why = ("nota do contratado mudou com os jogos do trimestre" if dm >= dt else
+                   "nota do titular mudou com os jogos do trimestre")
+        cases.append({"jogador": r.get("jogador_tri"), "data": r.get("data"), "de": r.get("de_tri"),
+                      "para": r.get("para"), "funcao": r.get("familia_tri"), "competicao": r.get("competicao_tri"),
+                      "motivo": why, "direcao": "passa só no exato" if bool(px[i]) else "passa só no trimestral",
+                      "folga_trimestral": _r(float(r["modelo_tri"]) - float(r["titular_modelo_tri"]), 1),
+                      "folga_exato": _r(float(r["modelo_exa"]) - float(r["titular_modelo_exa"]), 1),
+                      "virou_jogador": bool(r.get("sucesso_exa"))})
+    rate = float(dis.mean())
+    conc = []
+    for col, label in (("familia_tri", "função"), ("competicao_tri", "competição")):
+        if col not in both:
+            continue
+        for k, g in both.groupby(both[col].astype(str)):
+            d = int(dis[g.index].sum())
+            if len(g) >= 5 and d >= 3 and d / len(g) >= 2 * rate:
+                conc.append({"grupo": f"{label}: {k}", "casos": d, "n": int(len(g)), "taxa": _r(100 * d / len(g), 1)})
+    folga = [abs(c["folga_exato"]) for c in cases if c["folga_exato"] is not None]
+    return {"discordancias": cases[:max_cases], "n_discordancias": len(cases),
+            "por_motivo": {m: sum(c["motivo"] == m for c in cases) for m in sorted({c["motivo"] for c in cases})},
+            "por_direcao": {m: sum(c["direcao"] == m for c in cases) for m in sorted({c["direcao"] for c in cases})},
+            "folga_mediana_ao_titular": _r(float(np.median(folga)), 1) if folga else None,
+            "concentracao": conc,
+            "leitura_concentracao": ("nenhuma função/competição concentra as discordâncias (≥ 2× a taxa geral com ≥ 3 "
+                                     "casos)" if not conc else "há concentração — ver 'concentracao'")}
 
 
 def cut_sensitivity(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, Any], T: pd.DataFrame,
@@ -693,6 +734,7 @@ def cut_sensitivity(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, A
         a, b = pass_x.loc[ok, "sucesso"], pass_x.loc[~ok, "sucesso"]
         out["exato_virou_jogador_passa_pct"] = _r(100 * float(a.mean()), 1) if len(a) else None
         out["exato_virou_jogador_barrado_pct"] = _r(100 * float(b.mean()), 1) if len(b) else None
+    out.update(discordance_detail(both, pt, px))
     out["status"] = ("inconclusivo (amostra pequena)" if len(both) < MIN_N else
                      "o corte trimestral quase não muda a decisão (≥ 90% iguais)" if out["decisao_igual_pct"] >= 90 else
                      "o corte trimestral MUDA decisões (< 90% iguais) — usar o corte exato")
@@ -1257,6 +1299,18 @@ def _starter_md(c: Dict[str, Any]) -> List[str]:
               f"- no corte exato, virou jogador: passa {sc.get('exato_virou_jogador_passa_pct')}% × barrado "
               f"{sc.get('exato_virou_jogador_barrado_pct')}%",
               f"- status: {sc.get('status')}"]
+        if sc.get("n_discordancias"):
+            L += ["", f"Discordâncias: {sc['n_discordancias']} · por motivo {sc.get('por_motivo')} · por direção "
+                      f"{sc.get('por_direcao')} · folga mediana ao titular (corte exato) {sc.get('folga_mediana_ao_titular')}"
+                      f" pontos · {sc.get('leitura_concentracao')}", "",
+                  "| jogador | data | de → para | função | competição | motivo | direção | folga tri → exato | "
+                  "virou jogador |", "|---|---|---|---|---|---|---|---|---|"]
+            for c in sc.get("discordancias") or []:
+                L.append(f"| {c['jogador']} | {c['data']} | {c['de']} → {c['para']} | {c['funcao']} | {c['competicao']} | "
+                         f"{c['motivo']} | {c['direcao']} | {c['folga_trimestral']} → {c['folga_exato']} | "
+                         f"{'sim' if c['virou_jogador'] else 'não'} |")
+            for c in sc.get("concentracao") or []:
+                L.append(f"\n- concentração: {c['grupo']} — {c['casos']} de {c['n']} ({c['taxa']}%)")
     return L
 
 
