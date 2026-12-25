@@ -47,6 +47,17 @@ def fmt(v: Any, dec: int = 2) -> str:
     return f"{x:.{dec}f}".replace(".", ",")
 
 
+def measures_xg(g) -> bool:
+    """Algum chute do mapa tem xG. Os chutes da narração da ESPN têm minuto e lugar, sem xG: somar daria "xG 0" para 16 finalizações (rodada 34)."""
+    s = g.shots
+    return s is not None and not s.empty and "xg" in s and pd.to_numeric(s["xg"], errors="coerce").notna().any()
+
+
+def xgp(*values: Any, sep: str = " × ", pre: str = " (xG ", post: str = ")") -> str:
+    """" (xG 1,20 × 0,40)"; vazio quando o xG não foi medido."""
+    return pre + sep.join(fmt(v) for v in values) + post if values and all(_f(v) is not None for v in values) else ""
+
+
 def minute(v: Any) -> str:
     """Minuto legível; sem minuto na fonte → texto vazio (antes aparecia "None'")."""
     x = _f(v)
@@ -628,6 +639,8 @@ def r_area(g: Game, q: str, focus: str) -> Answer:
             st = s[s["team_name"] == t]
             if st.empty:
                 continue
+            if not st["xg"].notna().any():
+                continue
             xi, xo = st.loc[st["inbox"], "xg"].sum(), st.loc[~st["inbox"], "xg"].sum()
             reading.append(f"{g.pt(t)}: {fmt(xi)} de xG nos chutes de dentro da área e {fmt(xo)} nos de fora.")
     lead_in = _leader(g, "shots_inside_box")
@@ -802,7 +815,7 @@ def r_crosses(g: Game, q: str, focus: str) -> Answer:
         for t in g.teams:
             hd = s[(s["team_name"] == t) & s["shot_type"].astype(str).str.contains("Head", case=False)]
             if len(hd):
-                reading.append(f"{g.pt(t)} finalizou {len(hd)} vez(es) de cabeça (xG {fmt(pd.to_numeric(hd['xg'], errors='coerce').sum())}).")
+                reading.append(f"{g.pt(t)} finalizou {len(hd)} vez(es) de cabeça" + xgp(pd.to_numeric(hd["xg"], errors="coerce").sum(min_count=1)) + ".")
     lead = _leader(g, "crosses_accurate")
     direct = (f"{g.n(lead[0])} acertou mais cruzamentos ({fmt(lead[1], 0)} × {fmt(lead[2], 0)})." if lead else
               "mesmo número de cruzamentos certos.")
@@ -828,7 +841,7 @@ def r_corners(g: Game, q: str, focus: str) -> Answer:
         for t in g.teams:
             c = s[(s["team_name"] == t) & s["situation"].astype(str).str.contains("Corner", case=False)]
             reading.append(f"{g.pt(t)}: {len(c)} finalização(ões) saindo de escanteio"
-                           + (f", xG {fmt(pd.to_numeric(c['xg'], errors='coerce').sum())}" if len(c) else "") + ".")
+                           + xgp(pd.to_numeric(c["xg"], errors="coerce").sum(min_count=1), pre=", xG ", post="") + ".")
     if lead and g.has("xg_set_play") and g.v("xg_set_play", lead[0]) < 0.2:
         reading.append(f"Escanteio a mais de {g.pt(lead[0])} não virou perigo (xG de bola parada {fmt(g.v('xg_set_play', lead[0]))}). "
                        "Escanteio é sinal de pressão no último terço, não de chance.")
@@ -1116,7 +1129,7 @@ def _momentum_window(g: Game, team: str, a: float, b: float) -> Optional[float]:
 
 def _xg_window(g: Game, team: str, a: float, b: float) -> Optional[float]:
     s = g.shots
-    if s is None or s.empty or "xg" not in s:
+    if not measures_xg(g):
         return None
     m = pd.to_numeric(s["minute"], errors="coerce")
     return float(pd.to_numeric(s.loc[(s["team_name"] == team) & (m >= a) & (m < b), "xg"], errors="coerce").sum())
@@ -1185,7 +1198,8 @@ def r_deserved(g: Game, q: str, focus: str) -> Answer:
             direct += f" Mesmo assim, quem venceu foi {g.pt(w)}."
     reading = []
     if signals:
-        reading.append("Indicadores de chance (xG, grandes chances, no gol, xGOT, toques na área): "
+        reading.append("Indicadores de chance (" + ", ".join({"xg": "xG", "big_chances": "grandes chances", "shots_on_target": "no gol", "xgot": "xGOT",
+                                                              "touches_opp_box": "toques na área"}[k] for k in signals) + "): "
                        + " × ".join(f"{g.pt(t)} {sc[t]}" for t in g.teams) + ".")
     for r in st["reds"]:
         reading.append(f"A expulsão de {g.pt(r.get('team') or '')} ({minute(r.get('minute'))}) muda a leitura: depois dela, "
@@ -1395,7 +1409,7 @@ def _window_stats(g: Game, a: float, b: float) -> Dict[str, Dict[str, float]]:
             m = pd.to_numeric(s["minute"], errors="coerce")
             part = s[(s["team_name"] == t) & (m >= a) & (m < b)]
             d["chutes"] = float(len(part))
-            if "xg" in part:
+            if measures_xg(g):
                 d["xg"] = float(pd.to_numeric(part["xg"], errors="coerce").sum())
         mo = _momentum_window(g, t, a, b)
         if mo is not None:
@@ -1411,8 +1425,7 @@ def _fmt_window(g: Game, w: Dict[str, Dict[str, float]]) -> str:
         if not d:
             continue
         txt = f"{g.pt(t)} {fmt(d.get('chutes'), 0)} chute(s)" if "chutes" in d else g.pt(t)
-        if "xg" in d:
-            txt += f" (xG {fmt(d['xg'])})"
+        txt += xgp(d.get("xg"))
         bits.append(txt)
     p = {t: (w.get(t) or {}).get("pressao") for t in g.teams}
     dom = [t for t in g.teams if p.get(t) is not None and p[t] > 15]
@@ -1466,8 +1479,9 @@ def r_story(g: Game, q: str, focus: str) -> Answer:
                 r = hit.iloc[0]
                 _sit = "pênalti" if str(r.get("kind") or "") == "Penalty" else (SIT.get(str(r.get('situation')),
                                                                                        str(r.get('situation'))) or "jogada")
-                reading.append(f"Gol dos {minute(e['minute'])}: {_sit}, "
-                               f"xG {fmt(r.get('xg'))} ({'chance clara' if (_f(r.get('xg')) or 0) >= .3 else 'chance difícil'}).")
+                _x = _f(r.get("xg"))
+                reading.append(f"Gol dos {minute(e['minute'])}: {_sit}"
+                               + (f", xG {fmt(_x)} ({'chance clara' if _x >= .3 else 'chance difícil'})" if _x is not None else "") + ".")
     # virada
     first = goals[0]["team"]
     w = g.winner

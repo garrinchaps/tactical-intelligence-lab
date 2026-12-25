@@ -734,13 +734,19 @@ def _box_games(names: tuple, club: str, version: str, country: str = "") -> pd.D
     return r.drop(columns=["stats_json"]).sort_values("match_date", ascending=False).reset_index(drop=True)
 
 
+def _known_total(v: pd.Series, decimals: int = 0) -> str:
+    """Soma do que foi medido; "—" quando nenhuma partida mediu (o xG da súmula da ESPN aparecia como 0,00)."""
+    x = pd.to_numeric(v, errors="coerce").sum(min_count=1)
+    return "—" if pd.isna(x) else f"{x:.{decimals}f}".replace(".", ",")
+
+
 def _box_games_view(bg: pd.DataFrame) -> None:
     k = st.columns(5)
     played = pd.to_numeric(bg["minutes"], errors="coerce").fillna(0) > 0
     k[0].metric("Jogos (em campo)", int(played.sum()))
     k[1].metric("Minutos", int(bg["minutes"].fillna(0).sum()))
-    k[2].metric("Gols", int(bg["totalGoals"].fillna(0).sum()))
-    k[3].metric("Assistências", int(bg["goalAssists"].fillna(0).sum()))
+    k[2].metric("Gols", _known_total(bg["totalGoals"]))
+    k[3].metric("Assistências", _known_total(bg["goalAssists"]))
     nt = pd.to_numeric(bg["rating"], errors="coerce")
     k[4].metric("Nota média (FotMob)", f"{nt.mean():.2f}".replace(".", ",") if nt.notna().any() else "—")
     show = bg.copy()
@@ -773,7 +779,7 @@ def _box_per90_view(bg: pd.DataFrame) -> None:
     k[0].metric("Jogos", len(bg))
     k[1].metric("Minutos", f"{mins:.0f}")
     k[2].metric("Minutos por jogo", f"{mins / max(len(bg), 1):.0f}")
-    k[3].metric("Gols / xG", f"{int(bg['totalGoals'].fillna(0).sum())} / {bg['xg'].fillna(0).sum():.2f}".replace(".", ","))
+    k[3].metric("Gols / xG", f"{_known_total(bg['totalGoals'])} / {_known_total(bg['xg'], 2)}")
     rows = _per90_rows(bg)
     if not rows.empty:
         comparison_table(rows)

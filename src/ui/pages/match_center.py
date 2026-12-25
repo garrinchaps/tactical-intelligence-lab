@@ -271,7 +271,7 @@ def _fotmob_shots(ctx: MatchContext, home: str) -> None:
     official = _official_shots(ctx)
     shots = pd.DataFrame({"lado": ["h" if _same(team_core(t), team_core(hn)) else "a" for t in sh["team_name"]],
                           "x": sh["x"], "y": sh["y"],
-                          "xg": pd.to_numeric(sh["xg"], errors="coerce") if narr else pd.to_numeric(sh["xg"], errors="coerce").fillna(0),
+                          "xg": pd.to_numeric(sh["xg"], errors="coerce"),                  # rodada 34: sem medição, "xG não medido" no mapa, nunca 0,00
                           "minuto": sh["minute"], "jogador": sh["player_name"],
                           "resultado": sh["outcome"].map(OUT_PT).fillna(sh["outcome"]),
                           "situacao": sh["situation"].map(SIT_PT).fillna(sh["situation"]), "tipo": sh["shot_type"]})

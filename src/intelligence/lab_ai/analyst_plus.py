@@ -69,13 +69,16 @@ def _subs(g: Game, team: Optional[str] = None) -> List[Dict]:
     return [e for e in g.timeline if e.get("type") == "Substitution" and (team is None or e.get("team") == team)]
 
 
-def _shots_window(g: Game, team: str, a: float, b: float) -> Tuple[int, float]:
-    s = _shots_by(g, team)
+def _shots_window(g: Game, team: str, a: float, b: float) -> Tuple[int, Optional[float]]:
+    """(chutes, xG) entre os minutos; xG None quando a fonte não o mede."""
+    from src.intelligence.lab_ai.reasoning import measures_xg
+
+    s, known = _shots_by(g, team), measures_xg(g)
     if s.empty or "minute" not in s:
-        return 0, 0.0
+        return 0, 0.0 if known else None
     m = pd.to_numeric(s["minute"], errors="coerce")
     w = s[(m >= a) & (m < b)]
-    return len(w), float(pd.to_numeric(w.get("xg"), errors="coerce").fillna(0).sum()) if "xg" in w else 0.0
+    return len(w), float(pd.to_numeric(w["xg"], errors="coerce").sum()) if known else None
 
 
 def _p90(v, mins) -> Optional[float]:
@@ -198,14 +201,15 @@ def h_pass_creation(g: Game, q: str, team: str, memory) -> Optional[str]:
         p = g.v("passes_accurate", t) or 0
         if p <= 0:
             continue
-        per[t] = {"xg": 100 * (g.v("xg", t) or 0) / p, "sh": 100 * (g.v("shots_total", t) or 0) / p,
+        per[t] = {"xg": 100 * g.v("xg", t) / p if g.has("xg") else None, "sh": 100 * (g.v("shots_total", t) or 0) / p,
                   "box": 100 * (g.v("touches_opp_box", t) or 0) / p if g.has("touches_opp_box") else None}
-        nums.append(f"{g.pt(t)}: {fmt(p, 0)} passes certos → xG {fmt(per[t]['xg'], 2)}, {fmt(per[t]['sh'], 1)} chutes"
+        nums.append(f"{g.pt(t)}: {fmt(p, 0)} passes certos → " + (f"xG {fmt(per[t]['xg'], 2)}, " if g.has("xg") else "") + f"{fmt(per[t]['sh'], 1)} chutes"
                     + (f" e {fmt(per[t]['box'], 1)} toques na área" if per[t]["box"] is not None else "")
                     + " por 100 passes certos")
-    if len(per) < 2:
+    if len(per) < 2 or not (g.has("xg") or g.has("shots_total")):
         return None
-    worst = min(per, key=lambda t: per[t]["xg"])
+    k, unit = ("xg", "xG {}") if g.has("xg") else ("sh", "{} chutes")           # rodada 34: sem xG na fonte, pelos chutes (antes comparava 0 com 0)
+    worst = min(per, key=lambda t: per[t][k])
     reading = [f"{g.pt(worst)} precisou de muito mais passes para gerar o mesmo perigo — circulação sem penetração."]
     p = _players(g)
     if not p.empty and has_col(p, "accurate_passes"):
@@ -218,9 +222,9 @@ def h_pass_creation(g: Game, q: str, team: str, memory) -> Optional[str]:
                 f"{r.player} ({g.pt(r.team)}) {int(col(low, 'accurate_passes')[i])} passes, "
                 f"{int(col(low, 'chances_created')[i])} passes para finalização"
                 for i, r in low.iterrows()) + " — zagueiros e volantes de construção naturalmente aparecem aqui.")
-    return _block(f"a pior relação passe → criação foi de **{g.pt(worst)}**: xG {fmt(per[worst]['xg'], 2)} por 100 passes "
-                  f"certos × {fmt(per[g.other(worst)]['xg'], 2)} do rival.", nums, reading,
-                  "indicador exploratório (CÁLCULO sobre os totais): não mede a dificuldade do passe, o estado do jogo "
+    return _block(f"a pior relação passe → criação foi de **{g.pt(worst)}**: {unit.format(fmt(per[worst][k], 2))} por 100 passes "
+                  f"certos × {fmt(per[g.other(worst)][k], 2)} do rival.", nums, reading,
+                  ("" if g.has("xg") else "esta fonte não mede o xG: a conta é por chutes; ") + "indicador exploratório (CÁLCULO sobre os totais): não mede a dificuldade do passe, o estado do jogo "
                   "nem o tempo de posse.")
 
 
@@ -647,7 +651,7 @@ def h_subs_impact(g: Game, q: str, team: str, memory) -> Optional[str]:
     subs = _subs(g)
     if not subs:
         return None
-    from src.intelligence.lab_ai.reasoning import _momentum_window
+    from src.intelligence.lab_ai.reasoning import _momentum_window, xgp
 
     p = _players(g)
     rows, score = [], []
@@ -667,11 +671,11 @@ def h_subs_impact(g: Game, q: str, team: str, memory) -> Optional[str]:
         sb, xb = _shots_window(g, t, max(0, m - 15), m)
         sa, xa = _shots_window(g, t, m, min(95, m + 15))
         mb, ma = _momentum_window(g, t, max(0, m - 15), m), _momentum_window(g, t, m, m + 15)
-        delta = (xa - xb) + ((ma - mb) / 50 if mb is not None and ma is not None else 0)
+        delta = (xa - xb if xa is not None and xb is not None else (sa - sb) / 10) + ((ma - mb) / 50 if mb is not None and ma is not None else 0)
         score.append((delta + (rating or 6) / 10, name, t))
         rows.append(f"{int(m)}' **{name}** ({g.pt(t)}, no lugar de {out}) — {fmt(mins, 0)} min"
                     + (f", nota {fmt(rating, 1)}" if rating is not None else "") + (f"; {', '.join(bits)}" if bits else "")
-                    + f"; time: {sb} chutes (xG {fmt(xb)}) nos 15 min antes → {sa} (xG {fmt(xa)}) nos 15 depois"
+                    + f"; time: {sb} chutes{xgp(xb)} nos 15 min antes → {sa}{xgp(xa)} nos 15 depois"
                     + (f"; pressão {mb:+.0f} → {ma:+.0f}" if mb is not None and ma is not None else ""))
     best = max(score)
     return _block(f"quem mais coincidiu com mudança no ritmo foi **{best[1]}** ({g.pt(best[2])}).", rows,
