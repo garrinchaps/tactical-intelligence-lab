@@ -361,9 +361,10 @@ def render(_ctx=None) -> None:
 
     us_u = _UT.club_matches(ids[ids["fonte"] == "understat"]["nome"].tolist() if not ids.empty and "fonte" in ids
                             else [], lake=lake) if lake is not None else pd.DataFrame()
+    base_xg = _club_xg(tuple(names), _gs_xg().db.team_version(names)) if us_u.empty else pd.DataFrame()
     _labels = _UT.tabs_with_optional(["🏠 Painel", "🗓️ Jogos", "📋 Relatório do olheiro", "🧬 Estilo e tendências",
                                       "🧭 Identidade tática", "💶 Elenco e valores", "📈 Temporada (xG)"],
-                                     "📈 Temporada (xG)", not us_u.empty)
+                                     "📈 Temporada (xG)", not us_u.empty or not base_xg.empty)
     _tabs = st.tabs(_labels, key="club_tabs", on_change="rerun")
     tP, t1, tR, t0, tI, t2 = _tabs[:6]
     t3 = _tabs[6] if len(_tabs) > 6 else None
@@ -459,7 +460,20 @@ def render(_ctx=None) -> None:
                                         caption="Fonte: Transfermarkt (transfermarkt-datasets).")
     if t3 is not None:
         with t3:
-            if t3.open is not False:          # rodada 21: só a aba aberta é montada
+            if t3.open is not False and us_u.empty:      # rodada 34: xG das fontes que ainda funcionam
+                from src.ui import charts
+
+                bx = base_xg
+                by = bx.groupby("temporada")[["xg_pro", "xg_contra"]].agg(["mean", "size"])
+                by = pd.DataFrame({"Temporada": by.index, "Jogos com xG": by[("xg_pro", "size")].values,
+                                   "xG pró por jogo": by[("xg_pro", "mean")].round(2).values,
+                                   "xG contra por jogo": by[("xg_contra", "mean")].round(2).values})
+                comparison_table(by, _UT.BASE_NOTE)
+                last = bx.sort_values("data").tail(20)
+                render_chart(charts.lines(last.assign(jogo=last["data"] + " " + last["adversario"].astype(str)), "jogo",
+                                          ["xg_pro", "xg_contra"], f"xG por jogo — últimos {len(last)}", "xG"),
+                             width="stretch")
+            elif t3.open is not False:          # rodada 21: só a aba aberta é montada
                 u = us_u
                 us_names = set(ids[ids["fonte"] == "understat"]["nome"].tolist())
                 home = u["mandante"].isin(us_names)
@@ -475,6 +489,20 @@ def render(_ctx=None) -> None:
                 render_chart(charts.lines(last.assign(jogo=last["data"] + " " + last["adversario"]), "jogo",
                                           ["xg_pro", "xg_contra"], f"xG por jogo — últimos {len(last)} (guardados)", "xG"),
                              width="stretch")
+
+
+def _gs_xg():
+    from src.ui.context import get_service
+
+    return get_service()
+
+
+@st.cache_data(show_spinner=False, ttl=3600, max_entries=64)
+def _club_xg(names: tuple, version: str) -> pd.DataFrame:
+    """Rodada 34: xG por jogo do clube pelas fontes da base (cache pela versão do time)."""
+    from src.ui import understat_tabs as _UT
+
+    return _UT.club_xg_base(_gs_xg().db, list(names))
 
 
 @_perf_timed("clubs._style_data")

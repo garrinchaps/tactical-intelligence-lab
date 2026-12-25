@@ -68,3 +68,32 @@ def test_match_picker_removido_sem_referencias():
                 continue
             assert "match_picker" not in f.read_text(encoding="utf-8", errors="ignore"), f
     assert "match_picker" not in (ROOT / "app.py").read_text(encoding="utf-8")
+
+
+def test_xg_da_base_substitui_o_understat(tmp_path):
+    """Rodada 34: com o Understat fora do ar, a aba de xG usa o xG das fontes da base (ESPN/Opta, FotMob guardada)."""
+    from src.data_hub.db import DataHubDB
+    from src.ui import understat_tabs as UT
+
+    db = DataHubDB(db_path=tmp_path / "x.db", schema_path="database/schema.sql")
+    rows = [(1, "2025-08-10", "Brasileirão", "2025", "Cruzeiro", "Bahia", "espn"),
+            (2, "2025-08-11", "Brasileirão", "2025", "Cruzeiro", "Bahia", "fotmob"),      # mesma partida, outra fonte
+            (3, "2025-08-17", "Brasileirão", "2025", "Grêmio", "Cruzeiro", "espn"),
+            (4, "2025-08-24", "Brasileirão", "2025", "Cruzeiro", "Vasco", "espn"),        # sem xG: fica fora
+            (5, "2025-08-24", "Brasileirão Feminino", "2025", "Cruzeiro", "Bahia", "espn")]
+    xg = {(1, "Cruzeiro"): 1.8, (1, "Bahia"): 0.6, (2, "Cruzeiro"): 1.7, (2, "Bahia"): 0.7,
+          (3, "Grêmio"): 1.1, (3, "Cruzeiro"): 0.9, (5, "Cruzeiro"): 2.0, (5, "Bahia"): 0.1}
+    with db.connect() as conn:
+        for mid, d, comp, season, h, a, src in rows:
+            conn.execute("INSERT INTO matches (match_id, match_date, competition_name, season_name, home_team_name, "
+                         "away_team_name, home_score, away_score, data_level, data_source) VALUES (?,?,?,?,?,?,1,0,"
+                         "'BOXSCORE',?)", (mid, d, comp, season, h, a, src))
+        for (mid, team), v in xg.items():
+            conn.execute("INSERT INTO match_team_stats (match_id, team_name, stat_key, value) VALUES (?,?,'xg',?)",
+                         (mid, team, v))
+    out = UT.club_xg_base(db, ["Cruzeiro"])
+    assert len(out) == 2                                        # mesma partida 1×, sem xG fora, feminino fora
+    g = out[out["adversario"] == "Grêmio"].iloc[0]
+    assert (g["xg_pro"], g["xg_contra"]) == (0.9, 1.1)          # visitante: lados trocados certo
+    assert UT.club_xg_base(db, []).empty and UT.club_xg_base(None, ["Cruzeiro"]).empty
+    assert "ESPN" in UT.BASE_NOTE and "fora do ar" in UT.BASE_NOTE
