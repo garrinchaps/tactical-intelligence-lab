@@ -74,6 +74,20 @@ def test_rankings_minutos_funcao_e_estabilidade_antes_e_depois():
     assert r["nota"]["n"] == 1                       # "ana" tem duas linhas antes: não dá para parear
 
 
+def test_nivel_das_competicoes_mostra_o_que_mudou_e_quantos_jogadores_o_sustentam():
+    lv = lambda c, used, prior, n: {"comp": c, "nivel": used, "nivel_previo": prior, "nivel_aprendido": used, "pares": n, "base": "modelo aprendido"}
+    a, b = ranking([("ana", "L", "26", "AZ", "ST", 900, 60.0)], {}), ranking([("ana", "L", "26", "AZ", "ST", 900, 60.0)], {})
+    a["niveis"] = [lv("La Liga 2", .9, .96, 180), lv("La Liga", .96, .96, 300), lv("Só antes", .6, .6, 4)]
+    b["niveis"] = [lv("La Liga 2", .7, .64, 175), lv("La Liga", .95, .96, 300), lv("Nova", .5, .6, 2)]
+    r = RC.rankings(a, b)["niveis"]
+    assert r["La Liga 2"] == {"previo": [.96, .64], "usado": [.9, .7], "pares": [180, 175]}
+    assert r["Só antes"]["usado"] == [.6, None] and r["Nova"]["usado"] == [None, .5]
+    m = market([(1, None, "Ana", "AZ", "ST", 70, 900)])
+    text = RC.to_md(RC.compare((m, a, {}), (m, b, {})))
+    assert "| La Liga 2 | 0,96 → 0,64 | 0,9 → 0,7 | 180 → 175 |" in text and "| La Liga |" not in text
+    assert "3 competições nos dois" not in text and "2 competições nos dois" in text
+
+
 def test_estabilidade_sem_conta_aparece_como_lacuna():
     """Todas as notas iguais numa metade: a correlação não existe. O texto diz "—", nunca "nan"."""
     a = market([(1, None, "Ana", "AZ", "ST", 70, 900)])

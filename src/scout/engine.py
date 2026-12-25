@@ -2520,13 +2520,11 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
             "fatores_neutros": neutral, "motivos": reasons}
 
 
-_SECOND_DIV = ("serie b", "série b", "championship", "segunda division", "segunda división", "laliga2", "laliga 2",
-               "serie b italia", "2. bundesliga", "ligue 2", "liga portugal 2", "primera nacional", "primera b")
-
-
 def _second_division(league) -> bool:
-    t = str(league or "").strip().lower()
-    return bool(t) and t not in ("nan", "none") and any(k in t for k in _SECOND_DIV)
+    """Rodada 34: a mesma lista do nível das ligas. A daqui tinha "laliga 2", mas não "La Liga 2", o nome que o app grava."""
+    from src.scout.evaluation import second_division
+
+    return second_division(league)
 
 
 def tactical_compatibility(candidate: Dict[str, Any], style: Dict[str, Any]) -> Dict[str, Any]:

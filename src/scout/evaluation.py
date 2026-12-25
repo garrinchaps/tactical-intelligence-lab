@@ -85,22 +85,33 @@ NOT_OBSERVED = ["pressão sem a bola", "movimentação sem a bola", "posicioname
                 " percorrida (só onde a liga mede)"]
 
 # nível das competições — ESTIMATIVA declarada (0–1), refinada pelos jogadores que atuaram em duas competições
-TIERS = [
-    (r"champions league", 1.0), (r"premier league", 1.0), (r"la ?liga", .96), (r"^bundesliga|germany.*bundesliga", .95),
+# rodada 34: a SEGUNDA divisão vem antes da primeira. O nome dela contém o da primeira, e "La Liga 2" saía com 0,96, "Primera Nacional" com o nível
+# da liga argentina (a linha própria, 0,55, vinha depois e nunca valia)… Estimativas: a espanhola igual à italiana; Portugal, Bélgica, Turquia
+# e México iguais à Primera Nacional; as de países sem linha própria (primeira = 0,60) em 0,45, a mesma proporção (≈ 0,75) das que já estavam certas.
+SECOND_TIERS = [
+    (r"^la ?liga ?(2|hypermotion)|^segunda divisi[oó]n$", .64),
+    (r"^(efl |english )?championship$", .78), (r"bra[sz]il.* s[ée]rie b|^s[ée]rie b\b", .64),
+    (r"^2\.? bundesliga", .6), (r"^ligue 2", .6), (r"^eerste divisie", .6),
+    (r"primera nacional", .55), (r"^liga portugal 2|^segunda liga", .55), (r"challenger pro league", .55), (r"turquia.*\b1\. lig\b", .55),
+    (r"m[ée]xico.*expansi[oó]n|^liga de expansi[oó]n", .55),
+    (r"esc[oó]cia.*championship|scottish championship|primera b\b|uruguai.*segunda", .45),
+]
+TIERS = SECOND_TIERS + [
+    (r"^(uefa )?champions league", 1.0), (r"^(english |inglaterra )?premier league$", 1.0), (r"^la ?liga", .96),
+    (r"^bundesliga|germany.*bundesliga", .95),
     (r"brasileir[aã]o s[ée]rie a|campeonato brasileiro s[ée]rie a", .8),
-    (r"brasileir[aã]o s[ée]rie b|campeonato brasileiro s[ée]rie b", .64),   # rodada 27: Série B estava baixa
     (r"brasileir[aã]o s[ée]rie c|campeonato brasileiro s[ée]rie c", .52),
-    (r"^serie a$|italy|it[aá]lia", .93), (r"ligue 1", .9), (r"europa league", .9), (r"primeira liga|liga portugal", .82),
+    (r"^serie a$|italy|it[aá]lia", .93), (r"^ligue 1", .9), (r"europa league", .9), (r"primeira liga|liga portugal", .82),
     (r"eredivisie", .8), (r"libertadores", .82),
     # rodada 27: Arábia/Emirados/Catar ANTES da liga belga — "Saudi Pro League" e "Emirados — Pro League" caíam em
     # "pro league" (Bélgica, 0,76) e os veteranos de lá subiam na lista dos melhores do mundo
     # rodada 28n: Emirados 0,52 → 0,58 e Catar 0,55 (Palacios, 7,97 de nota com gol/assistência quase todo jogo,
     # ficava preso no piso de 63) — ainda abaixo da Série B (0,64), para veterano de lá não subir no topo mundial
     (r"saudi|ar[aá]bia", .64), (r"emirados|emirates|\buae\b", .58), (r"catar|qatar|stars league", .55),
-    (r"championship", .78), (r"conference league", .78), (r"jupiler|b[ée]lgica|belgian|^pro league$", .76),
-    (r"copa do brasil", .75), (r"s[üu]per lig|turquia", .75), (r"liga profesional|argentina", .74),
+    (r"conference league", .78), (r"jupiler|b[ée]lgica|belgian|^pro league$", .76),
+    (r"copa do brasil", .75), (r"s[üu]per lig\b|turquia", .75), (r"liga profesional|argentina", .74),
     (r"sul-americana|sudamericana", .72), (r"liga mx|m[ée]xico", .72), (r"\bmls\b|major league", .7),
-    (r"s[ée]rie b", .64), (r"primera nacional", .55), (r"s[ée]rie c", .52),
+    (r"s[ée]rie c", .52),
     # rodada 27: estaduais (os grandes jogam, mas quem só aparece neles costuma ser de clube pequeno)
     (r"paulist|carioca|mineiro|ga[uú]cho|paranaense|catarinense|baiano|pernambucano|cearense|goiano", .5),
     (r"s[ée]rie d", .38), (r"paragu|urugu|chile|col[ôo]mbia|equador|ecuador|peru", .6), (r"bol[ií]via|venezuela", .5),
@@ -149,6 +160,11 @@ def prior_level(comp: str) -> float:
         if pat.search(c):
             return v
     return .6
+
+
+def second_division(comp: Any) -> bool:
+    c = _fold(comp)
+    return any(pat.search(c) for pat, _ in _tier_patterns()[:len(SECOND_TIERS)])
 
 
 # ------------------------------------------------------------------ 1. jogo a jogo

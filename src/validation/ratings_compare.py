@@ -121,6 +121,13 @@ def lists(a: Dict[str, Dict[str, List[Dict]]], b: Dict[str, Dict[str, List[Dict]
     return out
 
 
+def levels(a: Sequence[Dict], b: Sequence[Dict]) -> Dict[str, Dict[str, List]]:
+    """Nível de cada competição: a estimativa prévia, o que foi usado (aprendido quando há pares) e quantos jogadores ligam as réguas."""
+    x, y = ({r["comp"]: r for r in rows or []} for rows in (a, b))
+    get = lambda c, k: [d.get(c, {}).get(k) for d in (x, y)]
+    return {c: {"previo": get(c, "nivel_previo"), "usado": get(c, "nivel"), "pares": get(c, "pares")} for c in sorted(set(x) | set(y))}
+
+
 def rankings(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
     """As avaliações dos Rankings: tamanho, cobertura da função e da nota, estabilidade entre metades e mudança de quem tem par."""
     da, db = a["jogadores"], b["jogadores"]
@@ -142,6 +149,7 @@ def rankings(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
     out["nota"] = shift(m["x"], m["y"])
     full = m.dropna()
     out["ordem"] = round(float(full["x"].rank().corr(full["y"].rank())), 3) if len(full) >= 20 else None
+    out["niveis"] = levels(a.get("niveis"), b.get("niveis"))
     return out
 
 
@@ -205,7 +213,18 @@ def to_md(s: Dict[str, Any]) -> str:
           for f, v in r["familias"].items()]
     moved = lambda v: f"mediana {_x(v['mediana'])}, 80% entre {_x(v['p10'])} e {_x(v['p90'])}; mudou 3+ em {_of(v['mudou']['3'], v['n'])}, 5+ em {_of(v['mudou']['5'], v['n'])}"
     L += ["", f"Nota geral de quem tem uma linha só nos dois: {moved(r['nota'])}; ganhou nota {_i(r['nota']['ganhou'])}, perdeu {_i(r['nota']['perdeu'])}. "
-              f"Ordem dos jogadores: ρ {_x(r['ordem'])}.", "",
+              f"Ordem dos jogadores: ρ {_x(r['ordem'])}.", ""]
+    both = {c: v for c, v in r["niveis"].items() if None not in v["usado"]}
+    far = sorted((c for c, v in both.items() if abs(v["usado"][1] - v["usado"][0]) >= .03 or abs(v["previo"][1] - v["previo"][0]) >= .03),
+                 key=lambda c: -abs(both[c]["usado"][1] - both[c]["usado"][0]))
+    if both:
+        L += [f"Nível das competições (0 a 1): {_i(len(both))} competições nos dois; {_i(len(far))} mudaram 0,03 ou mais na estimativa prévia ou no "
+              "nível usado.", ""]
+    if far:
+        go = lambda v, f=_x: f"{f(v[0])} → {f(v[1])}"
+        L += ["| competição | estimativa prévia | nível usado | jogadores que ligam as réguas |", "|---|---|---|---|"]
+        L += [f"| {c} | {go(both[c]['previo'])} | {go(both[c]['usado'])} | {go(both[c]['pares'], _i)} |" for c in far] + [""]
+    L += [
           "#### Mercado do Scout", "",
           "{antes} linhas antes, {depois} depois; {pares} com par. Linhas repetidas da mesma pessoa: {repetidas_antes} antes, {repetidas_depois} "
           "depois. Sem par: {so_antes} só antes, {so_depois} só depois.".format(**{k: _i(v) for k, v in c["linhas"].items()}), "",
