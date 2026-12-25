@@ -642,7 +642,8 @@ def _transfer_rows(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, An
                      "modelo": s["modelo"], "nota_anterior": s["nota_anterior"], "minutos": s["minutos"],
                      "valor": np.log1p(v) if v else np.nan, "minutos_novo": mins, "nota_novo": nota_novo,
                      "sucesso": mins >= SUCCESS_MIN, "familia": s["family"],
-                     "titular_modelo": tit.get("modelo"), "titular_minutos": tit.get("minutos"),
+                     "titular": tit.get("core"), "titular_modelo": tit.get("modelo"),
+                     "titular_minutos": tit.get("minutos"),
                      "titular_minutos_total": tit.get("minutos_total"),
                      "titular_nota_anterior": tit.get("nota_anterior"), "corte_usado": q})
     return pd.DataFrame(rows), excl
@@ -678,8 +679,11 @@ def cut_sensitivity(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, A
     out["decisao_igual_pct"] = _r(100 * float((pt == px).mean()), 1) if len(both) else None
     out["passa_trimestral"] = int(pt.sum())
     out["passa_exato"] = int(px.sum())
-    tm = M["titular_minutos_tri"].fillna(-1) != M["titular_minutos_exa"].fillna(-1)
+    # quem é o titular (o jogador), não os minutos dele: no corte exato os minutos crescem mesmo sem trocar de titular
+    tm = M["titular_tri"].fillna("—") != M["titular_exa"].fillna("—")
     out["titular_mudou_pct"] = _r(100 * float(tm.mean()), 1)
+    tmm = M["titular_minutos_tri"].fillna(-1) != M["titular_minutos_exa"].fillna(-1)
+    out["minutos_do_titular_mudaram_pct"] = _r(100 * float(tmm.mean()), 1)
     dm = (pd.to_numeric(M["modelo_exa"], errors="coerce") - pd.to_numeric(M["modelo_tri"], errors="coerce")).abs()
     out["nota_contratado_dif_mediana"] = _r(float(dm.median()), 2) if dm.notna().any() else None
     out["nota_contratado_dif_p90"] = _r(float(dm.quantile(.9)), 2) if dm.notna().any() else None
@@ -810,7 +814,7 @@ def _starter_before(state_cache: Dict[Any, pd.DataFrame], q: str, club: str, fam
     top = rows.sort_values(["minutos_clube", "core"], ascending=[False, True]).iloc[0]
     me = st.set_index("core").loc[top["core"]]
     num = lambda v: (lambda x: None if pd.isna(x) else float(x))(pd.to_numeric(pd.Series([v]), errors="coerce").iloc[0])
-    return {"modelo": num(me.get("modelo")), "minutos": float(top["minutos_clube"]),
+    return {"core": str(top["core"]), "modelo": num(me.get("modelo")), "minutos": float(top["minutos_clube"]),
             "minutos_total": num(me.get("minutos")), "nota_anterior": num(me.get("nota_anterior"))}
 
 
@@ -1246,7 +1250,8 @@ def _starter_md(c: Dict[str, Any]) -> List[str]:
               f"{sc.get('so_no_trimestral', 0)}, só no exato {sc.get('so_no_exato', 0)})", "",
               f"- decisão passa/barrado igual: {sc.get('decisao_igual_pct')}% · passa trimestral {sc.get('passa_trimestral')}"
               f" × exato {sc.get('passa_exato')}",
-              f"- titular do clube novo mudou: {sc.get('titular_mudou_pct')}%",
+              f"- titular do clube novo mudou (outro jogador): {sc.get('titular_mudou_pct')}% · minutos do titular "
+              f"mudaram: {sc.get('minutos_do_titular_mudaram_pct')}%",
               f"- nota do contratado (diferença absoluta): mediana {sc.get('nota_contratado_dif_mediana')}, "
               f"90% até {sc.get('nota_contratado_dif_p90')}",
               f"- no corte exato, virou jogador: passa {sc.get('exato_virou_jogador_passa_pct')}% × barrado "

@@ -51,3 +51,20 @@ def test_sensibilidade_mede_as_mesmas_transferencias(tmp_path):
     res = {"regra_do_titular": {}, "corte": B.CUT_LABEL["trimestre"], "sensibilidade_do_corte": sc}
     md = "\n".join(B._starter_md(res))
     assert "Sensibilidade do corte" in md and "trimestre" in md
+
+
+def test_titular_mudou_e_a_pessoa_nao_os_minutos(tmp_path):
+    """No corte exato os minutos do titular crescem; isso não é "trocar de titular"."""
+    moves = {0: ("2024-08-26", TEAMS[3]), 6: ("2024-08-26", TEAMS[4]), 13: ("2024-08-26", TEAMS[0])}
+    db, _ = _make_db(tmp_path, moves=moves, name="p.db")
+    g, m = B.load_games(db, "2023-01-01")
+    trf = pd.DataFrame({"nome": [_name(i) for i in moves], "data": ["2024-08-26"] * 3,
+                        "de_clube": [TEAMS[0], TEAMS[0], TEAMS[1]], "para_clube": [TEAMS[3], TEAMS[4], TEAMS[0]]})
+    T = B.transfers_from_tm(trf)
+    Q, _ = B._transfer_rows(g, m, B.config(), T, None, {}, None, mode="trimestre")
+    X, _ = B._transfer_rows(g, m, B.config(), T, None, {}, None, mode="exato")
+    assert Q["titular"].notna().any()
+    sc = B.cut_sensitivity(g, m, B.config(), T, n_dates=5)
+    same = (Q.set_index("core")["titular"] == X.set_index("core")["titular"]).mean()
+    assert sc["titular_mudou_pct"] == round(100 * (1 - same), 1)
+    assert sc["minutos_do_titular_mudaram_pct"] >= sc["titular_mudou_pct"]

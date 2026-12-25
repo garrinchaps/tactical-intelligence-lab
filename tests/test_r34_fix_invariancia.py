@@ -13,7 +13,7 @@ from tests.test_r29_validacao import TEAMS, _make_db, _name
 T_DATE = "2024-08-26"
 MOVES = {0: (T_DATE, TEAMS[3]), 6: (T_DATE, TEAMS[4]), 13: (T_DATE, TEAMS[0]), 20: (T_DATE, TEAMS[5]),
          27: (T_DATE, TEAMS[1])}
-PRIOR = ["core", "data", "para", "modelo", "nota_anterior", "minutos", "familia", "titular_modelo",
+PRIOR = ["core", "data", "para", "modelo", "nota_anterior", "minutos", "familia", "titular", "titular_modelo",
          "titular_minutos", "corte_usado"]
 
 
