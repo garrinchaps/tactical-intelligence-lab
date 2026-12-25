@@ -443,6 +443,18 @@ def _known_clubs() -> list:
         return []
 
 
+def _formation_followup(question: str, club: str, formation: str, history: list) -> bool:
+    """Rodada 34: "e se eu mudar para 4-2-3-1?" — raio-X do mesmo elenco no desenho atual × no novo."""
+    from src.intelligence.agents.provider import AppProvider
+    from src.intelligence.agents.team import formation_answer
+
+    with st.spinner(f"Refazendo o raio-X do {club} no {formation}..."):
+        res = formation_answer(club, formation, AppProvider())
+    history.append({"q": question, "a": res["texto"], "match_id": int(st.session_state.get("match_id") or 0),
+                    "engine": "agentes:formacao"})
+    return True
+
+
 def _refined_answer(question: str, pedido: dict, history: list) -> bool:
     """Rodada 34: o mesmo pedido com o filtro trocado (clube e demais filtros mantidos), dito na 1ª linha."""
     from src.intelligence.agents.provider import AppProvider
@@ -587,6 +599,11 @@ def render(current_context, match_bar) -> None:
         from src.intelligence.agents import query as _AQ
 
         _last = st.session_state.get("agents_last") or {}
+        _form = _AQ.formation_of(question) if _last and (_last.get("pedido") or {}).get("clube") else None
+        if _form and not _AQ.find_club(question, [c for c in _known_clubs() if c != _last["pedido"]["clube"]]):
+            if _formation_followup(question, _last["pedido"]["clube"], _form, history):   # rodada 34
+                st.rerun()
+                return
         _ref = _AQ.refine(question, _last.get("pedido"), _known_clubs()) if _last else None
         if _ref:                                            # rodada 34: "e para a lateral esquerda?" mantém o clube
             if _refined_answer(question, _ref, history):

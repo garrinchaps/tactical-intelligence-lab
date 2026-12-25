@@ -60,3 +60,45 @@ def test_idade_minima_passa_a_valer(tmp_path, monkeypatch):
     assert res["pedido"]["idade_min"] == 28.0
     assert all(c["idade"] >= 28 for c in res["recomendados"])
     assert any("abaixo do mínimo pedido" in "; ".join(v) for v in res["vetos"].values())
+
+
+def test_formacao_citada():
+    assert Q.formation_of("e se eu mudar para 4-2-3-1?") == "4-2-3-1"
+    assert Q.formation_of("jogando no 3 - 5 - 2") == "3-5-2"
+    assert Q.formation_of("e se jogar no 9-9-9?") is None and Q.formation_of("ganhou de 2-1") is None
+
+
+def test_raio_x_no_novo_desenho(tmp_path, monkeypatch):
+    from src.intelligence.agents.team import formation_answer
+    from src.recruitment import squad_intel as SI
+
+    plan = SI.formation_plan("4-4-2")
+    assert plan["titulares"]["ST"] == 2 and plan["titulares"]["CB"] == 2
+    prov = _provider()
+    r = formation_answer("Cruzeiro", "4-4-2", prov)
+    assert r["ok"] and "Cruzeiro no 4-4-2" in r["texto"] and "centroavante 2" in r["texto"]
+    st_new = next(g for g in r["depois"]["grupos"] if g["chave"] == "ST") if any(
+        g["chave"] == "ST" for g in r["depois"]["grupos"]) else None
+    if st_new is not None:                              # 2 titulares: a régua é o 2º centroavante
+        tit = [p for p in st_new["jogadores"] if p["papel_no_elenco"] == "titular"]
+        assert len(tit) <= 2
+    r2 = formation_answer("Cruzeiro", "4-2-3-1", prov)
+    pri = r2["texto"].split("Prioridade no 4-2-3-1:")[-1].split("\n")[0]
+    assert "Meia central" not in pri                     # o 4-2-3-1 não tem meia central: nunca é prioridade
+    assert not formation_answer("Cruzeiro", "9-9", prov)["ok"]
+    from src.intelligence.agents.provider import FrameProvider
+    import pandas as pd
+
+    assert not formation_answer("Vazio", "4-4-2", FrameProvider(prov.universe(), {"Vazio": pd.DataFrame()}, [], {}))["ok"]
+
+
+def test_raio_x_padrao_nao_muda():
+    """Sem formação, o raio-X é o mesmo de antes (titulares padrão: só zagueiro com 2)."""
+    from src.recruitment import squad_intel as SI
+
+    prov = _provider()
+    roster, aliases, used = prov.roster("Cruzeiro")
+    a = SI.xray(roster, prov.universe(), prov.notes(), None, club="Cruzeiro", club_aliases=aliases, used_roles=used)
+    b = SI.xray(roster, prov.universe(), prov.notes(), None, club="Cruzeiro", club_aliases=aliases, used_roles=used,
+                starters={"CB": 2})
+    assert [(g["chave"], g["situacao"]) for g in a["grupos"]] == [(g["chave"], g["situacao"]) for g in b["grupos"]]

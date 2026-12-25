@@ -178,6 +178,18 @@ def refine(q: str, last_pedido: Optional[Dict[str, Any]], clubs: Iterable[str] =
     return merged
 
 
+def formation_of(q: str) -> Optional[str]:
+    """Rodada 34: formação citada na pergunta ("e se eu mudar para 4-2-3-1?", "jogando no 3-5-2") — só as que o
+    laboratório conhece (src/squad/formations.FORMATIONS)."""
+    from src.squad.formations import FORMATIONS
+
+    for m in re.finditer(r"(?<!\d)(\d(?:\s*-\s*\d){2,4})(?!\d)", str(q or "")):
+        f = re.sub(r"\s+", "", m.group(1))
+        if f in FORMATIONS:
+            return f
+    return None
+
+
 def find_club(q: str, clubs: Iterable[str]) -> Optional[str]:
     """Clube citado: o nome mais longo da lista que aparece inteiro na pergunta (sem acento)."""
     f = " " + fold(q) + " "

@@ -135,8 +135,11 @@ def _with_metrics(roster: pd.DataFrame, universe: Optional[pd.DataFrame]) -> pd.
 
 def xray(roster: pd.DataFrame, universe: Optional[pd.DataFrame] = None, all_notes: Optional[List[Dict]] = None,
          evaluations: Optional[pd.DataFrame] = None, club: str = "", club_aliases: Optional[List[str]] = None,
-         used_roles: Optional[set] = None, today: Optional[_dt.date] = None) -> Dict[str, Any]:
-    """Raio-X completo do elenco: grupos com papéis no elenco, situação A/B/C/D e o alvo de cada posição."""
+         used_roles: Optional[set] = None, today: Optional[_dt.date] = None,
+         starters: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
+    """Raio-X completo do elenco: grupos com papéis no elenco, situação A/B/C/D e o alvo de cada posição.
+    `starters` (rodada 34): titulares por posição da formação escolhida (ex.: 2 volantes no 4-2-3-1); padrão STARTERS."""
+    st_map = {**STARTERS, **(starters or {})}
     all_notes = all_notes or []
     aliases = list(club_aliases or ([club] if club else []))
     if roster is None or roster.empty or "papel" not in roster:
@@ -166,10 +169,10 @@ def xray(roster: pd.DataFrame, universe: Optional[pd.DataFrame] = None, all_note
                                                          and contract.get("meses") is not None
                                                          and contract["meses"] <= 7)
             young = (age is not None and age <= YOUNG and pot is not None and q is not None and pot >= q + 5
-                     and not (i < STARTERS.get(key, 1) and (mins or 0) >= STARTER_MINUTES))      # titular que joga muito já está pronto
+                     and not (i < st_map.get(key, 1) and (mins or 0) >= STARTER_MINUTES))      # titular que joga muito já está pronto
             no_level = (ref_q is not None and q is not None and age is not None and age >= 24
                         and q <= ref_q - NO_LEVEL_GAP)
-            n_st = STARTERS.get(key, 1)
+            n_st = st_map.get(key, 1)
             role = "titular" if i < n_st else "reserva" if i == n_st else "3ª opção" if i == n_st + 1 \
                 else "opção de elenco"
             if young and i > 0:
@@ -196,7 +199,7 @@ def xray(roster: pd.DataFrame, universe: Optional[pd.DataFrame] = None, all_note
             for row in imp.sort_values("_q", ascending=False, na_position="last").head(2).to_dict("records"):
                 improvised.append({"nome": row.get("nome"), "papel": row.get("papel"),
                                    "qualidade": _n(row.get("qualidade")), "papel_no_elenco": "improvisado"})
-        groups.append(classify(key, label, players, improvised, ref_q, key_dims))
+        groups.append(classify(key, label, players, improvised, ref_q, key_dims, n_starters=st_map.get(key, 1)))
     order = {"A": 0, "B": 1, "C": 2, "D": 3}
     groups.sort(key=lambda x: (order[x["situacao"]], -(x["urgencia"] or 0)))
     return {"clube": club, "grupos": groups, "referencia": None if ref_q is None else round(ref_q, 1),
@@ -217,13 +220,13 @@ def current_profile(players: List[Dict[str, Any]]) -> Dict[str, float]:
 
 
 def classify(key: str, label: str, players: List[Dict], improvised: List[Dict], ref_q: Optional[float],
-             key_dims: List[str]) -> Dict[str, Any]:
+             key_dims: List[str], n_starters: Optional[int] = None) -> Dict[str, Any]:
     """Situação A/B/C/D da posição + alvo (o que o reforço precisa ser) + porquês."""
     staying = [p for p in players if p["fica"]]
     ready = [p for p in staying if p["qualidade"] is not None and not p["sem_nivel"] and not p["jovem"]]
     youngs = [p for p in staying if p["jovem"]]
     leaving = [p for p in players if not p["fica"]]
-    n_st = STARTERS.get(key, 1)
+    n_st = n_starters or STARTERS.get(key, 1)
     rated = sorted([p for p in staying if p["qualidade"] is not None], key=lambda p: -p["qualidade"])
     # com 2 vagas, a régua é o titular MAIS FRACO (é a vaga que o reforço disputa)
     starter = rated[n_st - 1] if len(rated) >= n_st else (rated[-1] if rated else None)
@@ -359,3 +362,22 @@ def summary_text(x: Dict[str, Any]) -> List[str]:
         out.append("Nenhuma posição com necessidade estrutural ou de melhoria pela regra: contratações só por "
                    "oportunidade de mercado.")
     return out
+
+
+def formation_plan(formation: str) -> Optional[Dict[str, Any]]:
+    """Rodada 34: posições usadas e titulares por grupo do raio-X numa formação ("4-2-3-1" → 2 volantes, 1 meia
+    ofensivo, pontas, 1 centroavante). None quando a formação não existe na lista do laboratório."""
+    from src.squad.formations import FORMATIONS
+
+    slots = FORMATIONS.get(str(formation or "").strip())
+    if not slots:
+        return None
+    used, starters = set(), {}
+    for role, _x, _y in slots:
+        used.add(role)
+        key = next((g[0] for g in GROUPS if role == g[0] or role in g[2]), None)
+        if key:
+            starters[key] = starters.get(key, 0) + 1
+            used |= set(next(g[2] for g in GROUPS if g[0] == key))
+    return {"formacao": formation, "usadas": used, "titulares": starters}
+

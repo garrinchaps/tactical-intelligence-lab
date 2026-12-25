@@ -597,3 +597,42 @@ def refine_note(pedido: Dict[str, Any]) -> str:
     return (f"_Mesmo pedido para o **{pedido.get('clube')}**, com o filtro trocado — " + "; ".join(parts)
             + ". O resto do pedido continua igual._\n\n")
 
+
+def formation_answer(club: str, formation: str, provider: Any) -> Dict[str, Any]:
+    """Rodada 34: "e se eu mudar para 4-2-3-1?" — o raio-X do MESMO elenco no desenho atual × no novo: posições que
+    passam a existir ou somem, titulares por posição e o que muda na necessidade (A/B/C/D). Nada é inventado: sem
+    elenco identificado, diz isso."""
+    plan = SI.formation_plan(formation)
+    if plan is None:
+        return {"texto": f"Não conheço o desenho {formation} na lista do laboratório.", "ok": False}
+    roster, aliases, used = provider.roster(club)
+    if roster is None or roster.empty:
+        return {"texto": f"Sem elenco identificado do {club}: não dá para comparar desenhos sem inventar.", "ok": False}
+    u, notes, ev = provider.universe(), provider.notes(), provider.evaluations()
+    now = SI.xray(roster, u, notes, ev, club=club, club_aliases=aliases, used_roles=used)
+    new = SI.xray(roster, u, notes, ev, club=club, club_aliases=aliases, used_roles=plan["usadas"],
+                  starters=plan["titulares"])
+    a = {g["chave"]: g for g in now.get("grupos", [])}
+    b = {g["chave"]: g for g in new.get("grupos", []) if g["chave"] in plan["titulares"]}   # só posições do desenho
+    lines = [f"**{club} no {formation}** — o mesmo elenco, com a régua do raio-X ajustada ao desenho "
+             f"(titulares por posição: " + ", ".join(f"{SI.GROUP_LABEL.get(k, k).lower()} {n}"
+                                                   for k, n in plan["titulares"].items() if n > 1) + ")."]
+    for k in [k for k in b if k not in a]:
+        lines.append(f"- **{b[k]['rotulo']}** passa a existir: {b[k]['situacao_rotulo']}"
+                     + (f" — {b[k]['porques'][0]}" if b[k].get("porques") else ""))
+    gone = [a[k]["rotulo"] for k in a if k not in b]
+    if gone:
+        lines.append("- Deixam de ser posição do desenho: " + ", ".join(gone) + ".")
+    for k in [k for k in b if k in a and b[k]["situacao"] != a[k]["situacao"]]:
+        lines.append(f"- **{b[k]['rotulo']}**: {a[k]['situacao_rotulo']} → {b[k]['situacao_rotulo']}"
+                     + (f" — {b[k]['porques'][0]}" if b[k].get("porques") else ""))
+    if len(lines) == 1:
+        lines.append("- Nenhuma posição muda de situação: o elenco atende o novo desenho do mesmo jeito.")
+    need = [g for g in b.values() if g["situacao"] in ("A", "B")]
+    if need:
+        lines.append("Prioridade no " + formation + ": " + "; ".join(f"{g['rotulo']} ({g['situacao_rotulo']})"
+                                                                     for g in need[:4]) + ".")
+    lines.append("_Regra declarada: mesma régua do raio-X; o desenho só muda quantos titulares cada posição precisa e "
+                 "quais posições existem — não mede encaixe tático de cada jogador no novo sistema._")
+    return {"texto": "\n".join(lines), "ok": True, "antes": now, "depois": new}
+
