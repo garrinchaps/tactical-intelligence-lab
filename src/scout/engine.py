@@ -897,6 +897,8 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
 
 def _fotmob_ids(raw: pd.DataFrame) -> pd.Series:
     """O id do atleta na FotMob, escrito nos números de cada atuação dela."""
+    if "fotmob_id" in raw:                                       # a consulta já o tirou de lá
+        return pd.to_numeric(raw["fotmob_id"], errors="coerce")
     text = raw["stats_json"].astype(str) if "stats_json" in raw else pd.Series("", index=raw.index)
     return pd.to_numeric(text.str.extract(r'"fotmob_id"\s*:\s*"?(\d+)', expand=False), errors="coerce")
 
@@ -3948,28 +3950,31 @@ def youth_caps(db) -> pd.DataFrame:
     return out
 
 
-SENIOR_COMP = r"(?i)world cup|copa do mundo|qualif|elimin|friendl|amistos|copa am|nations league|liga das na|euro\b|" \
+SENIOR_COMP = r"(?i)world cup|copa do mundo|qualif|elimin|friendl|amistos|copa am|nations league|liga das na|euro\b|eurocopa|" \
               r"european championship|gold cup|africa cup|african nations|asian cup|concacaf|conmebol|finalissima"
-YOUTH_TEAM = r"(?i)\b(u-?\d{2}|sub-?\d{2}|olympic|olimpic|women|feminin)\b"
+YOUTH_TEAM = r"(?i)\b(?:u-?\d{2}|sub-?\d{2}|olympic|olimpic|women|feminin[ao]?)\b"
 
 
 def senior_caps(db, years: int = 3) -> pd.DataFrame:
     """Rodada 27e — jogos pela SELEÇÃO PRINCIPAL (adulta) nos últimos anos, por atleta (id da FotMob quando há).
     Ser convocado para a seleção principal aos 20 anos (Otávio, goleiro do Cruzeiro) é dos sinais mais fortes de
-    potencial que existem; antes só a base (Sub-17/Sub-20) entrava."""
+    potencial que existem; antes só a base (Sub-17/Sub-20) entrava.
+
+    Rodada 34: uma linha por atleta e seleção. A mesma partida na ESPN e na FotMob conta uma vez (contava duas), e dois atletas de mesmo nome
+    em seleções diferentes não se somam."""
     from src.squad.planner import national_team_key
 
     since = (pd.Timestamp.today() - pd.Timedelta(days=365 * years)).date().isoformat()
+    game = "m.competition_name, m.season_name, m.match_id, m.match_date, m.home_team_name, m.away_team_name, m.home_score, m.away_score"
     try:
         with db.connect() as conn:
             r = pd.read_sql_query(
-                """SELECT p.player_name, p.team_name, m.competition_name, m.match_id, m.match_date, p.minutes, p.rating,
+                f"""SELECT p.player_name, p.team_name, '' AS position, p.minutes, p.rating, {game},
                           CAST(json_extract(p.stats_json, '$.fotmob_id') AS INTEGER) AS fotmob_id
                    FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
                    WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0""", conn, params=(since,))
             lu = pd.read_sql_query(
-                """SELECT l.player_name, l.team_name, m.competition_name, m.match_id, m.match_date, NULL AS minutes,
-                          NULL AS rating, NULL AS fotmob_id
+                f"""SELECT l.player_name, l.team_name, '' AS position, NULL AS minutes, NULL AS rating, {game}, NULL AS fotmob_id
                    FROM match_lineups l JOIN matches m ON m.match_id = l.match_id
                    WHERE m.match_date >= ? AND l.is_starter = 1""", conn, params=(since,))
     except Exception:
@@ -3988,13 +3993,13 @@ def senior_caps(db, years: int = 3) -> pd.DataFrame:
     r = r[r["pais"].fillna("") != ""]
     if r.empty:
         return pd.DataFrame()
-    r["core"] = r["player_name"].map(player_core)
-    out = r.groupby("core").agg(selecao_principal_jogos=("match_id", "nunique"),
+    r = _one_match_once(r.assign(_core=r["player_name"].map(player_core)), db)[0]
+    r = r.assign(core=r["_core"], fotmob_id=r["_fid"])
+    out = r.groupby(["core", "pais"], sort=True).agg(selecao_principal_jogos=("match_id", "nunique"),
                                 selecao_principal_min=("minutes", lambda x: float(pd.to_numeric(x, errors="coerce").sum())),
-                                selecao_principal=("team_name", "first"), selecao_principal_pais=("pais", "first"),
-                                selecao_principal_ultimo=("match_date", "max"),
+                                selecao_principal=("team_name", "first"), selecao_principal_ultimo=("match_date", "max"),
                                 fotmob_id=("fotmob_id", "max")).reset_index()
-    return out
+    return out.rename(columns={"pais": "selecao_principal_pais"})
 
 
 def _caps_by_person(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
@@ -4022,7 +4027,7 @@ def _caps_by_person(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
     games = next((c for c in ("selecao_base_jogos", "selecao_principal_jogos") if c in out), None)
     if games:
         out = out.sort_values(games, ascending=False, kind="stable")
-    return out.drop_duplicates("core").sort_index()
+    return out.drop_duplicates([c for c in ("core", "selecao_principal_pais") if c in out]).sort_index()
 
 
 def merge_senior(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
@@ -4040,12 +4045,15 @@ def merge_senior(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
 
     nat = u.get("nacionalidade", pd.Series("", index=u.index)).map(lambda x: national_team_key(str(x or "")))
     unique = ~core.duplicated(keep=False)
-    by_core = caps.drop_duplicates("core").set_index("core")
+    by_name = caps.drop_duplicates(["core", "selecao_principal_pais"])                         # o mesmo nome pode estar em duas seleções
+    only = by_name[~by_name["core"].duplicated(keep=False)].set_index("core")["selecao_principal_pais"]
+    land = nat.where(nat.ne(""), core.map(only))                                            # sem país no cadastro: só o nome de uma seleção só
+    by_name = by_name.set_index(["core", "selecao_principal_pais"])
+    who = pd.MultiIndex.from_arrays([core, land])
     for c in cols:
         v_id = fid.map(by_id[c]) if c in by_id else pd.Series(np.nan, index=u.index)
-        country_ok = core.map(by_core["selecao_principal_pais"]).eq(nat) | nat.eq("")
-        v_core = core.where(unique & country_ok).map(by_core[c]) if c in by_core else pd.Series(np.nan, index=u.index)
-        u[c] = v_id.combine_first(v_core)
+        v_name = pd.Series(by_name[c].reindex(who).to_numpy(), index=u.index).where(unique) if c in by_name else pd.Series(np.nan, index=u.index)
+        u[c] = v_id.combine_first(v_name)
     return u
 
 

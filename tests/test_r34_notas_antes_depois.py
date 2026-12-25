@@ -141,6 +141,16 @@ def test_o_que_mudou_vai_para_o_texto_publico_sem_nome():
     assert "| nível | 12 de 12 (100%) | — |" in text and "Fulano" not in text
 
 
+def test_jogos_pela_selecao_antes_e_depois():
+    rows = [(i, None, f"Fulano{i}", "Clube", "ST", 70, 900) for i in range(5)]
+    a = market(rows).assign(selecao_principal_jogos=[4, 6, 2, np.nan, 3])
+    b = market(rows).assign(selecao_principal_jogos=[2, 6, 3, 1, np.nan])
+    r = ranking([("fulano1", "L", "26", "Clube", "ST", 900, 60.0)], {})
+    s = RC.compare((a, r, {}), (b, r, {}))
+    assert s["scout"]["selecao"] == {"pares": 3, "igual": 1, "menos": 1, "mais": 1, "ganha": 1, "perde": 1}
+    assert "Jogos pela seleção principal em três anos, de quem tem nos dois (3): iguais 1 de 3 (33%), menos 1 de 3 (33%), mais 1 de 3 (33%); passaram a ter 1, deixaram de ter 1." in RC.to_md(s)
+
+
 def test_quem_perdeu_os_minutos_e_listado_com_quem_pode_ter_ficado_com_eles():
     """Perder os minutos é o sinal de uma pessoa partida em duas: mostra também a linha do mesmo clube com nome parecido, que só existe depois."""
     a = market([(None, 9, "Arnaud Kalimuendo-Muinga", "Forest", "ST", 74, 1537), (2, None, "Bia", "PSV", "GK", 65, 900)])
