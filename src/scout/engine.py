@@ -492,7 +492,7 @@ def espn_positions(db, raw: pd.DataFrame) -> pd.DataFrame:
     return raw.assign(position=raw["position"].where(~raw.index.isin(role.index[role.ne("")]), role.reindex(raw.index)))
 
 
-def _one_match_once(raw: pd.DataFrame):
+def _one_match_once(raw: pd.DataFrame, db=None):
     """Rodada 34: a mesma partida publicada por duas fontes conta uma vez, reconhecida pelos ATLETAS (`data_hub.same_match`, a regra dos
     Rankings). Antes era pelo nome do clube: com nomes diferentes o atleta virava duas pessoas, e com nomes iguais ficava a linha com
     mais números escritos (a da ESPN) e a nota da FotMob sumia.
@@ -516,7 +516,7 @@ def _one_match_once(raw: pd.DataFrame):
     d["team_name"], d["season"] = SM.club_names(d), SM.season_names(d).where(raw["season_name"].notna())
     pairs = pd.DataFrame({"name": d["team_name"], "raw": raw["team_name"]}).dropna().drop_duplicates()
     spellings = pairs.groupby("name")["raw"].agg(sorted).to_dict()
-    own, d["core"] = d["core"], SM.athlete_names(d, registry_cores())                       # cada fonte escreve o atleta de um jeito
+    own, d["core"] = d["core"], SM.athlete_names(d, registry_cores(), SM.Lists(db) if db is not None else None)                       # cada fonte escreve o atleta de um jeito
     pick = _national(d["team_name"]) & d["_fid"].isna() & d["core"].eq(own)                 # na seleção, a grafia que ele tem no clube
     new = pd.DataFrame({"own": own, "core": d["core"]})[own.ne(d["core"])].drop_duplicates()
     new = new[~new["own"].duplicated(keep=False) & ~new["own"].isin(d.loc[d["_fid"].notna(), "core"])].set_index("own")["core"]
@@ -705,7 +705,7 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     player_names = raw["player_name"].dropna().drop_duplicates().tolist()
     player_map = {name: player_core(name) for name in player_names}
     raw["_core"] = raw["player_name"].map(player_map)
-    raw, spellings = _one_match_once(raw)
+    raw, spellings = _one_match_once(raw, db)
 
     club_values = pd.concat(
         [raw["team_name"], raw["home_team_name"], raw["away_team_name"]],
@@ -3452,7 +3452,7 @@ def club_player_stats(db, team_names: Sequence[str], days: int = 365) -> pd.Data
     if not raw["_mine"].any():
         return pd.DataFrame()
     raw["_core"] = raw["player_name"].map(player_core)
-    raw = _metrics(_one_match_once(raw)[0])
+    raw = _metrics(_one_match_once(raw, db)[0])
     raw = raw[raw["_mine"]].copy()
     raw["_minutes_num"] = pd.to_numeric(raw["minutes"], errors="coerce").fillna(0)
     raw["_rating_num"] = pd.to_numeric(raw["rating"], errors="coerce")
@@ -3844,7 +3844,7 @@ def fill_homonyms_from_club(db, universe: pd.DataFrame, days: int = 365) -> pd.D
     from src.data_lake.ids import norm as _norm
 
     raw["_core"] = raw["player_name"].map({n: player_core(n) for n in raw["player_name"].dropna().unique()})
-    raw, spellings = _one_match_once(raw)                    # rodada 34: a mesma partida em duas fontes contava em dobro
+    raw, spellings = _one_match_once(raw, db)                    # rodada 34: a mesma partida em duas fontes contava em dobro
     wanted = set(u.loc[need, "_core"].astype(str))
     other = {k: v for k, v in written_names(raw, ("team_name",)).items() if k[0] in wanted}      # (grafia do cadastro, clube) → nome que ficou
     raw = raw[raw["_core"].isin(wanted | set(other.values()))].copy()

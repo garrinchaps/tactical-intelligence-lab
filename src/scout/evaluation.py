@@ -220,7 +220,7 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
     g["game"], g["squad"] = SM.groups(g[["match_id", "core", "day", "home_score", "away_score"]].assign(team=team, name=g["team_name"]))
     g["team_name"], g["season"] = SM.club_names(g), SM.season_names(g)
     written = g["core"]
-    g["core"] = SM.athlete_names(g, registry_cores())                                        # cada fonte escreve o atleta de um jeito
+    g["core"] = SM.athlete_names(g, registry_cores(), SM.Lists(db))                                        # cada fonte escreve o atleta de um jeito
     if audit is not None:
         audit["antes"] = g.assign(written=written)
     x = g[SM.twins(g)]

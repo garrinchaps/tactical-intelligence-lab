@@ -1,0 +1,101 @@
+"""Rodada 34 — dois nomes na mesma lista (a relação da partida com o banco, ou o elenco publicado do clube) são duas pessoas.
+
+Execução 51789938328: "Benjamín Moyano" virou "Facundo Gallardo" no Estudiantes de Río Cuarto. São companheiros de time: em 5 jogos a ESPN pôs
+um onde a FotMob pôs o outro, com os mesmos minutos, e a regra dos jogos juntou os dois. A relação da partida e o elenco dizem que são dois."""
+
+import pytest
+
+from src.scout import engine as E
+from src.scout import evaluation as EV
+from tests.test_r34_fix_atleta_duas_grafias import DAYS, REST, registry, season, store  # noqa: F401
+from tests.test_r34_fix_historico_scout import _sem_elo_guardado  # noqa: F401
+from tests.test_r34_fix_partida_repetida import FM, match
+
+A, B = "Facundo Gallardo", "Benjamin Moyano"                    # FotMob, ESPN
+
+
+def bench(db, mid, team, *names):
+    """Relacionados que não entraram: estão na escalação, sem linha de números."""
+    with db.connect() as conn:
+        for n in names:
+            conn.execute("INSERT INTO match_lineups (match_id, team_name, player_name, position, is_starter) VALUES (?,?,?,'SUB',0)", (mid, team, n))
+    return db
+
+
+def fotmob_roster(db, *rows):
+    with db.connect() as conn:
+        conn.execute("CREATE TABLE fotmob_rosters (team_id INTEGER, team TEXT, player_id INTEGER, name TEXT, position TEXT, role TEXT, jersey TEXT, birth TEXT,"
+                     " height INTEGER, country TEXT, injury TEXT, market_value REAL, fetched_at TEXT, PRIMARY KEY (team_id, player_id))")
+        for i, (team, name) in enumerate(rows):
+            conn.execute("INSERT INTO fotmob_rosters (team_id, team, player_id, name, fetched_at) VALUES (?,?,?,?,'2026-12-01')", (sum(map(ord, team)), team, 900 + i, name))
+    return db
+
+
+def espn_roster(db, *rows):
+    with db.connect() as conn:
+        conn.execute("CREATE TABLE espn_rosters (team_id INTEGER, team TEXT, league TEXT, athlete_id INTEGER, name TEXT, birth TEXT, citizenship TEXT, position TEXT,"
+                     " jersey TEXT, status TEXT, injuries TEXT, fetched_at TEXT, PRIMARY KEY (team_id, athlete_id))")
+        for i, (team, name, birth) in enumerate(rows):
+            conn.execute("INSERT INTO espn_rosters (team_id, team, athlete_id, name, birth, fetched_at) VALUES (1,?,?,?,?,'2026-12-01')", (team, 900 + i, name, birth))
+    return db
+
+
+def rankings(db):
+    return EV.player_games(db, since="2026-01-01").groupby("core")["minutes"].sum()
+
+
+def scout(db):
+    h = E.load_player_history(db, days=1825)
+    return set(h["core_nome"]) | {g for x in h["grafias"] for g in str(x).split("|")}, set(h["core_nome"])
+
+
+def two(db):
+    got = rankings(db)
+    apart = {E.player_core(A), E.player_core(B)}
+    return apart <= set(got.index) and apart <= scout(db)[1]
+
+
+def test_quem_ficou_no_banco_do_outro_e_outra_pessoa(tmp_path, registry):
+    db = store(tmp_path, season(A, B))
+    assert not two(db)                                          # sem outra prova, os 6 jogos juntam: é a regra de "Hulk" × "Givanildo Vieira"
+    assert two(bench(db, 1, "AZ", B))                           # a FotMob relacionou Moyano no banco com Gallardo em campo
+
+
+def test_o_elenco_do_clube_com_os_dois_separa(tmp_path, registry):
+    assert two(fotmob_roster(store(tmp_path, season(A, B)), ("AZ Alkmaar", A), ("AZ Alkmaar", B)))
+
+
+def test_nomes_parecidos_tambem_sao_dois_quando_a_lista_tem_os_dois(tmp_path, registry):
+    a, b = "Ibrahim Fofana", "Ibrahima Fofana"
+    db = store(tmp_path, season(a, b))
+    assert not {E.player_core(a), E.player_core(b)} <= set(rankings(db).index)
+    assert {E.player_core(a), E.player_core(b)} <= set(rankings(bench(db, 2, "AZ Alkmaar", a)).index)
+
+
+def test_o_outro_nome_no_banco_do_adversario_nao_prova_nada(tmp_path, registry):
+    assert not two(bench(store(tmp_path, season(A, B)), 1, "PSV", B))
+
+
+def test_o_elenco_de_outro_clube_nao_prova_nada(tmp_path, registry):
+    assert not two(fotmob_roster(store(tmp_path, season(A, B)), ("Feyenoord", A), ("Feyenoord", B)))
+
+
+@pytest.mark.parametrize("births,apart", [(("2006-01-13", "2004-05-02"), True), (("2006-01-13", "2006-01-13"), False), (("2006-01-13", None), False)])
+def test_a_espn_repete_atleta_no_elenco_so_o_nascimento_decide(tmp_path, registry, births, apart):
+    """O elenco da ESPN tem o mesmo atleta com dois ids e duas grafias: só nascimentos diferentes dizem que são dois."""
+    assert two(espn_roster(store(tmp_path, season(A, B)), ("AZ", A, births[0]), ("AZ", B, births[1]))) is apart
+
+
+def test_um_candidato_vetado_nao_atrapalha_o_certo(tmp_path, registry):
+    """"Beto" pode ser dois atletas da outra fonte com os mesmos minutos; a relação mostra que um deles é outra pessoa: sobra o certo."""
+    ms = season(["Norberto Betuncal", "Wilson Teles"], ["Betinho"], rest_fot=REST[1:], rest_esp=REST[1:])
+    db = store(tmp_path, ms)
+    assert "wilson teles" in rankings(db).index and "betinho" in rankings(db).index          # não se escolhe no chute
+    got = rankings(bench(db, 2, "AZ Alkmaar", "Wilson Teles"))
+    assert "wilson teles" in got.index and not {"betinho", "norberto betuncal"} <= set(got.index)
+
+
+def test_o_mesmo_id_da_fotmob_continua_junto(tmp_path, registry):
+    ms = [match(i + 1, "fotmob", *FM, day=d, rating=7.0, hx=["Alemao" if i < 2 else "Alexandre Zurawski", *REST]) for i, d in enumerate(DAYS[:4])]
+    got = rankings(store(tmp_path, ms, ids={"Alemao": 5, "Alexandre Zurawski": 5}))
+    assert not {"alemao", "alexandre zurawski"} <= set(got.index)

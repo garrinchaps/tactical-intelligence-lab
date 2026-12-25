@@ -8,6 +8,7 @@ base real, sondagem 51719040798). Dois jogos diferentes no mesmo dia não têm o
 
 from __future__ import annotations
 
+import json
 from typing import Collection, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
@@ -231,14 +232,76 @@ def _pairs(d: pd.DataFrame, node: np.ndarray, core: np.ndarray) -> Tuple[pd.Data
     return p[p["eq"] >= 1].reset_index(drop=True), listed
 
 
-def athlete_names(d: pd.DataFrame, known: Collection[str] = frozenset()) -> pd.Series:
+class Lists:
+    """As listas publicadas em que dois nomes são duas pessoas: a relação de cada partida (com o banco, que não tem números) e o elenco do
+    clube, com qualquer das grafias dele nas relações. Só lê as partidas pedidas em `read`."""
+
+    def __init__(self, db):
+        self.db = db
+
+    def read(self, matches: Collection[int], codes: Dict[str, int]) -> "Lists":
+        """`codes`: os núcleos que interessam. Guarda, por núcleo, as relações e os elencos em que ele aparece."""
+        from src.data_lake.ids import player_core
+
+        self.sheets: Dict[int, Set[int]] = {}                                          # núcleo → relações
+        self.match: List[int] = []                                                     # relação → partida
+        self.club: List[str] = []                                                      # relação → clube, com a grafia da fonte
+        self.squads: Dict[int, Dict[tuple, str]] = {}                                  # núcleo → {(tabela, clube): nascimento}
+        code = lambda names: names.map({n: codes.get(player_core(str(n)), -1) for n in names.unique()})
+        ids = sorted(int(m) for m in matches)
+        with self.db.connect() as conn:
+            for i in range(0, len(ids), 4000):
+                x = pd.read_sql_query("SELECT match_id, team_name, player_name FROM match_lineups WHERE match_id IN (SELECT value FROM json_each(?))",
+                                      conn, params=[json.dumps(ids[i:i + 4000])])
+                x = x.assign(c=code(x["player_name"]))
+                x = x[x["c"] >= 0]
+                if x.empty:
+                    continue
+                x["l"] = x.groupby(["match_id", "team_name"], sort=True).ngroup() + len(self.match)
+                one = x.drop_duplicates("l").sort_values("l")
+                self.match += one["match_id"].tolist()
+                self.club += one["team_name"].map({t: _club(t) for t in one["team_name"].unique()}).tolist()
+                for c, ls in x.groupby("c")["l"]:
+                    self.sheets.setdefault(int(c), set()).update(ls.tolist())
+            clubs = set(self.club)
+            for table in ("fotmob_rosters", "espn_rosters"):
+                if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
+                    continue
+                r = pd.read_sql_query(f"SELECT team, name, birth FROM {table}", conn)
+                r = r.assign(club=r["team"].map({t: _club(t) for t in r["team"].unique()}))
+                r = r[r["club"].isin(clubs)]
+                r = r.assign(c=code(r["name"]))
+                for t in r[r["c"] >= 0].itertuples():
+                    self.squads.setdefault(int(t.c), {})[(table, t.club)] = "" if pd.isna(t.birth) else str(t.birth)[:10]
+        return self
+
+    def two(self, a: int, b: int, matches: Set[int]) -> bool:
+        """Os núcleos `a` e `b` estão na mesma relação de uma destas partidas, ou no mesmo elenco do clube que as jogou? O elenco da ESPN repete
+        atleta com dois ids: nele só nascimentos diferentes provam."""
+        mine = [i for i in self.sheets.get(a, set()) | self.sheets.get(b, set()) if self.match[i] in matches]
+        if any(i in self.sheets.get(a, set()) and i in self.sheets.get(b, set()) for i in mine):
+            return True
+        x, y = self.squads.get(a, {}), self.squads.get(b, {})
+        both = [k for k in x.keys() & y.keys() if k[0] == "fotmob_rosters" or (x[k] and y[k] and x[k] != y[k])]
+        return bool(both) and any(k[1] == self.club[i] for i in mine for k in both)
+
+
+def _club(name: object) -> str:
+    from src.data_lake.ids import team_core
+    from src.scout.engine import _club_qkey
+
+    return _club_qkey(team_core(str(name or "")))
+
+
+def athlete_names(d: pd.DataFrame, known: Collection[str] = frozenset(), lists: Optional[Lists] = None) -> pd.Series:
     """Um nome só por atleta em cada clube. A ESPN escreve "Andy Robertson" e a FotMob "Andrew Robertson"; como a fonte que fica
     (`one_source`) varia de jogo para jogo, ele virava duas pessoas com parte dos jogos cada uma (execução 51782125280: 2.083 → 429 minutos).
 
     A prova são os jogos: os dois nomes ocupam a mesma vaga, um em cada fonte, com os mesmos minutos. Com nomes parecidos basta um jogo;
     sem isso ("Hulk" × "Givanildo Vieira"), `PROOF` jogos, em `SHARE` de todos os que os dois disputaram, e nenhum outro candidato à altura.
-    Nunca se juntam dois nomes da mesma lista, nem dois ids diferentes da FotMob; na dúvida, ficam separados. O nome que fica é o do
-    cadastro (`known`: núcleos sem homônimo), depois o que tem id da FotMob, depois o mais usado.
+    Nunca se juntam dois nomes da mesma lista (com `lists`, também o banco e o elenco do clube: "Benjamín Moyano" e "Facundo Gallardo" são
+    companheiros, e a ESPN pôs um onde a FotMob pôs o outro), nem dois ids diferentes da FotMob; na dúvida, ficam separados. O nome que fica é
+    o do cadastro (`known`: núcleos sem homônimo), depois o que tem id da FotMob, depois o mais usado.
 
     `d`: match_id, squad (de `groups`), team_name (de `club_names`), core, minutes e, quando houver, _fid. Devolve o núcleo de cada linha."""
     core, cores = pd.factorize(d["core"].where(d["core"].fillna("").astype(str).ne("")), sort=True)
@@ -256,7 +319,13 @@ def athlete_names(d: pd.DataFrame, known: Collection[str] = frozenset()) -> pd.S
     pick = sorted({int(k) for k in pd.concat([p["a"], p["b"]])} | {k for e in renamed for k in e})
     rows = d["match_id"][np.isin(node, pick)]
     seen: Dict[int, set] = rows.groupby(node[np.isin(node, pick)]).agg(set).to_dict()
-    clash = lambda x, y: bool(seen[x] & seen[y]) or bool(ids.get(x) and ids.get(y) and not ids[x] & ids[y])
+    if lists is not None and pick:
+        size = len(cores) + 1
+        lists.read(rows.unique(), {cores[k % size]: k % size for k in pick})
+        two = lambda x, y: lists.two(x % size, y % size, seen[x] | seen[y])
+    else:
+        two = lambda x, y: False
+    clash = lambda x, y: bool(seen[x] & seen[y]) or bool(ids.get(x) and ids.get(y) and not ids[x] & ids[y]) or two(x, y)
     group: Dict[int, List[int]] = {}
 
     def join(x: int, y: int) -> None:
