@@ -1871,21 +1871,26 @@ Rodada 31 (24/12/2026, 1.540 testes verdes, prova fixa 232/232) — "por que nã
 - Base real: Vitinho 78 × William 74 sem característica acima dos atuais → não passa (situação C); Dodô passa como sem
   custo; Coronel 70/Palacios 73 abaixo do 2º titular (76); Kaiki cabe em 153 clubes. Detalhe em TIL_SQUAD_INTELLIGENCE §9.
 
-Rodada 34 (24/12/2026, 1.570 testes verdes, prova fixa 232/232; ramo `claude/r34-excelencia`, SEM merge; relatório
-docs/RODADA_34_RELATORIO.md, código testado em 9ce78bc):
-- ✅ "Equipe de agentes" virou "etapas de conferência" (são regras fixas em sequência, não IAs): contrato e tempo por
-  etapa (`team.STEPS`, `out["etapas"]`); achou 2 falhas caladas (Auditor com ganho desconhecido; varredura sem a coluna
-  `potencial` — o Raio-X devolvia 0 nomes).
-- ✅ Abas do Understat só com dado guardado (`src/ui/understat_tabs.py`); `match_picker.py` removido (sem uso).
-- ✅ Âncora das notas 23–47× mais rápida com resultado idêntico; Raio-X 1ª pergunta 49 → 39 s em processo frio (16 s
-  são o download), outros clubes ~4 s.
-- ✅ Chat: "e para a lateral esquerda?/e zagueiro?/e até 3 milhões?" refaz o último pedido trocando só o filtro
-  (`query.refine`); "mais de X anos" passa a valer.
+Rodada 34 (24–25/12/2026, 1.580 testes verdes, prova fixa 232/232; ramo `claude/r34-excelencia`, SEM merge;
+relatório docs/RODADA_34_RELATORIO.md, código testado em 99ae07c, revisão do ChatGPT pendente):
+- ✅ "Equipe de agentes" virou "etapas de conferência" (regras fixas em sequência, não IAs): contrato e tempo por etapa
+  (`team.STEPS`); achou 2 falhas caladas (Auditor com ganho desconhecido; varredura sem `potencial` → 0 nomes).
+- ✅ Abas do Understat só com dado guardado (`src/ui/understat_tabs.py`); aba "📈 Temporada (xG)" do clube volta com o
+  xG da ESPN/Opta e FotMob guardada (`club_xg_base`); `match_picker.py` removido.
+- ✅ Âncora das notas 23–47× mais rápida com resultado idêntico; Raio-X 1ª pergunta 49 → 35 s em processo frio (16 s
+  são o download), outros clubes ~5 s.
+- ✅ Chat: "e para a lateral esquerda?/e até 3 milhões?" refaz o último pedido trocando só o filtro (`query.refine`);
+  "e se eu mudar para 4-2-3-1?" refaz o raio-X no desenho (`squad_intel.formation_plan`, `xray(starters=)`,
+  `team.formation_answer`); "mais de X anos" passa a valer.
+- ✅ Raio-X: ♻️ redundância (`squad_intel.surplus`) e ⏳ planejamento de 3 temporadas (`succession`, titular aos 33).
 - ✅ Pré-jogo: as 3 leituras do rival viram a aba "🔍 Rival" com seletor (8 → 5 abas).
-- ✅ Prova na base real (`site-diagnostico.yml` `motores=sim`, `scripts/motores_scout.py`): os 4 motores do Scout se
-  contradizem — a régua do Raio-X barra 66/98 do Top 5, 60/78 do Recrutamento, 62/90 das Joias. Núcleo canônico
-  `src/recruitment/core.py` (uma régua para todas as abas), EXPERIMENTAL: só com `TIL_SCOUT_NUCLEO=1` (selo nos cartões e
-  coluna nas Joias); ordem e notas intactas. Falta: backtest temporal do núcleo e revisão independente.
+- ✅ Base real (`site-diagnostico.yml` `motores=sim`, `scripts/motores_scout.py`): os 4 motores do Scout se contradizem
+  (régua do Raio-X barra 66/98 do Top 5, 56/75 do Recrutamento, 62/90 das Joias). Núcleo canônico
+  `src/recruitment/core.py` (uma régua para todas as abas), EXPERIMENTAL, só com `TIL_SCOUT_NUCLEO=1`.
+- ✅ Backtest no tempo da régua do núcleo (`backtest.starter_rule`, `validacao=sim`, base cheia, corte 01/07/2025):
+  quem passa vira jogador 68,9% × 60,2% dos barrados, +8,7 pontos [IC 4,2; 13,4] em 1.997 contratações.
+- Conferido (`sondagem=34`): Ferran Torres no PSG e Álex Jiménez na Fiorentina são transferências na base (ESPN/FotMob),
+  não erro.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
