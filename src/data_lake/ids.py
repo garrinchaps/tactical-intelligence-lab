@@ -84,6 +84,7 @@ ALIASES: Dict[str, str] = {
 
 
 from functools import lru_cache as _lru_cache
+from html import unescape
 
 # rodada 34: letras INTEIRAS que o NFKD não separa em letra + acento. Eram trocadas por espaço ("Yılmaz" → "y lmaz", "Ødegaard" → "degaard"), e o
 # atleta ou clube escrito com elas numa fonte e sem elas noutra virava outro.
@@ -92,8 +93,9 @@ _LETTERS = str.maketrans({"ı": "i", "ł": "l", "Ł": "L", "ø": "o", "Ø": "O",
 
 
 def letters(text: object) -> str:
-    """O texto com essas letras escritas no alfabeto comum; o acento continua com quem chama (NFKD)."""
-    return str(text or "").translate(_LETTERS)
+    """O texto com essas letras escritas no alfabeto comum; o acento continua com quem chama (NFKD). Código de página vira a letra ("&#304;smail")."""
+    out = str(text or "")
+    return (unescape(out) if "&" in out else out).translate(_LETTERS)
 
 
 def norm(text: object) -> str:
