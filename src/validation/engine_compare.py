@@ -288,7 +288,8 @@ def price_cap(cell: Cell) -> Dict[str, Optional[float]]:
 
     top, typical = cell.financas.get("teto_eur"), cell.financas.get("tipica_eur")
     cheap = max(OP.CHEAP_EUR, .25 * typical) if typical else OP.CHEAP_EUR
-    a = cheap if cell.financas.get("nivel") == "restrita" else (.6 * top if top else None)
+    # rodada 34: a faixa mais apertada do Raio-X é a "jovem" (60% do teto); no clube restrito vale ela ou o "barato", o que for menor
+    a = min(cheap, .6 * top if top else cheap) if cell.financas.get("nivel") == "restrita" else (.6 * top if top else None)
     budget = cell.comprador.get("orcamento_proxy_eur")
     return {"A": a, "B": TOP3_DEFAULTS["fee"] * 1e6, "C": 1.2 * budget if budget else None,
             "D": E.gem_capacity(cell.comprador)[1]}
