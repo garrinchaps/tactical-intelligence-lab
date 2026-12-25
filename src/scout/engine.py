@@ -2699,8 +2699,9 @@ def _first_of_each_person(ranked: pd.DataFrame) -> List[bool]:
     Mesmo nome é a mesma pessoa quando o id da FotMob é o mesmo; sem os dois ids, quando a idade bate (±1 ano) ou falta."""
     kept: Dict[str, List[Dict[str, Any]]] = {}
     out = []
-    for r in ranked.reindex(columns=["_core", "pid", "fotmob_id", "idade"]).to_dict("records"):
-        fid, age = _num(r["fotmob_id"]), _num(r["idade"])
+    for n, r in enumerate(ranked.reindex(columns=["_core", "nome", "pid", "fotmob_id", "idade"]).to_dict("records")):
+        fid, age, name = _num(r["fotmob_id"]), _num(r["idade"]), _safe_str(r["nome"])
+        name = _safe_str(r["_core"]) or player_core(name) or name.lower() or f"sem nome {n}"      # vazio não é o mesmo nome
 
         def same(k):
             if fid is not None and k["fid"] is not None:
@@ -2709,7 +2710,7 @@ def _first_of_each_person(ranked: pd.DataFrame) -> List[bool]:
                 return True
             return age is None or k["age"] is None or abs(age - k["age"]) <= 1.0
 
-        group = kept.setdefault(str(r["_core"]), [])
+        group = kept.setdefault(name, [])
         new = not any(same(k) for k in group)
         if new:
             group.append({"fid": fid, "age": age, "pid": _safe_str(r["pid"])})

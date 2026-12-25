@@ -45,3 +45,15 @@ def test_homonimo_sem_id_com_idade_diferente_nao_e_a_mesma_pessoa():
 
 def test_quem_serve_em_duas_posicoes_aparece_uma_vez():
     assert _run([_row("fm1", "Danilo", "Time A", 28., 78., 1)], needs=("CB", "DM")) == ["fm1"]
+
+
+# Regressão de 0340e88 (o CI acusou): sem a coluna `_core`, ou com ela vazia, todos os nomes viravam a mesma pessoa quando a idade batia.
+def test_sem_a_coluna_do_nucleo_o_nome_decide():
+    d = pd.DataFrame({"nome": ["Ana Prado", "Bia Prado", "Ana Prado", "Caio Prado"], "idade": [20, 20, 20, None]})
+    assert E._first_of_each_person(d) == [True, True, False, True]
+
+
+def test_nome_que_a_normalizacao_apaga_nao_vira_outra_pessoa():
+    """O núcleo guarda só letras latinas: "李" e "王" ficam vazios. E linha sem nome nenhum nunca é a mesma pessoa que outra."""
+    d = pd.DataFrame({"nome": ["李", "王", "李", None, None], "_core": ["", "", "", "", ""], "idade": [20, 20, 20, 20, 20]})
+    assert E._first_of_each_person(d) == [True, True, False, True, True]
