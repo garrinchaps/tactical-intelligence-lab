@@ -74,6 +74,7 @@ class ValueHistory:
     def __init__(self, valuations: Optional[pd.DataFrame], names: Optional[pd.DataFrame]):
         self._memo: Dict[str, Dict[str, float]] = {}
         self._core: Dict[str, str] = {}
+        self._span: Optional[Dict[str, Tuple[int, int]]] = None      # montado no primeiro `between`
         self._v = pd.DataFrame(columns=["tid", "d", "v"])
         if valuations is None or valuations.empty:
             return
@@ -101,6 +102,19 @@ class ValueHistory:
             last = w[~w["tid"].duplicated(keep="last")]
             self._memo[cutoff] = dict(zip(last["tid"], last["v"].astype(float)))
         return self._memo[cutoff]
+
+    def between(self, start: str, end: str, core: Optional[str] = None, tid: Optional[str] = None) -> Optional[float]:
+        """Último valor publicado em [start, end) — é RESULTADO (o que aconteceu depois), nunca entra em previsão."""
+        if self._span is None:
+            t = self._v["tid"].to_numpy(dtype=object)
+            cut = np.flatnonzero(np.r_[True, t[1:] != t[:-1]]) if len(t) else np.array([], int)
+            self._span = {t[a]: (int(a), int(b)) for a, b in zip(cut, np.r_[cut[1:], len(t)])}
+            self._days, self._tid_of = self._v["d"].to_numpy(dtype="U10"), {c: i for i, c in self._core.items()}
+        a, b = self._span.get(str(tid), (0, 0)) if tid not in (None, "", "nan", "None") else (0, 0)
+        if a == b:
+            a, b = self._span.get(self._tid_of.get(core or ""), (0, 0))
+        i = a + int(np.searchsorted(self._days[a:b], str(end))) - 1
+        return float(self._v["v"].iat[i]) if i >= a and b > a and self._days[i] >= str(start) else None
 
     def at(self, cutoff: str) -> Dict[str, float]:
         """O mesmo, por núcleo do nome (só nomes com um cadastro)."""

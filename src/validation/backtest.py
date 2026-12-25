@@ -49,6 +49,7 @@ MIN_MIN_AFTER = 900          # minutos depois do corte para medir desempenho
 MIN_RATED_GAMES = 3          # jogos com nota (≥ 20 min) para a nota média valer
 MIN_N = 30                   # abaixo disto: inconclusivo
 N_BOOT = 500
+GATE_BOOT = 2000             # sorteios das portas dos motores (≈ 200 testes por alvo, corrigidos por Holm)
 RULE_BOOT = 5000             # sorteios dos intervalos da RÉGUA (decidem a conclusão): com 300 a ponta mudava de sinal
 SEED = 29
 NEW_CLUB_MIN_RATED = 450     # minutos no clube novo para medir a nota lá
@@ -709,7 +710,8 @@ def _prior_columns(q: str, part: pd.DataFrame, cache: Dict[Any, pd.DataFrame], m
                      "titular_nota_anterior": tit.get("nota_anterior"),
                      "titular_valor": np.log1p(tval) if tval else np.nan,
                      "titular_idade": market.age(tr.data, tit.get("core")) if market is not None and tit else None,
-                     "corte_usado": q})
+                     "melhor_modelo": tit.get("melhor"), "segundo_modelo": tit.get("segundo"),
+                     "opcoes_no_clube": tit.get("opcoes", 0), "corte_usado": q})
     return pd.DataFrame(rows)
 
 
@@ -977,6 +979,8 @@ def _starter_before(state_cache: Dict[Any, pd.DataFrame], q: str, club: str, fam
     (`club_minutes_at`, só jogos < q), com ≥ STARTER_MIN min, e cujo último clube antes do corte é esse (quem já tinha
     saído não é o titular). Devolve {} quando não há ninguém medido (clube/função sem cobertura).
     A nota comparada é a do estado do jogador na janela (`modelo`, uma por jogador, na função em que ele mais jogou).
+    `melhor`/`segundo`: as duas maiores notas entre os `opcoes` do clube com os mesmos minutos mínimos na função — é com
+    elas, e não com quem mais joga, que os motores do Scout comparam (`gates.py`).
     Revisão do PR #52 (P1-1): antes ordenava pelos minutos TOTAIS da janela, somando outros clubes."""
     st = state_cache.get(q)
     cm = state_cache.get(("clube", q))
@@ -1011,10 +1015,13 @@ def _starter_before(state_cache: Dict[Any, pd.DataFrame], q: str, club: str, fam
     if rows.empty:
         return {}
     top = rows.sort_values(["minutos_clube", "core"], ascending=[False, True]).iloc[0]
-    me = st.set_index("core").loc[top["core"]]
+    by = st.set_index("core")
+    me = by.loc[top["core"]]
+    rated = sorted(pd.to_numeric(by.loc[rows["core"], "modelo"], errors="coerce").dropna().astype(float), reverse=True)
     num = lambda v: (lambda x: None if pd.isna(x) else float(x))(pd.to_numeric(pd.Series([v]), errors="coerce").iloc[0])
     return {"core": str(top["core"]), "modelo": num(me.get("modelo")), "minutos": float(top["minutos_clube"]),
-            "minutos_total": num(me.get("minutos")), "nota_anterior": num(me.get("nota_anterior"))}
+            "minutos_total": num(me.get("minutos")), "nota_anterior": num(me.get("nota_anterior")),
+            "melhor": rated[0] if rated else None, "segundo": rated[1] if rated[1:] else None, "opcoes": len(rated)}
 
 
 def starter_rule(D: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N,
@@ -1346,10 +1353,13 @@ def run(db, cutoffs: Optional[List[str]] = None, cfg: Optional[Dict[str, Any]] =
         seed: int = SEED, min_n: int = MIN_N, valuations: Optional[pd.DataFrame] = None,
         names: Optional[pd.DataFrame] = None, transfers: Optional[pd.DataFrame] = None,
         use_lake: bool = True, say: Callable[[str], None] = lambda m: None,
-        exact_dates: int = 0, rule_boot: Optional[int] = None, workers: int = 1) -> Dict[str, Any]:
+        exact_dates: int = 0, rule_boot: Optional[int] = None, workers: int = 1,
+        scale: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """`exact_dates`: 0 = só o corte trimestral; N = mede o corte exato em N datas sorteadas; −1 = corte EXATO em todas as
-    contratações (o resultado principal passa a ser o exato, e o trimestral vira a comparação)."""
+    contratações (o resultado principal passa a ser o exato, e o trimestral vira a comparação). `scale` (`gates.scale_from`):
+    quantos pontos da nota por desempenho valem 1 ponto de overall, para as margens dos motores."""
     from src.validation import contexts as CX
+    from src.validation import gates as GT
     from src.validation.market_history import Market
 
     t0 = time.time()
@@ -1425,6 +1435,12 @@ def run(db, cutoffs: Optional[List[str]] = None, cfg: Optional[Dict[str, Any]] =
         D = D.assign(sucesso_num=D["sucesso"].astype(float))
         con["contextos"] = CX.compare(D, "sucesso_num", CX.labels(D, "familia", "competicao"), kind="auc", n_boot=n_boot,
                                       seed=seed)
+        say("a porta de entrada de cada motor…")
+        con["escala"], ratio = scale, (scale or {}).get("escala", 1.0)
+        draws = dict(escala=ratio, n_boot=min(rule_boot or n_boot, GATE_BOOT), seed=seed)
+        con["portas"] = {"virou jogador do clube novo (900+ min em um ano)": GT.evaluate(D, **draws),
+                         "o valor de mercado publicado subiu (4 a 12 meses depois)":
+                             GT.evaluate(D.assign(valorizou=GT.appreciation(D, market)), "valorizou", **draws)}
     if exact and len(D):
         say("o mesmo com o corte trimestral, para comparar…")
         Q, _ = _transfer_rows(games, matches, cfg, kept["T"], market, state_cache, span, mode="trimestre",
@@ -1518,6 +1534,7 @@ def _signings_md(c: Dict[str, Any]) -> List[str]:
 def summary_md(report: Dict[str, Any]) -> str:
     """Só números agregados (e no máximo 10 + 12 casos com nome, sem valor de mercado, taxa nem contrato)."""
     from src.validation import contexts as CX
+    from src.validation import gates as GT
 
     L = ["## Validação fora da amostra das notas (rodada 29)", "",
          f"Base: {report.get('base')} · cortes: {', '.join(report.get('cortes') or []) or '—'} · "
@@ -1541,6 +1558,8 @@ def summary_md(report: Dict[str, Any]) -> str:
     if c.get("contextos"):
         L += ["", "### Contratações: em que contexto cada previsor acerta mais quem vira jogador", ""]
         L += CX.compare_md(c["contextos"], "virou jogador do clube novo (900+ min em um ano)")
+    if c.get("portas"):
+        L += [""] + GT.to_md(c["portas"], c.get("escala"))
     old = report.get("contratacoes_pelos_jogos")
     if old:
         L += ["", "### O método das execuções anteriores (contratações detectadas pelos jogos), para comparar"]
@@ -1667,9 +1686,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     t0 = time.time()
     say = lambda m: print(f"  [{time.time() - t0:6.0f} s] {m}", flush=True)
     cuts = [_iso(c.strip()) for c in a.cortes.split(",") if c.strip()]
+    from src.validation.gates import scale_today
+
     rep = run(DataHubDB(), cuts or None, config(a.janela, a.horizonte, a.min_antes, a.min_depois),
               n_boot=a.bootstrap, seed=a.semente, say=say, exact_dates=a.corte_exato, rule_boot=a.bootstrap_regua,
-              workers=a.processos)
+              workers=a.processos, scale=scale_today())
     p = save(rep, Path(a.saida))
     md = summary_md(rep)
     print(md)

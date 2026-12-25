@@ -2809,12 +2809,12 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
         if starter_q is not None:
             age_c = pd.to_numeric(candidates.get("idade", pd.Series(np.nan, index=candidates.index)), errors="coerce")
             pot = pd.to_numeric(candidates.get("potencial_teto", pd.Series(np.nan, index=candidates.index)), errors="coerce")
-            keep = (q >= starter_q - 2) | ((age_c <= 21) & (pot.fillna(q) >= starter_q)) | (contract_score >= 83)
+            keep = (q >= starter_q - TOP5_BELOW) | ((age_c <= TOP5_YOUNG) & (pot.fillna(q) >= starter_q)) | (contract_score >= 83)
             if trace is not None:
                 known = pd.to_numeric(candidates.get("qualidade", pd.Series(np.nan, index=candidates.index)),
                                       errors="coerce").notna()
                 trace.out("sem_nota", candidates.index[~keep & ~known], "sem nota: entrou na conta como 48")
-                trace.out("nivel", candidates.index[~keep & known], f"mais de 2 abaixo do titular ({starter_q:.0f})")
+                trace.out("nivel", candidates.index[~keep & known], f"mais de {TOP5_BELOW:.0f} abaixo do titular ({starter_q:.0f})")
             candidates = candidates[keep]
             if candidates.empty:
                 continue
@@ -2888,7 +2888,11 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
     return unique
 
 
-# filtros de fábrica da lista "Três melhores por posição" (a aba e a comparação dos motores usam os mesmos)
+# regras de entrada do Top 5 e das Joias (a tela, a comparação dos motores e a medição no passado usam as mesmas)
+TOP5_BELOW = 2.0                     # quantos pontos abaixo do titular ainda entram
+TOP5_YOUNG = 21                      # até esta idade entra também pelo potencial
+GEM_AGE = 23
+# filtros de fábrica da lista "Três melhores por posição"
 TOP3_DEFAULTS = {"age": (18, 30), "q": 55, "fee": 30.0}
 
 
@@ -2922,7 +2926,7 @@ def young_gems(pool: pd.DataFrame, financial: Dict[str, Any], cap_eur: Optional[
         col("valor_mercado_eur"), col("clube_valor_total_eur")
     aff = pool["nacionalidade"].map(lambda n: (nm.get(_first_nat(n)) or (50, ""))[0]).astype(float) \
         if "nacionalidade" in pool else pd.Series(50.0, index=pool.index)
-    rules = [("idade_desconhecida", ages.notna()), ("idade", ages.le(23)), ("sem_potencial", pot.notna()),
+    rules = [("idade_desconhecida", ages.notna()), ("idade", ages.le(GEM_AGE)), ("sem_potencial", pot.notna()),
              ("valor_desconhecido", mv.notna() | keep_unknown), ("preco", mv.isna() | mv.le(cap)),
              ("adaptacao", aff >= 45), ("porte", cv.isna() | (own_value is None) | (cv <= (own_value or 0) * 1.5))]
     ok = pd.Series(True, index=pool.index)

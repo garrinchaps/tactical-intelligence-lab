@@ -15,7 +15,7 @@ import streamlit as st
 from src.recruitment import alternatives as Al
 from src.recruitment import decide as Dc
 from src.recruitment import needs as Nd
-from src.recruitment.profile import DEALS, OBJECTIVES, RISKS, ROLES_IN_SQUAD, TRAITS, SearchProfile, from_need
+from src.recruitment.profile import DEALS, FORM_AGE, OBJECTIVES, RISKS, ROLES_IN_SQUAD, TRAITS, SearchProfile, from_need
 from src.scout import roles as R
 from src.scout.engine import ROLE_LABELS
 from src.ui.components import comparison_table, empty_state
@@ -105,8 +105,8 @@ def _profile_form(needs: list, team: str, budget: Optional[float], key: str) -> 
         role_sq = c.selectbox("Para ser", list(ROLES_IN_SQUAD), index=list(ROLES_IN_SQUAD).index(base.papel_no_elenco),
                               format_func=ROLES_IN_SQUAD.get)
         d, e, f = st.columns(3)
-        amin = d.number_input("Idade mínima", 15, 45, int(base.idade_min or 16))
-        amax = e.number_input("Idade máxima", 15, 45, int(base.idade_max or 34))
+        amin = d.number_input("Idade mínima", 15, 45, int(base.idade_min or FORM_AGE[0]))
+        amax = e.number_input("Idade máxima", 15, 45, int(base.idade_max or FORM_AGE[1]))
         verba = f.number_input("Verba de transferência (€ mi, 0 = desconhecida)", 0.0, 500.0,
                                float((base.orcamento_eur or 0) / 1e6), step=.5)
         g, h, i = st.columns(3)

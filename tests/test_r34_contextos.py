@@ -76,3 +76,10 @@ def test_cobertura_fecha_a_conta():
     assert [r["temporada"] for r in c["por_temporada"]] == ["jul/2023 a jun/2024", "jul/2024 a jun/2025"]
     assert c["por_competicao"][-1]["comp"] == "outras 5" and len(c["por_competicao"]) == 5
     assert {r["funcao"] for r in c["por_funcao"]} == {"centroavante", "goleiro", "sem função medida"}
+
+
+def test_a_contagem_sem_correcao_inclui_o_p_que_arredonda_para_zero():
+    """Execução 51711593410: "22 com p < 0,05 sem correção, 40 depois dela" — impossível. Um p de 0,0000 virava 1."""
+    t = CX.compare(_rows(), "nota", CX.labels(_rows(), "family", "comp"), n_boot=120)
+    assert any(c["p"] == 0.0 for r in t["linhas"] for c in r.get("laboratorio_menos", {}).values())
+    assert t["com_ic_fora_do_zero"] >= t["sobrevivem_a_correcao"] > 0

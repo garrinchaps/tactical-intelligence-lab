@@ -131,7 +131,7 @@ def top5(u: pd.DataFrame, cell: Cell) -> Run:
     """B: "Três melhores por posição" com os filtros de fábrica da aba (a lista aqui vai até o 5º)."""
     from src.scout import engine as E
 
-    run = Run("B", regua=_roster_best(cell, exact=True, below=2.0))
+    run = Run("B", regua=_roster_best(cell, exact=True, below=E.TOP5_BELOW))
     out = E.recommend(market(u), [{"papel": cell.papel, "urgencia": cell.urgencia}], cell.comprador, cell.pais, cell.liga,
                       roster=cell.elenco, season=cell.temporada, trace=run.trace)
     lines = pd.Series(run.trace.ordem, index=out.index, dtype=object)
@@ -197,8 +197,8 @@ def search_profile(cell: Cell):
     from src.recruitment import profile as PR
 
     p = PR.from_need({"papel": cell.papel}, cell.clube, cell.comprador.get("orcamento_proxy_eur"))
-    p.idade_min = 16.0 if p.idade_min is None else p.idade_min
-    p.idade_max = 34.0 if p.idade_max is None else p.idade_max
+    p.idade_min = float(PR.FORM_AGE[0]) if p.idade_min is None else p.idade_min
+    p.idade_max = float(PR.FORM_AGE[1]) if p.idade_max is None else p.idade_max
     return p
 
 

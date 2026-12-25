@@ -40,6 +40,8 @@ BANDS = [
 ]
 BAND_LABEL = {k: v for k, v, _ in BANDS}
 PROFILE_GAIN = 2.0
+READY_AGE = 31                       # idade máxima das faixas "pronto" e "barato"
+YOUNG_WHEN_ASKED = 24                # quando o elenco pede um jovem, a faixa "jovem" vai até esta idade
 
 
 def band_label(c: Dict[str, Any]) -> str:
@@ -172,7 +174,7 @@ def scan(universe: pd.DataFrame, group: Dict[str, Any], club: str, finance: Dict
                 default=None)
     if floor is not None:                                 # só quem pode ao menos disputar posição (ou jovem acima)
         pot, age = _num(pool, "potencial"), _num(pool, "idade")    # r34: coluna ausente = vazio, não escalar
-        young_age = 24 if target.get("jovem_prioridade") else SI.YOUNG
+        young_age = YOUNG_WHEN_ASKED if target.get("jovem_prioridade") else SI.YOUNG
         keep = (q >= floor - 1) | ((age <= young_age) & (pot >= min(young_best or floor, floor) + 2))
         keep = keep.fillna(False).astype(bool)
         if trace is not None:
@@ -292,7 +294,7 @@ def _band(c, free, target, best, young_best, cap, cheap, restricted) -> Optional
         return None
     if free and useful and (age is None or age <= 33):
         return "gratis"
-    young_age = 24 if target.get("jovem_prioridade") else SI.YOUNG
+    young_age = YOUNG_WHEN_ASKED if target.get("jovem_prioridade") else SI.YOUNG
     pot_bar = target.get("potencial_minimo_jovem") or (max(x for x in (young_best, best, 0) if x is not None) + 2)
     young_ok = age is not None and age <= young_age and pot is not None and pot >= pot_bar
     # jovem que JÁ é do nível de titular não é "para desenvolver": é pronto (e ainda cresce)
@@ -301,16 +303,16 @@ def _band(c, free, target, best, young_best, cap, cheap, restricted) -> Optional
         return "pronto"
     if young_ok and (val is None or not cap or val <= .6 * cap):
         return "jovem"
-    if val is not None and val <= cheap and useful and (age is None or age <= 31):
+    if val is not None and val <= cheap and useful and (age is None or age <= READY_AGE):
         return "barato"
     if restricted:
         return None
-    if min_t is not None and qq >= min_t and (age is None or age <= 31) and (val is None or not cap or val <= cap):
+    if min_t is not None and qq >= min_t and (age is None or age <= READY_AGE) and (val is None or not cap or val <= cap):
         return "pronto"
     # perfil diferente: acima do titular E melhor que os atuais em 2+ características da posição (com números dos
     # dois lados) — é o "lateral mais defensivo" que o elenco não tem, mesmo sem ser MUITO melhor no geral
     if (best is not None and qq >= best + PROFILE_GAIN and len(c.get("dimensoes_melhores") or []) >= 2
-            and (age is None or age <= 31) and (val is None or not cap or val <= cap)):
+            and (age is None or age <= READY_AGE) and (val is None or not cap or val <= cap)):
         c["perfil_diferente"] = True
         return "pronto"
     if best is not None and qq >= best + 6 and (age is None or age <= 30):

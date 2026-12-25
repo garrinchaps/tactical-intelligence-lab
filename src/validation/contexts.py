@@ -138,7 +138,7 @@ def compare(d: pd.DataFrame, target: str, groups: Dict[str, pd.Series], who: str
         sure = adj is not None and adj < .05
         c["veredito"] = ("laboratório melhor" if sure and c["delta"] > 0 else f"{PREDICTOR_PT[p]} melhor" if sure else
                          "sem diferença demonstrada")
-    raw = sum(1 for r, p in cells if (r["laboratorio_menos"][p]["p"] or 1) < .05)
+    raw = sum(1 for r, p in cells if r["laboratorio_menos"][p]["p"] is not None and r["laboratorio_menos"][p]["p"] < .05)
     kept = sum(1 for r, p in cells if r["laboratorio_menos"][p]["veredito"] != "sem diferença demonstrada")
     return {"alvo": target, "medida": kind, "previsores": preds, "linhas": rows, "comparacoes": len(cells),
             "com_ic_fora_do_zero": raw, "sobrevivem_a_correcao": kept, "esperadas_por_acaso": _r(.05 * len(cells), 1)}
