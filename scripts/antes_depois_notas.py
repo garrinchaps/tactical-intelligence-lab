@@ -22,6 +22,7 @@ from typing import Any, Dict, List
 TOOL = Path(__file__).resolve().parents[1]
 LABELS = {"antes": "antes", "depois": "depois"}
 # o que cada versão refaz: nunca vem da pasta do app (a comparação seria com a fotografia guardada, não com o código)
+SEASON = ("2025-07-01", "2026-07-01")                    # temporada inteira, já encerrada: conferência dos minutos com a terceira fonte
 REBUILT = ("evaluations", "scout_universe", "elo_", "overall_calibration", "catalogo_")
 
 
@@ -94,6 +95,10 @@ def build() -> None:
     EV.save(res)
     out["rankings_s"], out["jogos"] = round(time.time() - t), res.get("jogos")
     del res
+    g = EV.player_games(db, since=SEASON[0], until=SEASON[1])                          # para conferir com a terceira fonte
+    g[["core", "day", "minutes"]].to_parquet("atuacoes.parquet")
+    out["atuacoes"] = len(g)
+    del g
     t = time.time()
     data = S.build_universe(db)
     out["scout_s"], out["linhas"] = round(time.time() - t), len(data["universe"])
@@ -147,13 +152,31 @@ def run(info: Dict[str, Any], old: Path, new: Path, work: Path) -> Dict[str, Any
     a, b = ((*result(builds[n]), eng[n]["listas"]) for n in roots)
     s = RC.compare(a, b)
     s["montagem"] = made
+    s["terceira"] = third(builds, a[0], b[0])
     s["recusa"] = S.validate_candidate({"universe": b[0]}, {"jogadores": len(a[0])})
     return {"numeros": s, "motores": eng, "nomes": names(RC, a, b)}
 
 
+def third(builds: Dict[str, Path], before, after) -> Dict[str, Any]:
+    """Os minutos das duas versões conferidos com as aparições do Transfermarkt."""
+    from datetime import date
+
+    import pandas as pd
+
+    from src.squad import data as D
+    from src.validation import minutes_check as MC
+
+    tm = D.table("tm_aparicoes", ["jogo_id", "transfermarkt_id", "nome", "data", "minutos"])
+    season = tm[tm["data"].astype(str).between(SEASON[0], SEASON[1], inclusive="left")] if not tm.empty else tm
+    ours = {n: pd.read_parquet(f / "atuacoes.parquet") for n, f in builds.items()}
+    return {"aparicoes": MC.appearances(ours, season), "ano": MC.totals({"antes": before, "depois": after}, tm, date.today().isoformat())}
+
+
 def names(RC, a: tuple, b: tuple) -> List[str]:
     """Quem mais mudou de nota e quem entra ou sai de cada lista (artefato de 1 dia)."""
-    L = ["## Quem mais mudou na nota do Scout (900+ minutos)", *RC.movers(a[0], b[0], RC.pair(a[0], b[0])[0]), "", "## Listas dos motores"]
+    p = RC.pair(a[0], b[0])[0]
+    L = ["## Os 30 primeiros do mercado, antes e depois", *RC.leaders(a[0], b[0], p), "", "## Quem mais mudou na nota do Scout (900+ minutos)",
+         *RC.movers(a[0], b[0], p), "", "## Listas dos motores"]
     tag = lambda p: f"{p['nome']} ({p['clube']}, {p['papel']})"
     for cell, engines in a[2].items():
         for m, x in engines.items():
@@ -176,6 +199,7 @@ def main() -> int:
     BR.check_app_base(info)
     from src.data_hub.db import DataHubDB
     from src.recruitment import market_intel as MI
+    from src.validation import minutes_check as MC
     from src.validation import ratings_compare as RC
 
     MI.seed(DataHubDB())                                 # as notas de mercado entram antes: as duas baterias leem as mesmas
@@ -188,7 +212,8 @@ def main() -> int:
         f"Antes: código {sha(old)}. Depois: código {sha(TOOL)}. Montagem (Rankings + Scout) em {made['antes']['rankings_s']} + "
         f"{made['antes']['scout_s']} s antes e {made['depois']['rankings_s']} + {made['depois']['scout_s']} s depois; pico de memória "
         f"{made['antes']['pico_mb']} e {made['depois']['pico_mb']} MB.",
-        "A trava da fotografia " + (f"RECUSARIA a nova: {s['recusa']}." if s["recusa"] else "aceita a nova no lugar da antiga."), "", RC.to_md(s)])
+        "A trava da fotografia " + (f"RECUSARIA a nova: {s['recusa']}." if s["recusa"] else "aceita a nova no lugar da antiga."), "",
+        MC.to_md(s["terceira"]["aparicoes"], s["terceira"]["ano"]), f"Temporada conferida: {SEASON[0]} a {SEASON[1]} (exclusive).", "", RC.to_md(s)])
     print(text)
     print("::group::números agregados (JSON, sem nomes)")
     print(json.dumps(s, ensure_ascii=False, default=float))

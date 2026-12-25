@@ -176,3 +176,19 @@ def test_cada_opcao_da_sondagem_tem_o_seu_passo_e_o_script_existe():
     assert steps == {"sim", "34", "cobertura", "28t", "notas"} and all(o in text.split("sondagem:")[1][:500] for o in steps)
     scripts = re.findall(r"python \S*tool/(scripts/\w+\.py)", text)
     assert len(scripts) >= 9 and all((root / f).exists() for f in scripts)
+
+
+def test_linha_sem_clube_ou_com_selecao_no_lugar_do_clube_e_contada():
+    """Um jogo de seleção sem id virava uma segunda pessoa sem clube: o mercado tem de mostrar quantas linhas assim existem."""
+    a = market([(1, None, "Ana", "AZ", "ST", 70, 900), (None, None, "Ana", "", "ST", 60, 180), (None, None, "Bia", "Brazil", "ST", 60, 180)])
+    b = market([(1, None, "Ana", "AZ", "ST", 70, 1080)])
+    s = RC.scout(a, b)
+    assert s["sem_clube"] == [2, 0]
+
+
+def test_os_primeiros_do_mercado_antes_e_depois_com_a_colocacao_na_outra_versao():
+    a = market([(i, None, f"P{i}", "X", "ST", 90 - i, 900) for i in range(5)])
+    b = a.assign(qualidade=[90, 80, 88, 87, 86])
+    text = RC.leaders(a, b, RC.pair(a, b)[0], n=3)
+    assert text[0].startswith("- antes: 1. P0 90 (depois 1.º, 90) · 2. P1 89 (depois 5.º, 80) · 3. P2 88")
+    assert text[1].startswith("- depois: 1. P0 90 (antes 1.º, 90) · 2. P2 88 (antes 3.º, 88)") and len(text) == 2

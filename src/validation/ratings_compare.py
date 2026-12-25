@@ -153,10 +153,19 @@ def rankings(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _clubless(d: pd.DataFrame) -> int:
+    """Linhas do mercado sem clube, ou com uma seleção no lugar dele."""
+    from src.squad.planner import national_team_key
+
+    club = d["clube"].fillna("").astype(str).str.strip() if "clube" in d else pd.Series("", index=d.index)
+    odd = {c for c in club.unique() if c in ("", "None", "nan") or national_team_key(c)}
+    return int(club.isin(odd).sum())
+
+
 def scout(a: pd.DataFrame, b: pd.DataFrame) -> Dict[str, Any]:
     p, n = pair(a, b)
     x, y = a.loc[p["a"]], b.loc[p["b"]]
-    out: Dict[str, Any] = {"linhas": n, "topo": top(a, b, p, "qualidade")}
+    out: Dict[str, Any] = {"linhas": n, "topo": top(a, b, p, "qualidade"), "sem_clube": [_clubless(a), _clubless(b)]}
     out["colunas"] = {c: shift(_num(x, c), _num(y, c)) for c, _ in COLUMNS}
     q = pd.DataFrame({"x": _num(x, "qualidade").to_numpy(), "y": _num(y, "qualidade").to_numpy(), "papel": y["papel"].fillna("").astype(str).to_numpy()})
     from src.scout.overall import FAMILY
@@ -177,6 +186,23 @@ def compare(before: tuple, after: tuple) -> Dict[str, Any]:
     if any(not isinstance(x[0], pd.DataFrame) or x[0].empty for x in (before, after)):
         raise ValueError("mercado do Scout vazio: sem comparação (não são zero mudanças)")
     return {"scout": scout(before[0], after[0]), "rankings": rankings(before[1], after[1]), "motores": lists(before[2], after[2])}
+
+
+def leaders(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame, n: int = 30) -> List[str]:
+    """Os n primeiros do mercado em cada versão, com a colocação e a nota na outra (com nomes: só no artefato de 1 dia)."""
+    qa, qb = _num(a, "qualidade"), _num(b, "qualidade")
+    place = lambda q: q.rank(ascending=False, method="min")
+    pa, pb, to = place(qa), place(qb), dict(zip(p["a"], p["b"]))
+    back = {j: i for i, j in to.items()}
+    out = []
+    for label, other, d, q, q2, p2, link in (("antes", "depois", a, qa, qb, pb, to), ("depois", "antes", b, qb, qa, pa, back)):
+        rows = []
+        for k, i in enumerate(q.dropna().sort_values(ascending=False, kind="stable").index[:n], 1):
+            j = link.get(i)
+            where = f"{other} {int(p2[j])}.º, {q2[j]:g}" if j is not None and pd.notna(q2[j]) else f"{other} sem nota"
+            rows.append(f"{k}. {d.at[i, 'nome']} {q[i]:g} ({where})")
+        out.append(f"- {label}: " + " · ".join(rows))
+    return out
 
 
 def movers(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame, n: int = 40, min_minutes: float = 900) -> List[str]:
@@ -227,7 +253,8 @@ def to_md(s: Dict[str, Any]) -> str:
     L += [
           "#### Mercado do Scout", "",
           "{antes} linhas antes, {depois} depois; {pares} com par. Linhas repetidas da mesma pessoa: {repetidas_antes} antes, {repetidas_depois} "
-          "depois. Sem par: {so_antes} só antes, {so_depois} só depois.".format(**{k: _i(v) for k, v in c["linhas"].items()}), "",
+          "depois. Sem par: {so_antes} só antes, {so_depois} só depois.".format(**{k: _i(v) for k, v in c["linhas"].items()})
+          + " Sem clube, ou com uma seleção no lugar do clube: {} antes, {} depois.".format(*map(_i, c["sem_clube"])), "",
           "| número | pares | mediana da mudança | 80% entre | mudou 1+ | 3+ | 5+ | ganhou | perdeu |", "|---|---|---|---|---|---|---|---|---|"]
     names = dict(COLUMNS)
     line = lambda n, v: (f"| {n} | {_i(v['n'])} | {_x(v['mediana'])} | {_x(v['p10'])} e {_x(v['p90'])} | {_of(v['mudou']['1'], v['n'])} | "
