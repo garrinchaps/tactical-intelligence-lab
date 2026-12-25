@@ -39,7 +39,7 @@ class GroundTruthSet:
         return GroundTruthSet([f for f, k in zip(self.facts, keep) if k], self.labels)
 
     @classmethod
-    def from_evidence(cls, evidence: Any, skip_keys: Tuple[str, ...] = ("user_query",)) -> "GroundTruthSet":
+    def from_evidence(cls, evidence: Any, skip_keys: Tuple[str, ...] = ("user_query", "generated_at")) -> "GroundTruthSet":
         facts: List[Fact] = []
         labels: Dict[str, str] = {}
 
