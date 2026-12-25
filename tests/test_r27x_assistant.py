@@ -142,12 +142,12 @@ def test_homonym_history_keeps_each_club_separate(tmp_path):
     db_path = tmp_path / "h.db"
     c = sqlite3.connect(db_path)
     c.execute("CREATE TABLE matches (match_id INTEGER, match_date TEXT, competition_name TEXT, home_team_name TEXT, "
-              "away_team_name TEXT)")
+              "away_team_name TEXT, season_name TEXT, home_score INTEGER, away_score INTEGER, data_source TEXT)")
     c.execute("CREATE TABLE match_player_stats (match_id INTEGER, player_name TEXT, team_name TEXT, minutes REAL, "
               "rating REAL)")
     today = date.today().isoformat()
-    c.executemany("INSERT INTO matches VALUES (?,?,?,?,?)", [(1, today, "LaLiga", "Barcelona", "X"),
-                                                             (2, today, "LigaPro", "Barcelona SC", "Y")])
+    c.executemany("INSERT INTO matches VALUES (?,?,?,?,?,'2026',1,0,'fotmob')", [(1, today, "LaLiga", "Barcelona", "X"),
+                                                                                 (2, today, "LigaPro", "Barcelona SC", "Y")])
     c.executemany("INSERT INTO match_player_stats VALUES (?,?,?,?,?)", [(1, "Pedri", "Barcelona", 90, 7.5),
                                                                         (2, "Pedri", "Barcelona SC", 30, 6.0)])
     c.commit()

@@ -5,7 +5,7 @@ Usa dados observados do lake/SQLite; estimativas financeiras e projeções táti
 
 from __future__ import annotations
 
-from src.data_hub.gender import comp_sql
+from src.data_hub.gender import comp_country, comp_sql
 import hashlib
 import json
 from collections import Counter
@@ -300,7 +300,7 @@ def _measured_minutes(rows: pd.DataFrame, minutes: pd.Series, group: np.ndarray,
 def _history_group_totals(rows: pd.DataFrame, group_keys: List[str],
                           spellings: Optional[Dict[str, List[str]]] = None) -> pd.DataFrame:
     """Agrega métricas de vários atletas/temporadas em operações vetorizadas do Pandas.
-    `spellings`: os núcleos de todas as grafias de cada clube (o cadastro pode usar a que não ficou como nome)."""
+    `spellings`: todas as grafias de cada clube (o cadastro pode usar a que não ficou como nome)."""
     if rows.empty:
         return pd.DataFrame()
 
@@ -379,7 +379,8 @@ def _history_group_totals(rows: pd.DataFrame, group_keys: List[str],
     # ANTERIOR — Zé Lucas no Sport já jogando pelo Cruzeiro ficava sem valor de mercado)
     try:
         if not club_rows.empty:
-            cmap = {t: tuple((spellings or {}).get(t) or [team_core(str(t))]) for t in club_rows["team_name"].dropna().unique()}
+            cores = lambda t: tuple(sorted({team_core(str(n)) for n in (spellings or {}).get(t) or [t]}))
+            cmap = {t: cores(t) for t in club_rows["team_name"].dropna().unique()}
             tmp = club_rows[group_keys].copy()
             tmp["_tc"] = club_rows["team_name"].map(cmap)
             tmp = tmp.dropna(subset=["_tc"]).drop_duplicates().explode("_tc")
@@ -464,8 +465,8 @@ def _one_match_once(raw: pd.DataFrame):
     Rankings). Antes era pelo nome do clube: com nomes diferentes o atleta virava duas pessoas, e com nomes iguais ficava a linha com
     mais números escritos (a da ESPN) e a nota da FotMob sumia.
 
-    Devolve as linhas que ficam, com o nome do clube e o rótulo da temporada mais usados e `_side` (o lado do jogo), e os núcleos de
-    todas as grafias de cada clube."""
+    Devolve as linhas que ficam, com o nome do clube e o rótulo da temporada mais usados e `_side` (o lado do jogo), e todas as grafias
+    de cada clube. Sem `stats_json`, a fonte da partida é a que dá nota a mais atletas."""
     from src.data_hub import same_match as SM
     from src.data_hub.match_sides import match_sides
 
@@ -480,9 +481,12 @@ def _one_match_once(raw: pd.DataFrame):
     d["game"], d["squad"] = SM.groups(d.assign(team=team, name=raw["team_name"]))
     d["team_name"], d["season"] = SM.club_names(d), SM.season_names(d).where(raw["season_name"].notna())
     pairs = pd.DataFrame({"name": d["team_name"], "raw": raw["team_name"]}).dropna().drop_duplicates()
-    spellings = pairs.assign(core=pairs["raw"].map(team_core)).groupby("name")["core"].agg(lambda c: sorted(set(c) - {""})).to_dict()
+    spellings = pairs.groupby("name")["raw"].agg(sorted).to_dict()
     twin = SM.twins(d)
-    if twin.any():                                          # quantos dos números que o Scout lê cada fonte mede em cada partida
+    if twin.any() and "stats_json" not in raw:
+        d = SM.one_source(d, d["rating"].notna().groupby(d["match_id"]).sum(), ("rating", "position", "_fid"))
+        raw = raw.loc[d.index]
+    elif twin.any():                                        # quantos dos números que o Scout lê cada fonte mede em cada partida
         seen: Dict[Any, set] = {}
         for mid, text, rated in zip(d.loc[twin, "match_id"], raw.loc[twin, "stats_json"], d.loc[twin, "rating"].notna()):
             have = seen.setdefault(mid, set())
@@ -3746,41 +3750,49 @@ def fill_homonyms_from_club(db, universe: pd.DataFrame, days: int = 365) -> pd.D
     since = (date.today() - timedelta(days=days)).isoformat()
     try:
         with db.connect() as conn:
-            g = pd.read_sql_query(
-                f"""SELECT p.player_name, p.team_name, SUM(COALESCE(p.minutes,0)) AS mins, COUNT(DISTINCT p.match_id) AS games,
-                           SUM(p.rating * COALESCE(p.minutes,0)) / NULLIF(SUM(CASE WHEN p.rating IS NOT NULL THEN p.minutes END),0) AS rating
+            raw = pd.read_sql_query(
+                f"""SELECT p.match_id, p.player_name, p.team_name, '' AS position, p.minutes, p.rating, m.match_date, m.season_name,
+                           m.competition_name, m.home_team_name, m.away_team_name, m.home_score, m.away_score
                     FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
-                    WHERE m.match_date >= ? AND COALESCE(p.minutes,0) > 0{comp_sql([], "m")}
-                    GROUP BY p.player_name, p.team_name""", conn, params=[since])
+                    WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}
+                      AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')""", conn, params=[since])
     except Exception:
         return u
-    if g.empty:
+    if raw.empty:
         return u
     from src.data_lake.ids import norm as _norm
 
-    g["core"] = g["player_name"].map(player_core)
-    g["club_core"] = g["team_name"].map(team_core)
-    g["club_exact"] = g["team_name"].map(lambda x: _norm(x))
-    agg = dict(mins=("mins", "sum"), games=("games", "sum"), rating=("rating", "mean"))
+    raw["_core"] = raw["player_name"].map({n: player_core(n) for n in raw["player_name"].dropna().unique()})
+    raw, spellings = _one_match_once(raw)                    # rodada 34: a mesma partida em duas fontes contava em dobro
+    raw = raw[raw["_core"].isin(set(u.loc[need, "_core"].astype(str)))].copy()
+    # o mesmo nome de clube em ligas nacionais de dois países ("Athletic Club") são dois clubes: não dá para dizer de qual é o jogo
+    land = raw["competition_name"].map({c: comp_country(c) for c in raw["competition_name"].dropna().unique()})
+    raw = raw[~land.groupby([raw["_core"], raw["team_name"]]).transform("nunique").gt(1)]
+    raw["mins"] = pd.to_numeric(raw["minutes"], errors="coerce").fillna(0)
+    raw["_rm"] = raw["mins"].where(pd.to_numeric(raw["rating"], errors="coerce").notna(), 0)
+    raw["_rw"] = pd.to_numeric(raw["rating"], errors="coerce").fillna(0) * raw["_rm"]
+    g = raw.groupby(["_core", "team_name"], as_index=False).agg(mins=("mins", "sum"), games=("match_id", "nunique"), _rw=("_rw", "sum"),
+                                                               _rm=("_rm", "sum"))
+    g["rating"] = g["_rw"] / g["_rm"].where(g["_rm"] > 0)
     # rodada 27x (crítica cruzada do ChatGPT): "Barcelona" e "Barcelona SC" têm o MESMO núcleo ("barcelona") — somar pelo
-    # núcleo misturava os minutos de dois clubes. Primeiro o nome EXATO do clube; o núcleo só vale quando ele aponta
-    # para UM clube só (sem ambiguidade); ambíguo = nenhuma ligação.
-    exact = g.groupby(["core", "club_exact"], as_index=False).agg(**agg)
-    key_exact = dict(zip(zip(exact["core"], exact["club_exact"]),
-                         exact[["mins", "games", "rating"]].itertuples(index=False, name=None)))
-    n_clubs = g.groupby("club_core")["club_exact"].nunique()
-    solo = g[g["club_core"].map(n_clubs).fillna(0) == 1]
-    by_core = solo.groupby(["core", "club_core"], as_index=False).agg(**agg)
-    key = dict(zip(zip(by_core["core"], by_core["club_core"]),
-                   by_core[["mins", "games", "rating"]].itertuples(index=False, name=None)))
+    # núcleo misturava os minutos de dois clubes. Primeiro o nome EXATO do clube (qualquer das grafias dele; a que serve a dois
+    # clubes vale só para o que se chama assim); o núcleo só vale quando aponta para UM clube só. Ambíguo = nenhuma ligação.
+    names = pd.DataFrame([(_norm(raw_name), club) for club, raw_names in spellings.items() for raw_name in raw_names],
+                         columns=["exact", "team_name"]).drop_duplicates()
+    names = names[~names.duplicated("exact", keep=False) | names["exact"].eq(names["team_name"].map(_norm))]
+    names = names[~names.duplicated("exact", keep=False)]
+    cores = pd.Series({club: team_core(club) for club in spellings})
+    only = cores[~cores.duplicated(keep=False) & cores.ne("")]
+    values = dict(zip(zip(g["_core"], g["team_name"]), g[["mins", "games", "rating"]].itertuples(index=False, name=None)))
+    club_of, by_core = dict(zip(names["exact"], names["team_name"])), {core: club for club, core in only.items()}
     for c in ("minutos_12m", "jogos_12m", "rating_12m", "minutos", "jogos", "fonte_clube_observado"):
         if c not in u.columns:                    # rodada 28p: .at numa coluna nova vira erro no pandas 4
             u[c] = None
     for i in u.index[need]:
         for club_col in ("clube", "clube_tm"):
             c = _safe_str(u.at[i, club_col]) if club_col in u else ""
-            hit = (key_exact.get((str(u.at[i, "_core"]), _norm(c))) or key.get((str(u.at[i, "_core"]), team_core(c)))) \
-                if c else None
+            who = str(u.at[i, "_core"])
+            hit = (values.get((who, club_of.get(_norm(c)))) or values.get((who, by_core.get(team_core(c))))) if c else None
             if hit:
                 m_, g_, r_ = hit
                 u.at[i, "minutos_12m"] = m_

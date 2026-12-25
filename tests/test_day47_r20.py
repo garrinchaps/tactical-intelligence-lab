@@ -28,12 +28,12 @@ def _matches_db(tmp_path, rows):
     db = _DB(tmp_path / "m.db")
     with db.connect() as c:
         c.execute("CREATE TABLE matches (match_id INTEGER, match_date TEXT, data_source TEXT, competition_name TEXT, "
-                  "home_team_name TEXT, away_team_name TEXT, home_score INT, away_score INT)")
+                  "home_team_name TEXT, away_team_name TEXT, home_score INT, away_score INT, season_name TEXT)")
         c.execute("CREATE TABLE match_player_stats (match_id INTEGER, team_name TEXT, player_name TEXT, position TEXT, "
                   "minutes INT, rating REAL, stats_json TEXT)")
         c.execute("CREATE TABLE match_lineups (match_id INTEGER, team_name TEXT, player_name TEXT, shirt_number INT, "
                   "position TEXT, is_starter INT, formation TEXT, coach TEXT)")
-        c.executemany("INSERT INTO matches VALUES (?,?,?,?,?,?,?,?)", rows)
+        c.executemany("INSERT INTO matches VALUES (?,?,?,?,?,?,?,?,'2026')", rows)
     return db
 
 
