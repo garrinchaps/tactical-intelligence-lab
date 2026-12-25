@@ -74,13 +74,27 @@ def missing_table(db, g: pd.DataFrame) -> pd.DataFrame:
     have = set(lu["match_id"])
     by_name = {(m, n): (t, p) for m, n, t, p in zip(lu["match_id"], lu["player_name"], lu["team_name"], lu["position"])}
     cores = set(zip(lu["match_id"], lu["player_name"].map(player_core)))
-    why = []
+    why, other = [], []
     for m, t, n, c in zip(w["match_id"], w["team_name"], w["player_name"], w["core"]):
         hit = by_name.get((m, n))
+        other.append(hit[0] if hit else "")
         why.append("partida sem escalação guardada" if m not in have else
                    ("time escrito de outro jeito" if hit[0] != t else "posição vazia na escalação") if hit else
                    "nome escrito de outro jeito" if (m, c) in cores else "não está na escalação")
-    return w.assign(motivo=why)
+    return w.assign(motivo=why, time_escalacao=other)
+
+
+def side_table(db, g: pd.DataFrame) -> pd.DataFrame:
+    """O time do atleta é o mandante ou o visitante do jogo? Quando o nome não bate com nenhum dos dois, `player_games` trata todo
+    mundo como visitante: o adversário e o resultado saem errados. E a posse do time só entra com o nome idêntico."""
+    from src.data_lake.ids import team_core
+
+    t = g[["src", "match_id", "team_name", "home_team_name", "away_team_name", "team_poss"]].drop_duplicates(["match_id", "team_name"])
+    c, h, a = (t[x].map(team_core) for x in ("team_name", "home_team_name", "away_team_name"))
+    lado = pd.Series("nenhum dos dois", index=t.index).mask(c == a, "visitante").mask(c == h, "mandante").mask((c == h) & (c == a), "os dois")
+    with db.connect() as conn:
+        poss = pd.read_sql_query("SELECT DISTINCT match_id FROM match_team_stats WHERE stat_key = 'possession_pct'", conn)["match_id"]
+    return t.assign(lado=lado, posse_no_jogo=t["match_id"].isin(set(poss)), posse_lida=t["team_poss"].notna())
 
 
 def main() -> int:
@@ -95,10 +109,28 @@ def main() -> int:
 
     db = DataHubDB()
     g = EV.player_games(db, since="2023-01-01")
-    text = to_md(g, EV.METRICS) + "\n" + gap_md(missing_table(db, g), g)
+    w = missing_table(db, g)
+    text = to_md(g, EV.METRICS) + "\n" + gap_md(w, g) + "\n" + side_md(side_table(db, g), w)
     print(text)
     BR.write_summary(text)
     return 0
+
+
+def side_md(t: pd.DataFrame, w: pd.DataFrame) -> str:
+    L = ["", f"### De que lado está o time do atleta ({len(t)} times em {t['match_id'].nunique()} partidas)", "",
+         "| fonte | lado lido | times | com a posse publicada no jogo | com a posse lida |", "|---|---|---|---|---|"]
+    for (s, k), x in t.groupby(["src", "lado"]):
+        L.append(f"| {s} | {k} | {len(x)} | {int(x['posse_no_jogo'].sum())} | {int(x['posse_lida'].sum())} |")
+    both = t.groupby("match_id")["lado"].agg(lambda v: "+".join(sorted(v)))
+    L += ["", "Lados lidos por partida: " + " · ".join(f"{k}: {v}" for k, v in both.value_counts().head(8).items())]
+    no = t[t["lado"] == "nenhum dos dois"].groupby(["src", "team_name", "home_team_name"]).size().sort_values(ascending=False).head(15)
+    L += ["", "Nomes sem lado (no número do atleta | mandante do jogo | times-jogo): " + " · ".join(f"{k[1]} | {k[2]} | {v}" for k, v in no.items())]
+    p = w[w["motivo"] == "time escrito de outro jeito"].groupby(["src", "team_name", "time_escalacao"])
+    p = p.agg(n=("core", "size"), m=("match_id", "nunique")).reset_index().sort_values("n", ascending=False)
+    L += ["", f"### O mesmo time com dois nomes no mesmo jogo ({len(p)} pares)", "", "| fonte | nos números do atleta | na escalação | atuações | partidas |",
+          "|---|---|---|---|---|"]
+    L += [f"| {r.src} | {r.team_name} | {r.time_escalacao} | {r.n} | {r.m} |" for r in p.head(45).itertuples()]
+    return "\n".join(L)
 
 
 def gap_md(w: pd.DataFrame, g: pd.DataFrame) -> str:
