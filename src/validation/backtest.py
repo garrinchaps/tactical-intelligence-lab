@@ -643,7 +643,8 @@ def _transfer_rows(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, An
                      "valor": np.log1p(v) if v else np.nan, "minutos_novo": mins, "nota_novo": nota_novo,
                      "sucesso": mins >= SUCCESS_MIN, "familia": s["family"],
                      "titular_modelo": tit.get("modelo"), "titular_minutos": tit.get("minutos"),
-                     "corte_usado": q})
+                     "titular_minutos_total": tit.get("minutos_total"),
+                     "titular_nota_anterior": tit.get("nota_anterior"), "corte_usado": q})
     return pd.DataFrame(rows), excl
 
 
@@ -807,8 +808,10 @@ def _starter_before(state_cache: Dict[Any, pd.DataFrame], q: str, club: str, fam
     if rows.empty:
         return {}
     top = rows.sort_values(["minutos_clube", "core"], ascending=[False, True]).iloc[0]
-    m = pd.to_numeric(pd.Series([st.set_index("core").loc[top["core"], "modelo"]]), errors="coerce").iloc[0]
-    return {"modelo": None if pd.isna(m) else float(m), "minutos": float(top["minutos_clube"])}
+    me = st.set_index("core").loc[top["core"]]
+    num = lambda v: (lambda x: None if pd.isna(x) else float(x))(pd.to_numeric(pd.Series([v]), errors="coerce").iloc[0])
+    return {"modelo": num(me.get("modelo")), "minutos": float(top["minutos_clube"]),
+            "minutos_total": num(me.get("minutos")), "nota_anterior": num(me.get("nota_anterior"))}
 
 
 def starter_rule(D: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N,
@@ -856,12 +859,190 @@ def starter_rule(D: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n:
         row["diferenca_ic95"] = [_r(lo, 1), _r(hi, 1)] if lo is not None else None
         small = min(len(a), len(b)) < min_n
         row["status"] = ("inconclusivo (amostra pequena)" if small or lo is None else
-                         "a régua separa (IC acima de 0)" if lo > 0 else
+                         ASSOC_POS if lo > 0 else
                          "contrário (IC abaixo de 0)" if hi < 0 else "sem diferença clara (IC inclui 0)")
         res["margem_%+.0f" % mg] = row
     out["resultado"] = res
     out["status"] = res.get("margem_+0", {}).get("status", "inconclusivo")
+    out["controles"] = rule_controls(E, n_boot, seed, min_n)
+    out["conclusao"] = rule_conclusion(out)
     return out
+
+
+# Revisão do PR #52 (P1-4): "quem passa virou jogador mais vezes" é ASSOCIAÇÃO retrospectiva. Quem é melhor que o
+# titular também costuma ter mais minutos antes, vir de liga forte ou ir para clube mais fraco. Os controles abaixo
+# medem, nas MESMAS contratações, (a) réguas simples que já se sabiam antes (minutos, nota externa) e (b) a diferença
+# dentro de grupos parecidos e ajustada por regressão. Idade fica fora: a base não guarda a idade da época.
+ASSOC_POS = "associação retrospectiva: quem passa virou jogador mais vezes (IC acima de 0)"
+BASELINES = {"regua_do_nucleo": ("modelo", "titular_modelo", "nota do laboratório ≥ a do titular (a régua)"),
+             "regua_por_minutos": ("minutos", "titular_minutos_total", "minutos antes ≥ os do titular (só minutos)"),
+             "regua_por_nota_externa": ("nota_anterior", "titular_nota_anterior",
+                                        "nota FotMob/ESPN antes ≥ a do titular (nota externa)")}
+
+
+def _sep(ok: np.ndarray, suc: np.ndarray) -> Optional[float]:
+    if ok.any() and (~ok).any():
+        return 100 * (suc[ok].mean() - suc[~ok].mean())
+    return None
+
+
+def _tercile(x: pd.Series) -> pd.Series:
+    v = pd.to_numeric(x, errors="coerce")
+    if v.notna().sum() < 3 or v.nunique() < 3:
+        return pd.Series("único", index=x.index)
+    return pd.qcut(v.rank(method="first"), 3, labels=["baixo", "médio", "alto"]).astype(str)
+
+
+def _stratified_diff(ok: np.ndarray, suc: np.ndarray, strata: np.ndarray, min_cell: int = 3) -> tuple:
+    """Diferença passa × barrado DENTRO de cada grupo, média ponderada (peso de Cochran–Mantel–Haenszel
+    n_passa·n_barrado/n). Grupos sem os dois lados com ≥ min_cell ficam fora (contados)."""
+    num = den = 0.0
+    used = 0
+    for s_ in np.unique(strata):
+        m = strata == s_
+        a, b = suc[m & ok], suc[m & ~ok]
+        if len(a) < min_cell or len(b) < min_cell:
+            continue
+        w = len(a) * len(b) / (len(a) + len(b))
+        num += w * (a.mean() - b.mean())
+        den += w
+        used += int(m.sum())
+    return (100 * num / den if den else None), used
+
+
+def _logit_effect(X: np.ndarray, y: np.ndarray, j: int = 0, iters: int = 50, ridge: float = 1e-3) -> Optional[float]:
+    """Regressão logística (IRLS, ridge pequeno) e EFEITO MÉDIO de ligar a coluna j (0→1) em pontos percentuais."""
+    n, k = X.shape
+    Xb = np.column_stack([np.ones(n), X])
+    beta = np.zeros(k + 1)
+    for _ in range(iters):
+        p = 1 / (1 + np.exp(-np.clip(Xb @ beta, -30, 30)))
+        W = p * (1 - p) + 1e-9
+        H = Xb.T @ (Xb * W[:, None]) + ridge * np.eye(k + 1)
+        step = np.linalg.solve(H, Xb.T @ (y - p) - ridge * beta)
+        beta += step
+        if np.max(np.abs(step)) < 1e-8:
+            break
+    if not np.all(np.isfinite(beta)):
+        return None
+    X1, X0 = Xb.copy(), Xb.copy()
+    X1[:, j + 1], X0[:, j + 1] = 1.0, 0.0
+    f = lambda Z: 1 / (1 + np.exp(-np.clip(Z @ beta, -30, 30)))
+    return float(100 * (f(X1) - f(X0)).mean())
+
+
+def _design(E: pd.DataFrame, ok: np.ndarray) -> np.ndarray:
+    cols = [ok.astype(float), np.log1p(pd.to_numeric(E["minutos"], errors="coerce").fillna(0).to_numpy(float))]
+    tm = pd.to_numeric(E["titular_modelo"], errors="coerce")
+    cols.append(((tm - tm.mean()) / (tm.std() or 1)).fillna(0).to_numpy(float))
+    fams = sorted(E["familia"].astype(str).unique())[1:] if "familia" in E else []
+    cols += [(E["familia"].astype(str) == f).to_numpy(float) for f in fams]
+    return np.column_stack(cols)
+
+
+def rule_controls(E: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"nota": "associação retrospectiva, não efeito causal; idade da época indisponível na base"}
+    if E is None or len(E) < 2 or "sucesso" not in E:
+        out["status"] = "inconclusivo (amostra pequena)"
+        return out
+    E = E.reset_index(drop=True).copy()
+    for col in ("minutos", "familia"):
+        if col not in E:
+            E[col] = np.nan if col == "minutos" else ""
+    suc = E["sucesso"].astype(bool).to_numpy()
+    cl = E["core"].astype(str).to_numpy()
+    boots = _boot_indices(cl, n_boot, seed) if len(E) >= min_n else []
+    # (a) réguas simples nas MESMAS contratações (onde a régua e a alternativa existem)
+    reg = {}
+    for key, (a, b, label) in BASELINES.items():
+        if a not in E or b not in E:
+            reg[key] = {"regra": label, "status": "indisponível"}
+            continue
+        okm = E[a].notna() & E[b].notna()
+        sub = E[okm].reset_index(drop=True)
+        if len(sub) < 2:
+            reg[key] = {"regra": label, "n": int(len(sub)), "status": "indisponível (sem dado dos dois lados)"}
+            continue
+        ok = (pd.to_numeric(sub[a]) >= pd.to_numeric(sub[b])).to_numpy()
+        ss = sub["sucesso"].astype(bool).to_numpy()
+        gap = (pd.to_numeric(sub[a]) - pd.to_numeric(sub[b])).to_numpy(float)
+        d = _sep(ok, ss)
+        diffs = []
+        if len(sub) >= min_n:
+            for i in _boot_indices(sub["core"].astype(str).to_numpy(), n_boot, seed):
+                v = _sep(ok[i], ss[i])
+                if v is not None:
+                    diffs.append(v)
+        lo, hi = _ci(diffs) if diffs else (None, None)
+        reg[key] = {"regra": label, "n": int(len(sub)), "passa": int(ok.sum()), "diferenca_pontos": _r(d, 1),
+                    "diferenca_ic95": [_r(lo, 1), _r(hi, 1)] if lo is not None else None,
+                    "auc_da_diferenca_para_o_titular": _r(_auc(gap, ss))}
+    out["reguas_simples"] = reg
+    # mesmas contratações para as três (quando todas existem): comparação justa
+    need = [c for k in BASELINES.values() for c in k[:2] if c in E]
+    common = E.dropna(subset=need) if len(need) == 6 else E.iloc[0:0]
+    out["mesmas_contratacoes_nas_tres"] = int(len(common))
+    if len(common) >= 2:
+        sc = common["sucesso"].astype(bool).to_numpy()
+        out["diferenca_nas_mesmas"] = {k: _r(_sep((pd.to_numeric(common[a]) >= pd.to_numeric(common[b])).to_numpy(),
+                                                  sc), 1) for k, (a, b, _l) in BASELINES.items()}
+    # (b) dentro de grupos parecidos: posição × minutos antes × nível do clube novo (pela nota do titular de lá)
+    ok = (E["modelo"] >= E["titular_modelo"]).to_numpy()
+    strata = (E["familia"].astype(str) + "|" + _tercile(E["minutos"]) + "|" + _tercile(E["titular_modelo"])).to_numpy()
+    d, used = _stratified_diff(ok, suc, strata)
+    sd = []
+    for i in boots:
+        v, _u = _stratified_diff(ok[i], suc[i], strata[i])
+        if v is not None:
+            sd.append(v)
+    lo, hi = _ci(sd) if sd else (None, None)
+    out["estratificada"] = {"grupos": "função × minutos antes (tercis) × nível do clube novo (tercis da nota do titular)",
+                            "diferenca_pontos": _r(d, 1), "diferenca_ic95": [_r(lo, 1), _r(hi, 1)] if lo is not None
+                            else None, "contratacoes_em_grupos_comparaveis": used, "n": int(len(E))}
+    # (c) ajuste por regressão: passa + log(minutos antes) + nível do clube novo + função
+    X = _design(E, ok)
+    eff = _logit_effect(X, suc.astype(float))
+    le = []
+    for i in boots:
+        v = _logit_effect(X[i], suc[i].astype(float), iters=25)
+        if v is not None:
+            le.append(v)
+    lo2, hi2 = _ci(le) if le else (None, None)
+    out["ajustada"] = {"modelo": "regressão logística: virou jogador ~ passa + log(minutos antes) + nota do titular + "
+                                 "função", "efeito_medio_pontos": _r(eff, 1),
+                       "efeito_ic95": [_r(lo2, 1), _r(hi2, 1)] if lo2 is not None else None}
+    return out
+
+
+def rule_conclusion(rt: Dict[str, Any]) -> str:
+    """Frase final honesta, ligada às limitações: associação ≠ causa; exploratório quando o controle apaga o sinal ou
+    uma régua simples separa tanto quanto a régua."""
+    r0 = (rt.get("resultado") or {}).get("margem_+0") or {}
+    c = rt.get("controles") or {}
+    if not r0 or r0.get("status", "").startswith("inconclusivo"):
+        return "inconclusivo: amostra pequena."
+    base = (f"Associação retrospectiva: entre contratações reais, quem passava na régua virou jogador do clube novo "
+            f"{r0.get('pct_virou_jogador_passa')}% × {r0.get('pct_virou_jogador_barrado')}% (diferença "
+            f"{r0.get('diferenca_pontos')} pontos). Não prova que USAR a régua melhora contratações.")
+    adj = (c.get("ajustada") or {}).get("efeito_ic95")
+    stt = (c.get("estratificada") or {}).get("diferenca_ic95")
+    keep = [x for x in (adj, stt) if x]
+    survives = bool(keep) and all(x[0] is not None and x[0] > 0 for x in keep)
+    reg = c.get("reguas_simples") or {}
+    rn = (reg.get("regua_do_nucleo") or {}).get("diferenca_pontos")
+    rivals = [v.get("diferenca_pontos") for k, v in reg.items() if k != "regua_do_nucleo" and v.get("diferenca_pontos")
+              is not None]
+    beaten = rn is not None and any(x >= rn for x in rivals)
+    tail = " Limites: só quem entrou em campo no clube novo (viés de sobrevivência), nota por desempenho (não a oficial)" \
+           ", sem idade da época."
+    if not survives:
+        return base + " Com controles (função, minutos antes, nível do clube novo) o sinal NÃO se sustenta: exploratório." \
+            + tail
+    if beaten:
+        return base + " O sinal resiste aos controles, mas uma régua simples (minutos ou nota externa) separa tanto " \
+                      "quanto ela: a régua não mostrou valor ACIMA do óbvio — exploratório." + tail
+    return base + " O sinal resiste aos controles e é maior que o das réguas simples: indício a favor, ainda " \
+                  "exploratório para decisão causal." + tail
 
 
 # ------------------------------------------------------------------ orquestração
@@ -1037,6 +1218,24 @@ def _starter_md(c: Dict[str, Any]) -> List[str]:
                          f"{r['diferenca_pontos']} {r['diferenca_ic95'] or ''} | {r['mediana_min_passa']} × "
                          f"{r['mediana_min_barrado']} | {r['nota_clube_novo_passa']} × {r['nota_clube_novo_barrado']} | "
                          f"{r['status']} |")
+    ct = rt.get("controles") or {}
+    if ct.get("reguas_simples"):
+        L += ["", "#### A régua contra réguas simples e com controles (revisão do PR #52)", "",
+              "| régua (mesma informação de antes da transferência) | n | passa | diferença virou jogador (IC 95%) | "
+              "AUC da distância ao titular |", "|---|---|---|---|---|"]
+        for k, r in ct["reguas_simples"].items():
+            L.append(f"| {r.get('regra')} | {r.get('n', '—')} | {r.get('passa', '—')} | {r.get('diferenca_pontos', '—')} "
+                     f"{r.get('diferenca_ic95') or ''} | {r.get('auc_da_diferenca_para_o_titular', '—')} |")
+        if ct.get("diferenca_nas_mesmas"):
+            L.append(f"\nNas {ct.get('mesmas_contratacoes_nas_tres')} contratações com as três medidas: "
+                     + " · ".join(f"{k} {v}" for k, v in ct["diferenca_nas_mesmas"].items()))
+        es, aj = ct.get("estratificada") or {}, ct.get("ajustada") or {}
+        L += ["", f"- dentro de grupos parecidos ({es.get('grupos')}): {es.get('diferenca_pontos')} pontos "
+                  f"{es.get('diferenca_ic95') or ''} · {es.get('contratacoes_em_grupos_comparaveis')} de {es.get('n')} "
+                  "contratações em grupos comparáveis",
+              f"- ajustada ({aj.get('modelo')}): {aj.get('efeito_medio_pontos')} pontos {aj.get('efeito_ic95') or ''}"]
+    if rt.get("conclusao"):
+        L += ["", f"**Conclusão:** {rt['conclusao']}"]
     if (c or {}).get("corte"):
         L += ["", f"Corte: {c['corte']}."]
     sc = (c or {}).get("sensibilidade_do_corte") or {}

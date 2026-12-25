@@ -18,7 +18,7 @@ def _state():
 
 def test_titular_pelos_minutos_no_proprio_clube():
     t = B._starter_before(_state(), "2024-07-01", "Clube X", "ST", "novo", {})
-    assert t == {"modelo": 60.0, "minutos": 1500.0}           # o titular real de X, não quem jogou em W
+    assert (t["modelo"], t["minutos"]) == (60.0, 1500.0)    # o titular real de X, não quem jogou em W
 
 
 def test_minutos_so_na_funcao_dentro_do_clube():

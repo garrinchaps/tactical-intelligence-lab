@@ -33,7 +33,7 @@ def test_titular_vem_so_de_antes_da_data(tmp_path):
     cache = {"2024-07-01": st, ("clube", "2024-07-01"): cm}
     memo = {}
     t = B._starter_before(cache, "2024-07-01", "Clube X", "ST", "novo", memo)
-    assert t == {"modelo": 70.0, "minutos": 2000.0}       # quem MAIS jogou na função, não o de nota maior
+    assert (t["modelo"], t["minutos"]) == (70.0, 2000.0)       # quem MAIS jogou na função, não o de nota maior
     assert B._starter_before(cache, "2024-07-01", "Clube X", "GK", "novo", memo) == {}
     assert B._starter_before(cache, "2024-07-01", "Clube X", "ST", "a", memo)["modelo"] == 80.0
     assert B._starter_before({}, "2024-07-01", "Clube X", "ST", "x", {}) == {}
@@ -48,7 +48,7 @@ def test_regra_separa_quando_ha_sinal():
     D = pd.DataFrame({"core": [f"p{i}" for i in range(n)], "modelo": mod, "titular_modelo": tit, "sucesso": suc,
                       "minutos_novo": np.where(suc, 1500, 300), "nota_novo": np.where(suc, 7.0, np.nan)})
     r = B.starter_rule(D, n_boot=100)
-    assert r["resultado"]["margem_+0"]["status"] == "a régua separa (IC acima de 0)"
+    assert r["resultado"]["margem_+0"]["status"] == B.ASSOC_POS
     D["sucesso"] = rng.random(n) < .5                       # sem sinal
     r2 = B.starter_rule(D, n_boot=100)
     assert "sem diferença clara" in r2["resultado"]["margem_+0"]["status"]
