@@ -99,3 +99,22 @@ def test_o_mesmo_id_da_fotmob_continua_junto(tmp_path, registry):
     ms = [match(i + 1, "fotmob", *FM, day=d, rating=7.0, hx=["Alemao" if i < 2 else "Alexandre Zurawski", *REST]) for i, d in enumerate(DAYS[:4])]
     got = rankings(store(tmp_path, ms, ids={"Alemao": 5, "Alexandre Zurawski": 5}))
     assert not {"alemao", "alexandre zurawski"} <= set(got.index)
+
+
+def test_a_sondagem_diz_qual_lista_separou_cada_par(tmp_path, registry, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import sondagem_cobertura as SC
+
+    db = bench(store(tmp_path, season(A, B)), 1, "AZ", B)
+    espn_roster(db, ("AZ", A, "2006-01-13"), ("AZ", B, "2004-05-02"))
+    with db.connect() as conn:
+        conn.execute("UPDATE match_lineups SET shirt_number = CASE player_name WHEN ? THEN '7' ELSE '9' END WHERE match_id = 1", (A,))
+    seen = {}
+    EV.player_games(db, since="2026-01-01", audit=seen)
+    text = SC.barred_md(db, seen["antes"])
+    assert "Pares que as listas separaram: 1" in text
+    assert "benjamin moyano × facundo gallardo (AZ" in text
+    assert "relações com os dois: 1 (camisas diferentes 1, iguais 0; um titular e outro no banco 1)" in text
+    assert "elenco da FotMob: não" in text and "elenco da ESPN: nascimentos diferentes" in text

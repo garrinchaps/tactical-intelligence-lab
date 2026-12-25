@@ -111,7 +111,7 @@ def main() -> int:
     seen = {}
     g = EV.player_games(db, since="2023-01-01", audit=seen)
     w = missing_table(db, g)
-    text = "\n".join([to_md(g, EV.METRICS), gap_md(w, g), side_md(side_table(db, g), w), twice_md(g), linked_md(seen["antes"], g), names_md(db), xg_md(db)])
+    text = "\n".join([to_md(g, EV.METRICS), gap_md(w, g), side_md(side_table(db, g), w), twice_md(g), linked_md(seen["antes"], g), barred_md(db, seen["antes"]), names_md(db), xg_md(db)])
     print(text)
     BR.write_summary(text)
     return 0
@@ -156,6 +156,43 @@ def twice_md(g: pd.DataFrame) -> str:
     s = k.drop_duplicates(["core", "comp", "clube", "season"])[["comp", "season"]].value_counts()
     L += ["", "Temporadas por competição (as 6 com mais atletas): " + " · ".join(
         f"{c}: " + ", ".join(f"{y} ({n})" for y, n in s[c].items()) for c in k["comp"].value_counts().index[:6])]
+    return "\n".join(L)
+
+
+def barred_md(db, a: pd.DataFrame) -> str:
+    """Os pares de nomes que os jogos juntariam e as listas (relação da partida, elenco do clube) separaram, com a prova de cada um: um par que é a
+    mesma pessoa apareceria aqui com camisas iguais ou nascimentos iguais."""
+    from src.data_hub import same_match as SM
+    from src.data_lake.ids import player_core
+    from src.scout import evaluation as EV
+
+    raw = a.assign(core=a["written"])
+    free = SM.athlete_names(raw, EV.registry_cores())
+    x = a.assign(livre=free)[free.ne(a["core"])]
+    x = x[x["written"].ne(x["livre"])]
+    pairs = x.groupby(["written", "livre"]).agg(n=("match_id", "size"), t=("team_name", lambda t: t.mode().iat[0])).reset_index()
+    pairs = pairs.sort_values(["n", "written"], ascending=[False, True])
+    L = ["", f"Pares que as listas separaram: {len(pairs)}, em {int(pairs['n'].sum())} atuações.", ""]
+    with db.connect() as conn:
+        have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE name IN ('fotmob_rosters', 'espn_rosters')")}
+        rosters = {t: pd.read_sql_query(f"SELECT team, name, birth FROM {t}", conn) for t in have}
+        for t in rosters.values():
+            t["c"] = t["name"].map(lambda n: player_core(str(n)))
+        for r in pairs.head(40).itertuples():
+            ids = [int(m) for m in a.loc[a["core"].isin([r.written, r.livre]) | a["written"].isin([r.written, r.livre]), "match_id"].unique()][:900]
+            s = pd.read_sql_query(f"SELECT match_id, team_name, player_name, shirt_number AS n, is_starter AS st FROM match_lineups WHERE match_id IN "
+                                  f"({','.join('?' * len(ids))})", conn, params=ids)
+            s["c"] = s["player_name"].map(lambda n: player_core(str(n)))
+            s = s[s["c"].isin([r.written, r.livre])]
+            m = s[s["c"].eq(r.written)].merge(s[s["c"].eq(r.livre)], on=["match_id", "team_name"])
+            shirt = m[m["n_x"].notna() & m["n_y"].notna()]
+            same = int(shirt["n_x"].astype(str).eq(shirt["n_y"].astype(str)).sum())
+            both = {t: v[v["c"].eq(r.written)].merge(v[v["c"].eq(r.livre)], on="team") for t, v in rosters.items()}
+            fm, es = both.get("fotmob_rosters"), both.get("espn_rosters")
+            es_txt = "não" if es is None or es.empty else "nascimentos " + (
+                "desconhecidos" if es[["birth_x", "birth_y"]].isna().any(axis=None) else "iguais" if es["birth_x"].eq(es["birth_y"]).all() else "diferentes")
+            L.append(f"- {r.written} × {r.livre} ({r.t}, {r.n}): relações com os dois: {len(m)} (camisas diferentes {len(shirt) - same}, iguais {same}; um titular e "
+                     f"outro no banco {int(m['st_x'].ne(m['st_y']).sum())}); elenco da FotMob: {'sim' if fm is not None and len(fm) else 'não'}; elenco da ESPN: {es_txt}")
     return "\n".join(L)
 
 
