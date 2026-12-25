@@ -13,14 +13,16 @@ mesma da página (mesmas funções do motor) — só muda QUANDO o cálculo roda
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 
+LOG = logging.getLogger(__name__)
 SNAP_PATH = Path("data/processed/scout_universe_v33.pkl")   # v33 (r27v): ajustes nominais do usuário (topo e Brasil)
 V32 = Path("data/processed/scout_universe_v32.pkl")
 V31 = Path("data/processed/scout_universe_v31.pkl")
@@ -72,39 +74,33 @@ def build_universe(db) -> Dict[str, Any]:
     universe = E.fix_club_leagues(E.canonical_clubs(universe))   # r27k: liga nacional, nunca copa: um nome por clube ("Cruzeiro" × "Cruzeiro EC")
     caps = E.youth_caps(db)
     universe = E.merge_youth(universe, caps)  # rodada 20: seleções de base → potencial e característica
+    failed: List[str] = []
     try:                                       # rodada 27e: convocações para a seleção PRINCIPAL → potencial
         universe = E.merge_senior(universe, E.senior_caps(db))
-    except Exception:
-        pass
+    except Exception as exc:                             # noqa: BLE001 — segue sem a etapa, mas a falha fica registrada
+        failed.append(f"merge_senior: {type(exc).__name__}")
     try:                                       # rodada 22: quem só tem jogos de base entra com qualidade ESTIMADA
         extra = E.youth_only_players(universe, caps)
         if not extra.empty:
             universe = pd.concat([universe, extra], ignore_index=True, sort=False)
-    except Exception:
-        pass
+    except Exception as exc:                             # noqa: BLE001 — segue sem a etapa, mas a falha fica registrada
+        failed.append(f"youth_only_players: {type(exc).__name__}")
     try:                                                 # rodada 20: o mercado é masculino (jogadoras de mesmo clube fora)
         from src.data_hub.gender import drop_women_players
 
         universe = drop_women_players(universe, db)
-    except Exception:
-        pass
+    except Exception as exc:                             # noqa: BLE001 — segue sem a etapa, mas a falha fica registrada
+        failed.append(f"drop_women_players: {type(exc).__name__}")
     from src.scout.overall import finalize_overall
     from src.scout.traits import add_traits
 
-    try:                                                 # identidade de atleta: aliases locais + duplicatas verificadas entre clubes
-        universe = E.merge_club_aliases(universe)
-        universe = E.merge_identity_gaps(E.merge_verified_player_duplicates(E.merge_cross_source_duplicates(universe)))
-    except Exception:
-        pass
-    try:                                                 # rodada 27q: ficha conferida contra os jogos (homônimos)
-        universe = E.drop_stale_cadastro(E.identity_sanity(universe, clubs))
-    except Exception:
-        pass
+    universe, joined = join_identities(universe, clubs)
+    joined["falhas"] = failed + joined["falhas"]
     universe = add_traits(finalize_overall(universe))   # rodada 20: overall 0–100 calibrado com craques de referência
     universe = E.own_contract(universe, E.active_loans(db))   # rodada 34: a data do contrato é do clube do cadastro
     universe = with_attributes(universe)                # rodada 23: atributos 1–20 estilo FM (medidos)
     stamp = pd.to_datetime(players.get("ingestao_utc"), errors="coerce").max() if "ingestao_utc" in players else None
-    out = {"universe": universe, "clubs": clubs, "status": "carregado", "identidade": IDENTITY_VERSION,
+    out = {"universe": universe, "clubs": clubs, "status": "carregado", "identidade": IDENTITY_VERSION, "montagem": joined,
            "atualizacao": str(stamp) if stamp is not None and pd.notna(stamp) else "sem carimbo"}
     try:                                                 # r28i: cobertura por competição (denominador da base)
         from src.scout import completeness as C
@@ -113,6 +109,29 @@ def build_universe(db) -> Dict[str, Any]:
     except Exception:
         pass
     return out
+
+
+def join_identities(universe: pd.DataFrame, clubs: Optional[pd.DataFrame]) -> tuple:
+    """As etapas que juntam (apelidos, duas fontes, mesmo id, lacunas do cadastro) e separam (ficha × jogos, cadastro velho) atletas. Rodada 34: cada uma
+    isolada; a que falha não desfaz as outras e fica no relatório `{falhas, etapas: {nome: [antes, depois]}, separados, ligados}`."""
+    from src.scout import engine as E
+
+    report: Dict[str, Any] = {"falhas": [], "etapas": {}, "separados": 0, "ligados": 0}
+    for name in ("merge_club_aliases", "merge_cross_source_duplicates", "merge_verified_player_duplicates", "merge_identity_gaps", "identity_sanity",
+                 "drop_stale_cadastro"):
+        if name == "identity_sanity" and {"transfermarkt_id", "minutos_12m"} <= set(universe.columns):
+            linked = universe["transfermarkt_id"].map(E._safe_str).ne("") & (pd.to_numeric(universe["minutos_12m"], errors="coerce") > 0)
+            report["ligados"] = int(linked.sum())
+        try:
+            out = getattr(E, name)(*((universe, clubs) if name == "identity_sanity" else (universe,)))
+        except Exception as exc:                          # noqa: BLE001
+            report["falhas"].append(f"{name}: {type(exc).__name__}")
+            LOG.warning("montagem do Scout: %s falhou (%s)", name, type(exc).__name__)
+            continue
+        report["etapas"][name] = [len(universe), len(out)]
+        universe = out
+    report["separados"] = max(0, -int(np.subtract(*report["etapas"].get("identity_sanity", [0, 0]))))
+    return universe, report
 
 
 def _evaluations():
@@ -175,6 +194,9 @@ def validate_candidate(data: Dict[str, Any], prev: Optional[Dict[str, Any]] = No
     if len(u) >= 1000 and ("qualidade" not in u.columns
                            or pd.to_numeric(u["qualidade"], errors="coerce").notna().mean() < .05):
         return "menos de 5% dos jogadores com nota"
+    split, linked = (int((data.get("montagem") or {}).get(k) or 0) for k in ("separados", "ligados"))
+    if pn and split > max(50, .01 * linked):              # rodada 34: 5 de 20 mil com a regra certa; 678 com uma transferência lida como homônimo
+        return f"a conferência da ficha leu {split} de {linked} atletas como outra pessoa: sinal de regra de identidade quebrada"
     return None
 
 
@@ -209,6 +231,8 @@ def save(data: Dict[str, Any]) -> Dict[str, Any]:
                 "parcial": bool(data.get("parcial", False))}
     if isinstance(data.get("cobertura"), list):
         meta_doc["cobertura"] = data["cobertura"]
+    if isinstance(data.get("montagem"), dict):
+        meta_doc["montagem"] = data["montagem"]
     _write_meta(meta_doc)
     return meta_doc
 

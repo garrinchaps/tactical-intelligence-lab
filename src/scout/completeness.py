@@ -154,6 +154,9 @@ def assess(meta: Optional[Dict[str, Any]], data: Optional[Dict[str, Any]] = None
         old = data.get("fotografia_antiga")
         reasons.append("fotografia antiga reaproveitada" + (f" ({old})" if old else "")
                        + " — a nova está sendo montada em segundo plano")
+    failed = list((meta.get("montagem") or data.get("montagem") or {}).get("falhas") or [])
+    if failed:                                           # rodada 34: antes a falha era calada
+        reasons.append("etapa da montagem que falhou (pode haver atleta repetido): " + "; ".join(failed))
     rows = None
     if cover and isinstance(cover.get("linhas"), list):
         rows = cover["linhas"]
@@ -169,7 +172,7 @@ def assess(meta: Optional[Dict[str, Any]], data: Optional[Dict[str, Any]] = None
         reasons.append(f"{len(small)} competição(ões) com amostra pequena (menos de {MIN_PLAYERS} jogadores medidos) "
                        "e pouca presença no Scout — não dá para afirmar universo completo")
     measured = rows is not None
-    complete = not partial and measured and not all_missing
+    complete = not partial and measured and not all_missing and not failed
     if not measured and not partial:
         reasons.append("cobertura por competição ainda não medida nesta fotografia")
     u = data.get("universe")
