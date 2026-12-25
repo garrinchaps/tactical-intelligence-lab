@@ -12,7 +12,7 @@ def test_sobra_alem_de_titular_e_dois_reservas():
           _p("D", 70, 29, 300), _p("E", 69, 21, 200, jovem=True), _p("F", 66, 24, 100), _p("G", 65, None, 50)]
     out = SI.surplus(ps, 1)
     assert [x["nome"] for x in out] == ["D"]        # E é jovem, F tem < 25, G sem idade (não chuta)
-    assert "liberado" in out[0]["motivo"]
+    assert "possível excedente" in out[0]["motivo"]
 
 
 def test_sem_sobra_quando_cabe_ou_joga():
@@ -31,7 +31,7 @@ def test_sucessao_em_tres_temporadas():
     assert a["titular"] == "Veterano" and a["em_temporadas"] == 2 and a["sucessor"] == "Reserva"
     ps2 = [_p("Veterano", 80, 34, 3000), _p("Fraco", 65, 24, 1200)]
     a2 = SI.succession(ps2, 1)["alertas"][0]
-    assert a2["em_temporadas"] == 0 and a2["sucessor"] is None and "planejar" in a2["texto"]
+    assert a2["em_temporadas"] == 0 and a2["sucessor"] is None and "reposição" in a2["texto"]
     assert SI.succession([_p("Jovem", 80, 24, 3000)], 1)["alertas"] == []       # longe dos 33
     assert SI.succession([_p("Sem idade", 80, None, 3000)], 1)["alertas"] == []
     jov = _p("Promessa", 70, 19, 400, jovem=True)

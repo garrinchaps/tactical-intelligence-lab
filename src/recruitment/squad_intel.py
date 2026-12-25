@@ -403,19 +403,21 @@ def surplus(players: List[Dict[str, Any]], n_starters: int = 1) -> List[Dict[str
         if p.get("jovem") or age is None or mins is None or age < SURPLUS_AGE or mins >= SURPLUS_MINUTES:
             continue
         out.append({"nome": p.get("nome"), "idade": age, "minutos_12m": mins, "qualidade": p.get("qualidade"),
-                    "motivo": f"{len(staying)} opções para {n_starters} vaga(s); {age:.0f} anos e {mins:.0f} min no "
-                              "último ano — pode ser liberado ou emprestado"})
+                    "motivo": f"possível excedente — {len(staying)} opções para {n_starters} vaga(s); {age:.0f} anos e "
+                              f"{mins:.0f} min no último ano (critério: além de titulares + 2 reservas, "
+                              f"{SURPLUS_AGE}+ anos e < {SURPLUS_MINUTES} min). Avaliar empréstimo ou saída: o critério "
+                              "não vê lesão, contrato nem o que o técnico pensa"})
     return out
 
 
-DECLINE_AGE = 33             # regra declarada (editorial): a partir daqui o titular de linha é tratado como fim de ciclo
+DECLINE_AGE = 33             # limiar editorial do ALERTA de planejamento (não é previsão de queda)
 SUCCESSOR_GAP = 4            # sucessor = fica, tem nota e está a até 4 pontos do titular (ou é jovem de potencial)
 
 
 def succession(players: List[Dict[str, Any]], n_starters: int = 1, ref_q: Optional[float] = None,
                years: int = 3) -> Dict[str, Any]:
     """Rodada 34 — planejamento de 3 temporadas por IDADE (regra declarada, não previsão): em que temporada cada
-    titular chega aos 33 e se há sucessor no elenco. Idade desconhecida = não entra."""
+    titular chega aos 33 e se há opção interna parecida. Idade desconhecida = não entra."""
     staying = [p for p in players if p.get("fica")]
     starters = staying[:n_starters]
     bench = staying[n_starters:]
@@ -433,10 +435,11 @@ def succession(players: List[Dict[str, Any]], n_starters: int = 1, ref_q: Option
                          and b["potencial"] >= q))]
         alerts.append({"titular": s.get("nome"), "idade": age, "em_temporadas": when,
                        "sucessor": succ[0].get("nome") if succ else None,
-                       "texto": (f"{s.get('nome')} ({age:.0f}) chega aos {DECLINE_AGE} "
+                       "texto": (f"Alerta de planejamento: {s.get('nome')} ({age:.0f}) chega aos {DECLINE_AGE} "
                                  + ("já nesta temporada" if when == 0 else f"em {when} temporada(s)")
-                                 + (f" — sucessor no elenco: {succ[0].get('nome')}" if succ else
-                                    " — sem sucessor no elenco: planejar a reposição"))})
-    return {"regra": f"titular de {DECLINE_AGE}+ = fim de ciclo; sucessor = até {SUCCESSOR_GAP} pontos abaixo dele ou "
-                     "jovem com potencial ≥ a nota dele", "alertas": alerts}
+                                 + (f" — opção interna com nota parecida: {succ[0].get('nome')}" if succ else
+                                    " — nenhuma opção interna com nota parecida: vale pensar na reposição"))})
+    return {"regra": f"alerta por idade, critério editorial (não é previsão): titular que chega aos {DECLINE_AGE}; "
+                     f"opção interna = até {SUCCESSOR_GAP} pontos abaixo dele ou jovem com potencial ≥ a nota dele. "
+                     "A idade sozinha não prevê queda — muitos rendem bem depois disso.", "alertas": alerts}
 
