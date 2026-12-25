@@ -156,7 +156,8 @@ def coverage(games: pd.DataFrame, top: int = 40) -> Dict[str, Any]:
     """Atuações, jogadores e nota externa por temporada, função e competição. As partes somam o total."""
     from src.scout.evaluation import FAMILY_OF, FAMILY_PT
 
-    g = pd.DataFrame({"core": games["core"], "match_id": games["match_id"], "comp": games["comp"].fillna("sem nome"),
+    real = games["game"] if "game" in games else games["match_id"]           # a partida real, não o registro de cada fonte
+    g = pd.DataFrame({"core": games["core"], "match_id": real, "comp": games["comp"].fillna("sem nome"),
                       "temporada": games["day"].astype(str).map({d: window_label(d) for d in games["day"].astype(str)
                                                                  .unique()}), "nota": games["rating"].notna(),
                       "funcao": games["role"].map(FAMILY_OF).map(FAMILY_PT).fillna("sem função medida")

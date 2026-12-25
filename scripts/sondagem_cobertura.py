@@ -108,9 +108,10 @@ def main() -> int:
     from src.scout import evaluation as EV
 
     db = DataHubDB()
-    g = EV.player_games(db, since="2023-01-01")
+    seen = {}
+    g = EV.player_games(db, since="2023-01-01", audit=seen)
     w = missing_table(db, g)
-    text = to_md(g, EV.METRICS) + "\n" + gap_md(w, g) + "\n" + side_md(side_table(db, g), w) + "\n" + twice_md(g)
+    text = "\n".join([to_md(g, EV.METRICS), gap_md(w, g), side_md(side_table(db, g), w), twice_md(g), linked_md(seen["antes"], g)])
     print(text)
     BR.write_summary(text)
     return 0
@@ -155,6 +156,74 @@ def twice_md(g: pd.DataFrame) -> str:
     s = k.drop_duplicates(["core", "comp", "clube", "season"])[["comp", "season"]].value_counts()
     L += ["", "Temporadas por competição (as 6 com mais atletas): " + " · ".join(
         f"{c}: " + ", ".join(f"{y} ({n})" for y, n in s[c].items()) for c in k["comp"].value_counts().index[:6])]
+    return "\n".join(L)
+
+
+def linked_md(a: pd.DataFrame, g: pd.DataFrame) -> str:
+    """Auditoria da união das fontes: por qual prova cada partida foi ligada, o que quase foi, o que mudou de nome e o que se perdeu."""
+    from src.data_hub import same_match as SM
+    from src.data_hub.comp_names import comp_key
+    from src.scout.engine import name_match
+    from src.scout.evaluation import METRICS, coverage
+
+    raw = a["home_team_name"].where(a["side"].eq("h"), a["away_team_name"]).where(a["side"].ne(""), a["team_name"])
+    team = a["side"].where(a["side"].ne(""), "=" + a["team_name"].astype(str))
+    d = a[["match_id", "core", "day", "home_score", "away_score"]].assign(team=team)
+    ids = pd.Series(sorted(a["match_id"].unique()))
+    info = a.drop_duplicates("match_id").set_index("match_id")[["src", "comp", "season", "day", "home_team_name", "away_team_name", "home_score", "away_score"]]
+    e = SM.links(d, refused=3)
+    e = e.assign(ma=e["mi"].map(ids), mb=e["mj"].map(ids))
+    near, e = e[e["regra"] < 0].sort_values(["n", "ma"], ascending=[False, True]), e[e["regra"] >= 0]
+    pair = lambda r: f"{info.at[r.ma, 'src']} {info.at[r.ma, 'home_team_name']} x {info.at[r.ma, 'away_team_name']} = " \
+                     f"{info.at[r.mb, 'src']} {info.at[r.mb, 'home_team_name']} x {info.at[r.mb, 'away_team_name']} ({info.at[r.ma, 'day']}, {r.n})"
+    size = a.groupby("game")["match_id"].nunique()
+    L = ["", f"### A mesma partida em duas fontes ({len(ids)} registros de partida → {len(size)} partidas reais)", "",
+         "Registros por partida real: " + " · ".join(f"{k}: {v}" for k, v in size.value_counts().sort_index().items()), "",
+         "| prova | ligações | fontes |", "|---|---|---|"]
+    for r, x in e.groupby("regra"):
+        src = pd.Series([" + ".join(sorted((info.at[m, "src"], info.at[n, "src"]))) for m, n in zip(x["ma"], x["mb"])]).value_counts()
+        L.append(f"| {SM.RULES[r]} | {len(x)} | " + ", ".join(f"{k}: {v}" for k, v in src.items()) + " |")
+    for r in (1, 2, 3):
+        x = e[e["regra"] == r]
+        if len(x):
+            L += ["", f"Exemplos — {SM.RULES[r]}: " + " · ".join(pair(t) for t in x.sample(min(14, len(x)), random_state=7).itertuples())]
+    L += ["", f"Recusadas com 3 ou mais atletas em comum: {len(near)}. " + " · ".join(pair(t) for t in near.head(14).itertuples())]
+    odd = pd.Series([" | ".join(sorted((str(info.at[m, "comp"]), str(info.at[n, "comp"])))) for m, n in zip(e["ma"], e["mb"])
+                     if comp_key(info.at[m, "comp"]) != comp_key(info.at[n, "comp"])], dtype=object).value_counts()
+    L += ["", f"Competição escrita de outro jeito no mesmo jogo ({int(odd.sum())} ligações): " + " · ".join(f"{k} ({v})" for k, v in odd.head(15).items())]
+    names = pd.DataFrame({"antes": raw, "depois": a["team_name"], "m": a["match_id"]}).drop_duplicates()
+    names = names[names["antes"] != names["depois"]].groupby(["antes", "depois"]).size().sort_values(ascending=False)
+    L += ["", f"Clubes com o nome trocado pelo mais usado: {len(names)} pares. " + " · ".join(f"{x} → {y} ({n})" for (x, y), n in names.head(30).items())]
+    # atletas: quem a outra fonte escreve de outro jeito fica com dois nomes na base
+    twin = a[a["game"].map(size).gt(1)]
+    kept = set(zip(g["match_id"], g["core"]))
+    twin = twin.assign(usada=[k in kept for k in zip(twin["match_id"], twin["core"])])
+    main = twin[twin["usada"]].groupby("game")["match_id"].agg(lambda x: x.mode().iat[0])
+    twin = twin.assign(principal=twin["match_id"].eq(twin["game"].map(main)))
+    p, q = twin[twin["principal"]], twin[~twin["principal"]]
+    k = lambda x: pd.MultiIndex.from_frame(x[["squad", "core"]])
+    only_q, only_p = q[~k(q).isin(k(p))], p[~k(p).isin(k(q))]
+    L += ["", f"Atuações na segunda fonte: {len(q)}; com par pelo nome: {len(q) - len(only_q)}; sem par: {len(only_q)} "
+              f"(aproveitadas porque a principal não lista o atleta: {int(only_q['usada'].sum())}); na principal, sem par: {len(only_p)}."]
+    both = only_q[["squad", "core", "player_name"]].merge(only_p[["squad", "core", "player_name"]], on="squad", suffixes=("", "_p"))
+    both = both[[name_match(x, y) for x, y in zip(both["player_name"], both["player_name_p"])]] if len(both) else both
+    al = both.groupby(["core", "core_p"]).size().sort_values(ascending=False)
+    split = a[a["core"].isin({x for x, _ in al.index}) & ~a["game"].map(size).gt(1)]
+    L += [f"Mesmo atleta com dois nomes (nome parecido, mesmo time e jogo): {len(al)} pares de nomes em {int(al.sum())} atuações; o nome da segunda "
+          f"fonte aparece em outras {len(split)} atuações que ficam noutra pessoa. " + " · ".join(f"{x} = {y} ({n})" for (x, y), n in al.head(20).items())]
+    # o que a fonte escolhida não mede e a outra mede
+    cov = coverage(twin)
+    grp = twin["role"].eq("GK").map({True: "goleiros", False: "linha"})
+    m = cov.assign(game=twin["game"], g=grp, p=twin["principal"]).groupby(["game", "g", "p"])[list(METRICS)].any()
+    m = m.reset_index()
+    x = m[~m["p"]].merge(m[m["p"]], on=["game", "g"], suffixes=("_q", ""))
+    lost = [(METRICS[c][1], w, int((y[f"{c}_q"] & ~y[c]).sum()), len(y)) for w, y in x.groupby("g") for c in METRICS]
+    lost = sorted((r for r in lost if r[2]), key=lambda r: -r[2])
+    L += ["", "Medido só pela fonte que NÃO ficou (métrica, grupo, jogos): " + (" · ".join(f"{c} ({w}) {n} de {t}" for c, w, n, t in lost[:24]) or "nada")]
+    before, after = a.groupby("core")["minutes"].sum(), g.groupby("core")["minutes"].sum()
+    r = (after.reindex(before.index).fillna(0) / before)
+    L += ["", f"Minutos por atleta depois ÷ soma das fontes: igual {int((r > .999).sum())} · até metade {int((r <= .55).sum())} · entre {int(((r > .55) & (r <= .999)).sum())} "
+              f"de {len(r)} nomes"]
     return "\n".join(L)
 
 
