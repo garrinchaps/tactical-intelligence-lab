@@ -8,7 +8,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve()
 CHILD = r'''
 import functools, re, sys, time, traceback, warnings, logging
-sys.path.insert(0, ".")
+sys.path.insert(0, "."); print("base de jogos definida:", bool(__import__("os").getenv("TACTICAL_DB_PATH")))
 warnings.simplefilter("ignore"); logging.disable(logging.WARNING)
 from src.data_hub.db import DataHubDB
 from src.scout import engine as E, snapshot as S
@@ -60,16 +60,18 @@ print("\n".join("- " + x for x in LOG))
 from collections import Counter
 print("tipos das colunas antes da junção:", dict(Counter(dt.values())))
 print({c: dt.get(c) for c in ("clube_liga", "clube_pais", "clube_valor_total_eur", "clube_id", "clube_tm", "clube", "origem", "liga", "fotmob_id", "transfermarkt_id", "idade", "nascimento")})
-fid = pd.to_numeric(u.get("fotmob_id"), errors="coerce").dropna(); tid = u["transfermarkt_id"].map(lambda x: str(x) if pd.notna(x) else "")
+fid = pd.to_numeric(u["fotmob_id"], errors="coerce").dropna() if "fotmob_id" in u else pd.Series(dtype=float); tid = u["transfermarkt_id"].map(lambda x: str(x) if pd.notna(x) else "")
 print("final:", len(u), "linhas; id da FotMob repetido:", int(fid.duplicated().sum()), "; id do cadastro repetido:", int(tid[tid.ne("") & tid.ne("nan")].duplicated().sum()))
 '''
 
 
 def main() -> int:
-    r = subprocess.run([sys.executable, "-c", f"import sys; sys.path[:0]=[{str(HERE.parents[1])!r}, {str(HERE.parent)!r}]\n"
-                        "import _base_real as BR\ni = BR.prepare('cheia'); BR.check_app_base(i); print(BR.banner(i))"])
-    if r.returncode:
-        return r.returncode
+    sys.path[:0] = [str(HERE.parents[1]), str(HERE.parent)]
+    import _base_real as BR
+
+    i = BR.prepare("cheia")
+    BR.check_app_base(i)
+    print(BR.banner(i), flush=True)
     Path("_etapas.py").write_text(CHILD, encoding="utf-8")
     return subprocess.run([sys.executable, "_etapas.py"], env={**os.environ, "PYTHONPATH": "."}).returncode
 
