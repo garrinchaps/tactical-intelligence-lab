@@ -18,6 +18,7 @@ from src.ui.perf import timed as _perf_timed
 
 from src.ui.components import render_chart
 
+from src.data_lake.ids import letters
 from src.squad import data as D
 from src.squad.formations import FORMATIONS, ROLE_PT, fit, natural_role
 from src.squad.planner import (apply_transfers, best_xi, lab_rating, matchup_plan, plan_bonus, probable_xi, season_usage,
@@ -73,7 +74,7 @@ def clean_team_options(q: str, ranked: List[str], games: dict, country: Optional
     country = country or {}
 
     def norm(x):
-        return "".join(c for c in _ud.normalize("NFKD", str(x).lower()) if not _ud.combining(c))
+        return "".join(c for c in _ud.normalize("NFKD", letters(x).lower()) if not _ud.combining(c))
     qn = norm(q).strip()
     want_w = bool(_re.search(r"femin|women|\(w\)|sub|u2|u1", qn))
     q_tokens = [w for w in _re.split(r"[^a-z0-9]+", qn) if len(w) >= 3]

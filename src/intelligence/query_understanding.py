@@ -19,6 +19,8 @@ import unicodedata
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.data_lake.ids import letters
+
 FOOTBALL_TERMS = {
     "sprint", "sprints", "corrida", "corridas", "correu", "correram", "distancia", "velocidade", "goleiro", "zagueiro",
     "centroavante", "lateral", "volante", "capitao", "escalacao", "titular", "titulares", "reserva", "banco",
@@ -127,7 +129,7 @@ SPATIAL_METRICS = {"compactness", "progression", "crosses", "pressing", "recover
 
 
 def norm(text: Any) -> str:
-    t = unicodedata.normalize("NFKD", str(text or ""))
+    t = unicodedata.normalize("NFKD", letters(text))
     t = "".join(c for c in t if not unicodedata.combining(c)).lower()
     return re.sub(r"\s+", " ", t).strip()
 

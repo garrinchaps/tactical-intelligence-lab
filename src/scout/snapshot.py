@@ -254,6 +254,17 @@ def newest_old() -> Optional[Path]:
 IDENTITY_VERSION = "r27r"          # muda quando as regras de "mesmo atleta" mudam
 
 
+def _today_cores(u: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 34: o nome normalizado guardado na fotografia, com a regra de HOJE para quem tem "ı", "ł", "ø"… (antes viravam espaço)."""
+    from src.data_lake.ids import letters, player_core
+
+    if "_core" in u and "nome" in u:
+        names = u["nome"].fillna("").astype(str)
+        changed = names.map(letters).ne(names)
+        u.loc[changed, "_core"] = names[changed].map(player_core)
+    return u
+
+
 def load() -> Optional[Dict[str, Any]]:
     if not SNAP_PATH.exists():
         # A mudança do motor exige recalcular as notas da fotografia anterior. A migração é feita uma única vez,
@@ -279,7 +290,7 @@ def load() -> Optional[Dict[str, Any]]:
                 if isinstance(u, pd.DataFrame):
                     from src.scout.engine import canonical_clubs, merge_club_aliases, merge_verified_player_duplicates
 
-                    u = merge_club_aliases(canonical_clubs(u))
+                    u = merge_club_aliases(canonical_clubs(_today_cores(u)))
                     data["universe"] = merge_verified_player_duplicates(u)   # a junção entre fontes fica para a nova
             except Exception:
                 pass
@@ -303,7 +314,7 @@ def load() -> Optional[Dict[str, Any]]:
         if isinstance(u, pd.DataFrame) and data.get("identidade") != IDENTITY_VERSION:
             from src.scout.engine import canonical_clubs, fix_club_leagues, merge_club_aliases, merge_verified_player_duplicates
 
-            u = merge_club_aliases(fix_club_leagues(canonical_clubs(u)))   # r27k: grafias e liga do clube ANTES
+            u = merge_club_aliases(fix_club_leagues(canonical_clubs(_today_cores(u))))   # r27k: grafias e liga do clube ANTES
             from src.scout.engine import merge_cross_source_duplicates
 
             from src.scout.engine import merge_identity_gaps
@@ -328,6 +339,7 @@ def load() -> Optional[Dict[str, Any]]:
         if isinstance(u, pd.DataFrame):
             from src.scout.evaluation import canonical_league
 
+            _today_cores(u)
             for col in ("clube_liga", "liga", "liga_clube"):
                 if col in u:
                     m = {x: canonical_league(x) for x in u[col].dropna().unique()}

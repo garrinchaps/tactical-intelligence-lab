@@ -28,6 +28,8 @@ from typing import Any, Dict, Iterable, List, Optional
 
 import pandas as pd
 
+from src.data_lake.ids import letters
+
 STATUS = {
     "oficial": ("🟢 oficial", 1.0, "comunicado do clube, da liga ou da federação"),
     "confirmado": ("🟢 confirmado", .9, "fonte confiável conferida"),
@@ -83,7 +85,7 @@ SEED_NOTES: List[Dict[str, Any]] = [
 
 
 def _fold(s: Any) -> str:
-    s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode().lower()
+    s = unicodedata.normalize("NFKD", letters(s)).encode("ascii", "ignore").decode().lower()
     return " ".join("".join(ch if ch.isalnum() else " " for ch in s).split())
 
 

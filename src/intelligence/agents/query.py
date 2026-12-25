@@ -14,6 +14,8 @@ import re
 import unicodedata
 from typing import Any, Dict, Iterable, Optional
 
+from src.data_lake.ids import letters
+
 NUM = {"um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "sete": 7, "oito": 8,
        "nove": 9, "dez": 10}
 POSITIONS = [  # (padrão, chave do raio-X)
@@ -40,7 +42,7 @@ FOLLOW = {
 
 
 def fold(s: Any) -> str:
-    s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode().lower()
+    s = unicodedata.normalize("NFKD", letters(s)).encode("ascii", "ignore").decode().lower()
     return re.sub(r"\s+", " ", s).strip()
 
 

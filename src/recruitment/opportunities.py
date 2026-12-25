@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from src.data_lake.ids import letters
 from src.recruitment import market_intel as MI
 from src.recruitment import squad_intel as SI
 from src.scout import roles as R
@@ -492,7 +493,7 @@ def find_named(universe: pd.DataFrame, name: str, roles: Optional[List[str]] = N
     import unicodedata as _u
 
     def f(x):
-        return " ".join(_re.sub(r"[^a-z0-9 ]", " ", _u.normalize("NFKD", str(x)).encode("ascii", "ignore")
+        return " ".join(_re.sub(r"[^a-z0-9 ]", " ", _u.normalize("NFKD", letters(x)).encode("ascii", "ignore")
                                 .decode().lower()).split())
 
     target = f(name)

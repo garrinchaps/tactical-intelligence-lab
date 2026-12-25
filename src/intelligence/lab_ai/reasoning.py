@@ -23,9 +23,11 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from src.data_lake.ids import letters
+
 
 def _fold(s: str) -> str:
-    return unicodedata.normalize("NFKD", (s or "").lower()).encode("ascii", "ignore").decode()
+    return unicodedata.normalize("NFKD", letters(s).lower()).encode("ascii", "ignore").decode()
 
 
 def _f(v: Any) -> Optional[float]:

@@ -84,6 +84,16 @@ ALIASES: Dict[str, str] = {
 
 from functools import lru_cache as _lru_cache
 
+# rodada 34: letras INTEIRAS que o NFKD não separa em letra + acento. Eram trocadas por espaço ("Yılmaz" → "y lmaz", "Ødegaard" → "degaard"), e o
+# atleta ou clube escrito com elas numa fonte e sem elas noutra virava outro.
+_LETTERS = str.maketrans({"ı": "i", "ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "ǿ": "o", "Ǿ": "O", "đ": "d", "Đ": "D", "ð": "d", "Ð": "D", "ħ": "h", "Ħ": "H",
+                          "ß": "ss", "ẞ": "SS", "æ": "ae", "Æ": "AE", "ǽ": "ae", "Ǽ": "AE", "œ": "oe", "Œ": "OE", "þ": "th", "Þ": "Th", "ə": "a", "Ə": "A"})
+
+
+def letters(text: object) -> str:
+    """O texto com essas letras escritas no alfabeto comum; o acento continua com quem chama (NFKD)."""
+    return str(text or "").translate(_LETTERS)
+
 
 def norm(text: object) -> str:
     # rodada 27l (velocidade): o mesmo nome é normalizado milhões de vezes (elenco × 67 mil jogadores do mercado)
@@ -98,7 +108,7 @@ def _norm_str(text: str) -> str:
 
 
 def _norm_uncached(text: object) -> str:
-    t = unicodedata.normalize("NFKD", str(text or ""))
+    t = unicodedata.normalize("NFKD", letters(text))
     t = "".join(c for c in t if not unicodedata.combining(c)).lower().replace("&", " ")
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9' \-]", " ", t)).strip()
 

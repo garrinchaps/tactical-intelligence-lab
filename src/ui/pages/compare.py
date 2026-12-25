@@ -18,6 +18,7 @@ from src.ui.components import render_chart
 
 from src.data_hub.gender import gender_of
 from src.data_hub.search import team_score
+from src.data_lake.ids import letters
 from src.metrics.match_facts import (PLAYER_STAT_LABELS, TEAM_STAT_LABELS, goal_line, goals, per90, player_match_stats,
                                      team_match_stats)
 from src.ui import charts
@@ -691,7 +692,7 @@ def name_variants(db, names) -> list:
     if "folded" not in _NAME_VARIANTS:                   # rodada 27p: para achar "primeiro…último" sem LIKE no banco
         import unicodedata as _u
 
-        _NAME_VARIANTS["folded"] = [(n, _u.normalize("NFKD", n.lower()).encode("ascii", "ignore").decode().split())
+        _NAME_VARIANTS["folded"] = [(n, _u.normalize("NFKD", letters(n).lower()).encode("ascii", "ignore").decode().split())
                                     for ns in m.values() for n in ns]
     out = list(names)
     for n in names:
@@ -713,7 +714,7 @@ def _fotmob_player(names: tuple, n_games: int, version: str, club: str = "") -> 
     import unicodedata as _u
 
     def fold(x):
-        return _u.normalize("NFKD", str(x).lower()).encode("ascii", "ignore").decode()
+        return _u.normalize("NFKD", letters(x).lower()).encode("ascii", "ignore").decode()
     likes = []
     for nm in names:
         toks = [t for t in fold(nm).split() if len(t) >= 3]
