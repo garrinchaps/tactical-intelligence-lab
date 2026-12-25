@@ -19,7 +19,7 @@ on:
         default: "sim"
         type: string
       sondagem:
-        description: "Sondagem na base real (sim / 28t = temporada, posse e backtest das previsões / 34 = clube atual de nomes suspeitos / nao; só contagens e métricas agregadas)"
+        description: "Sondagem na base real (sim / 28t = temporada, posse e backtest das previsões / 34 = clube atual de nomes suspeitos / cobertura = o que cada fonte publica por jogador / nao; só contagens e métricas agregadas)"
         default: "nao"
         type: string
       validacao:
@@ -77,6 +77,11 @@ jobs:
         if: inputs.sondagem == '34'
         working-directory: app
         run: python ../tool/scripts/sondagem_34.py
+      - name: Sondagem da cobertura por jogador (métricas e posições de cada fonte)
+        if: inputs.sondagem == 'cobertura'
+        working-directory: app
+        timeout-minutes: 30
+        run: python ../tool/scripts/sondagem_cobertura.py
       - name: Sondagem da rodada 28t (temporada, janelas e backtest das previsões)
         if: inputs.sondagem == '28t'
         working-directory: app
