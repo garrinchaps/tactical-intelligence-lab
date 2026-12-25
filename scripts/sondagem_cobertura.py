@@ -111,7 +111,7 @@ def main() -> int:
     seen = {}
     g = EV.player_games(db, since="2023-01-01", audit=seen)
     w = missing_table(db, g)
-    text = "\n".join([to_md(g, EV.METRICS), gap_md(w, g), side_md(side_table(db, g), w), twice_md(g), linked_md(seen["antes"], g)])
+    text = "\n".join([to_md(g, EV.METRICS), gap_md(w, g), side_md(side_table(db, g), w), twice_md(g), linked_md(seen["antes"], g), names_md(db), xg_md(db)])
     print(text)
     BR.write_summary(text)
     return 0
@@ -224,6 +224,66 @@ def linked_md(a: pd.DataFrame, g: pd.DataFrame) -> str:
     r = (after.reindex(before.index).fillna(0) / before)
     L += ["", f"Minutos por atleta depois ÷ soma das fontes: igual {int((r > .999).sum())} · até metade {int((r <= .55).sum())} · entre {int(((r > .55) & (r <= .999)).sum())} "
               f"de {len(r)} nomes"]
+    return "\n".join(L)
+
+
+def names_md(db) -> str:
+    """O time escrito em cada tabela é o mesmo da partida? Quem liga pelo nome exato (a maioria das telas) perde o resto."""
+    from src.data_hub.gender import comp_sql
+
+    L = ["", "### O nome do time em cada tabela é o da partida?", "", "| tabela | fonte | times-jogo | com o nome da partida | partidas com algum time de "
+         "outro nome |", "|---|---|---|---|---|"]
+    tables = {"estatísticas do time": "SELECT DISTINCT match_id, team_name FROM match_team_stats", "xG do time":
+              "SELECT DISTINCT match_id, team_name FROM match_team_stats WHERE stat_key = 'xg'", "escalações":
+              "SELECT DISTINCT match_id, team_name FROM match_lineups", "números por jogador": "SELECT DISTINCT match_id, team_name FROM match_player_stats",
+              "chutes": "SELECT DISTINCT match_id, team_name FROM match_shots"}
+    with db.connect() as conn:
+        for label, sql in tables.items():
+            try:
+                d = pd.read_sql_query(f"SELECT m.data_source AS src, t.match_id, t.team_name, (t.team_name IN (m.home_team_name, m.away_team_name)) AS ok "
+                                      f"FROM ({sql}) t JOIN matches m ON m.match_id = t.match_id WHERE m.match_date >= '2023-01-01'{comp_sql([], 'm')}", conn)
+            except Exception as e:
+                L.append(f"| {label} | — | {type(e).__name__} | | |")
+                continue
+            for src, x in d.groupby("src"):
+                L.append(f"| {label} | {src} | {len(x)} | {100 * x['ok'].mean():.1f}% | {x.loc[x['ok'] == 0, 'match_id'].nunique()} |")
+    return "\n".join(L)
+
+
+def xg_md(db, clubs: int = 120) -> str:
+    """Aba "Temporada (xG)": partidas contadas 2× pela regra antiga (nome do adversário) nos clubes com mais xG de duas fontes."""
+    from unittest import mock
+
+    from src.ui import understat_tabs as UT
+    from src.ui.pages.clubs import same_team_names
+
+    dedupe = UT.dedupe_fixtures
+
+    with db.connect() as conn:
+        top = pd.read_sql_query("SELECT m.home_team_name AS t, COUNT(*) AS n, COUNT(DISTINCT m.data_source) AS f FROM matches m WHERE m.match_date >= "
+                                "'2023-01-01' AND EXISTS (SELECT 1 FROM match_team_stats s WHERE s.match_id = m.match_id AND s.stat_key = 'xg') "
+                                "GROUP BY 1 HAVING f > 1 ORDER BY n DESC LIMIT ?", conn, params=[int(clubs)])
+    tot = {"registros": 0, "antiga": 0, "nova": 0}
+    rows, comps = [], 0
+    for t in top["t"]:
+        names = same_team_names(t) or [t]
+        raw = []
+        with mock.patch.object(UT, "dedupe_fixtures", side_effect=lambda o: (raw.append(o), dedupe(o))[1]):
+            new = UT.club_xg_base(db, names)
+        if not raw:
+            continue
+        o = raw[0]
+        with mock.patch("src.data_hub.match_sides.closeness", return_value=0.0):          # a regra antiga: só o mesmo nome
+            old = dedupe(o.assign(_jogo=range(len(o))))
+        same = o[o.duplicated(["data", "_casa", "_placar"], keep=False)]
+        comps += sum(1 for _, x in same.groupby(["data", "_casa", "_placar"]) if x["_comp"].nunique() > 1)
+        tot = {"registros": tot["registros"] + len(o), "antiga": tot["antiga"] + len(old), "nova": tot["nova"] + len(new)}
+        rows.append((len(old) - len(new), t, len(o), len(old), len(new)))
+    rows.sort(key=lambda r: (-r[0], r[1]))
+    L = ["", f"### xG do clube: a mesma partida em duas fontes ({len(rows)} clubes com xG de duas fontes)", "",
+         f"Registros com xG dos dois times: {tot['registros']} · partidas pela regra do nome do adversário: {tot['antiga']} · pela regra nova: {tot['nova']} "
+         f"(contadas 2×: {tot['antiga'] - tot['nova']}). Mesmo dia, mando e placar com competições escritas de jeitos diferentes: {comps} casos."]
+    L += ["", "Clubes mais afetados (a mais → registros | antes | agora): " + " · ".join(f"{t} +{d} → {n} | {a} | {b}" for d, t, n, a, b in rows[:15] if d)]
     return "\n".join(L)
 
 
