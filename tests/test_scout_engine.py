@@ -302,6 +302,8 @@ def _history_fixture(path):
             competition_name TEXT,
             home_team_name TEXT,
             away_team_name TEXT,
+            home_score INTEGER,
+            away_score INTEGER,
             data_source TEXT
         );
         CREATE TABLE match_player_stats (
@@ -328,7 +330,7 @@ def _history_fixture(path):
         played = (date.today() - timedelta(days=offset_days)).isoformat()
         conn.execute(
             """INSERT INTO matches VALUES (?, ?, '2025', 'Liga de teste',
-               'Clube A', 'Clube B', 'fotmob')""",
+               'Clube A', 'Clube B', NULL, NULL, 'fotmob')""",
             (match_id, played),
         )
         rows.append((match_id, "Clube A", name, "ST", minutes, rating, stats_json))

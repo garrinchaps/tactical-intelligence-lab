@@ -357,8 +357,10 @@ def _history_numeric(values: pd.Series) -> pd.Series:
     return numeric
 
 
-def _history_group_totals(rows: pd.DataFrame, group_keys: List[str]) -> pd.DataFrame:
-    """Agrega métricas de vários atletas/temporadas em operações vetorizadas do Pandas."""
+def _history_group_totals(rows: pd.DataFrame, group_keys: List[str],
+                          spellings: Optional[Dict[str, List[str]]] = None) -> pd.DataFrame:
+    """Agrega métricas de vários atletas/temporadas em operações vetorizadas do Pandas.
+    `spellings`: os núcleos de todas as grafias de cada clube (o cadastro pode usar a que não ficou como nome)."""
     if rows.empty:
         return pd.DataFrame()
 
@@ -437,10 +439,11 @@ def _history_group_totals(rows: pd.DataFrame, group_keys: List[str]) -> pd.DataF
     # ANTERIOR — Zé Lucas no Sport já jogando pelo Cruzeiro ficava sem valor de mercado)
     try:
         if not club_rows.empty:
-            cmap = {t: team_core(str(t)) for t in club_rows["team_name"].dropna().unique()}
+            cmap = {t: tuple((spellings or {}).get(t) or [team_core(str(t))]) for t in club_rows["team_name"].dropna().unique()}
             tmp = club_rows[group_keys].copy()
-            tmp["_tc"] = club_rows["team_name"].map(cmap).fillna("")
-            tmp = tmp[tmp["_tc"] != ""].drop_duplicates()
+            tmp["_tc"] = club_rows["team_name"].map(cmap)
+            tmp = tmp.dropna(subset=["_tc"]).drop_duplicates().explode("_tc")
+            tmp = tmp[tmp["_tc"].fillna("") != ""].drop_duplicates()
             th = tmp.groupby(group_keys, dropna=False, sort=False, observed=True)["_tc"].agg(
                 lambda x: "|".join(sorted(set(x))))
             out["times_hist"] = th.reindex(out.index).fillna("")
@@ -485,6 +488,43 @@ def fill_positions_from_lineups(db, raw: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _one_match_once(raw: pd.DataFrame):
+    """Rodada 34: a mesma partida publicada por duas fontes conta uma vez, reconhecida pelos ATLETAS (`data_hub.same_match`, a regra dos
+    Rankings). Antes era pelo nome do clube: com nomes diferentes o atleta virava duas pessoas, e com nomes iguais ficava a linha com
+    mais números escritos (a da ESPN) e a nota da FotMob sumia.
+
+    Devolve as linhas que ficam, com o nome do clube e o rótulo da temporada mais usados e `_side` (o lado do jogo), e os núcleos de
+    todas as grafias de cada clube."""
+    from src.data_hub import same_match as SM
+    from src.data_hub.match_sides import match_sides
+
+    raw = raw.sort_values(["match_id", "team_name", "player_name"], kind="stable").reset_index(drop=True)        # a consulta não tem ordem
+    raw["_side"] = match_sides(raw["match_id"], raw["team_name"], raw["home_team_name"], raw["away_team_name"])
+    d = pd.DataFrame({"match_id": raw["match_id"], "core": raw["_core"], "day": raw["match_date"].astype(str).str[:10],
+                      "home_score": raw["home_score"], "away_score": raw["away_score"], "comp": raw["competition_name"],
+                      "season": raw["season_name"], "team_name": raw["team_name"], "player_name": raw["player_name"],
+                      "minutes": pd.to_numeric(raw["minutes"], errors="coerce"), "rating": pd.to_numeric(raw["rating"], errors="coerce"),
+                      "position": raw["position"], "_fid": _fotmob_ids(raw)})
+    team = raw["_side"].where(raw["_side"].ne(""), "=" + raw["team_name"].astype(str))
+    d["game"], d["squad"] = SM.groups(d.assign(team=team, name=raw["team_name"]))
+    d["team_name"], d["season"] = SM.club_names(d), SM.season_names(d).where(raw["season_name"].notna())
+    pairs = pd.DataFrame({"name": d["team_name"], "raw": raw["team_name"]}).dropna().drop_duplicates()
+    spellings = pairs.assign(core=pairs["raw"].map(team_core)).groupby("name")["core"].agg(lambda c: sorted(set(c) - {""})).to_dict()
+    twin = SM.twins(d)
+    if twin.any():                                          # quantos dos números que o Scout lê cada fonte mede em cada partida
+        seen: Dict[Any, set] = {}
+        for mid, text, rated in zip(d.loc[twin, "match_id"], raw.loc[twin, "stats_json"], d.loc[twin, "rating"].notna()):
+            have = seen.setdefault(mid, set())
+            have.update(k for k, v in _json_obj(text).items() if v is not None)
+            if rated:
+                have.add("rating")
+        measured = pd.Series({m: sum(any(k in have for k in _raw_keys(v)) for v in (*COUNT_KEYS.values(), "rating"))
+                              for m, have in seen.items()})
+        d = SM.one_source(d, measured, ("rating", "position", "_fid"))                      # o id só a FotMob traz
+        raw = raw.loc[d.index]
+    return raw.assign(team_name=d["team_name"], season_name=d["season"], rating=d["rating"], position=d["position"], _fid=d["_fid"]), spellings
+
+
 ACTIVE_DAYS = 365          # rodada 24: janela para "atleta ativo" (entra no universo mesmo sem cadastro de mercado)
 ACTIVE_MIN_MINUTES = 90    # basta um jogo inteiro no último ano
 
@@ -503,7 +543,7 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     # rodada 10: só competições masculinas (o mercado do Transfermarkt é masculino; nomes iguais não se misturam)
     query = f"""
         SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, p.stats_json,
-               m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name
+               m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name, m.home_score, m.away_score
         FROM match_player_stats p
         JOIN matches m ON m.match_id = p.match_id
         WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}
@@ -598,7 +638,8 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
                 )
                 selected_query = """
                     SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, p.stats_json,
-                           m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name
+                           m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name, m.home_score,
+                           m.away_score
                     FROM scout_relevant_players AS r
                     CROSS JOIN match_player_stats AS p INDEXED BY idx_pstats_player
                     JOIN matches AS m ON m.match_id = p.match_id
@@ -631,6 +672,7 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     player_names = raw["player_name"].dropna().drop_duplicates().tolist()
     player_map = {name: player_core(name) for name in player_names}
     raw["_core"] = raw["player_name"].map(player_map)
+    raw, spellings = _one_match_once(raw)
 
     club_values = pd.concat(
         [raw["team_name"], raw["home_team_name"], raw["away_team_name"]],
@@ -659,6 +701,9 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
         raw.loc[duplicate_mask, "_richness"] = raw.loc[duplicate_mask, "stats_json"].map(
             lambda value: len(_json_obj(value))
         )
+        same = [raw.loc[duplicate_mask, c] for c in ("_pid", "_fixture", "_club_core")]
+        best = pd.to_numeric(raw.loc[duplicate_mask, "rating"], errors="coerce").groupby(same).transform("max")
+        raw["rating"] = pd.to_numeric(raw["rating"], errors="coerce").fillna(best)          # rodada 34: a nota não some com a linha
     raw = raw.sort_values(["_richness", "minutes"], ascending=False).drop_duplicates(
         ["_pid", "_fixture", "_club_core"], keep="first"
     )
@@ -700,10 +745,10 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     try:
         from src.analytics.opponent_strength import opponent_strength_for_matches
 
-        match_teams = raw[["match_id", "team_name"]].drop_duplicates()
-        strength_map = opponent_strength_for_matches(db, match_teams.itertuples(index=False, name=None))
-        keys = [(int(mid), str(team or "")) for mid, team in
-                raw[["match_id", "team_name"]].itertuples(index=False, name=None)]
+        # rodada 34: o time pelo LADO em que jogou, com o nome que a partida usa (o do atleta pode ser outra grafia)
+        played = raw["home_team_name"].where(raw["_side"].eq("h"), raw["away_team_name"].where(raw["_side"].eq("a"), ""))
+        keys = [(int(mid), str(team or "")) for mid, team in zip(raw["match_id"], played)]
+        strength_map = opponent_strength_for_matches(db, keys)
         raw["_opponent_adjustment"] = [strength_map.get(k, {}).get("ajuste", 0.0) for k in keys]
         raw["_opponent_level"] = [strength_map.get(k, {}).get("nivel") for k in keys]
     except Exception as exc:
@@ -724,7 +769,7 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     raw["_opponent_adjustment_weight"] = pd.to_numeric(raw["_opponent_adjustment"], errors="coerce").fillna(0) * raw["_opponent_minutes"]
 
     report("Calculando totais da carreira por jogador...")
-    career = _history_group_totals(raw, ["_pid"])
+    career = _history_group_totals(raw, ["_pid"], spellings)
     # rodada 25: números por 90 com PESO NO TEMPO — último ano vale 1, de 1 a 2 anos 0,6, de 2 a 5 anos 0,25 (por
     # minuto). Lesão longa não apaga o jogador (os anos anteriores ainda contam) e a temporada atual manda.
     try:
@@ -850,6 +895,12 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     return result
 
 
+def _fotmob_ids(raw: pd.DataFrame) -> pd.Series:
+    """O id do atleta na FotMob, escrito nos números de cada atuação dela."""
+    text = raw["stats_json"].astype(str) if "stats_json" in raw else pd.Series("", index=raw.index)
+    return pd.to_numeric(text.str.extract(r'"fotmob_id"\s*:\s*"?(\d+)', expand=False), errors="coerce")
+
+
 def assign_person_ids(raw: pd.DataFrame) -> pd.DataFrame:
     """Rodada 24 — identidade da PESSOA em cada registro de jogo, nunca só pelo nome.
 
@@ -859,9 +910,9 @@ def assign_person_ids(raw: pd.DataFrame) -> pd.DataFrame:
        (pode ser homônimo; só se junta quando nome, clube e época batem);
     4) nome que nunca aparece com id → "nm:<nome>" (comportamento antigo das bases sem id)."""
     r = raw
-    sj = r["stats_json"].astype(str) if "stats_json" in r else pd.Series("", index=r.index)
-    fid = pd.to_numeric(sj.str.extract(r'"fotmob_id"\s*:\s*"?(\d+)', expand=False), errors="coerce")
-    r["_fid"] = fid
+    if "_fid" not in r:
+        r["_fid"] = _fotmob_ids(r)
+    fid = r["_fid"]
     has = fid.notna()
     pid = pd.Series("fm" + fid.astype("Int64").astype(str), index=r.index).where(has, "")
     if has.any():
