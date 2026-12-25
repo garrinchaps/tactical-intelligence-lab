@@ -7,30 +7,35 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve()
 CHILD = r'''
-import sys, warnings, logging, os
+import sys, warnings, logging, os, time
 sys.path.insert(0, "."); print("base de jogos definida:", bool(os.getenv("TACTICAL_DB_PATH")))
 warnings.simplefilter("ignore"); logging.disable(logging.WARNING)
 import pandas as pd
 from src.data_hub.db import DataHubDB
-from src.scout import overall as O, snapshot as S
-kept = []
-real = O.calibrate
-def spy(*a, **k):
-    r = real(*a, **k); kept.append(r); return r
-O.calibrate = spy
-u = S.build_universe(DataHubDB())["universe"]
-print("## Pesos escolhidos na montagem")
-r = max(kept, key=lambda x: len(x.get("alvos") or {}), default=None)
-if r:
-    print("escolhido:", r["pesos"], "· referências achadas:", len(r["alvos"]), "· erro médio fora da amostra:", r["erro_cv"])
-    g = pd.DataFrame(r["grade"])
-    g["objetivo"] = -pd.to_numeric(g["erro_medio_alvos"]) - 3 * g["tetos_estourados_medio"]
-    print(g.sort_values("objetivo", ascending=False, kind="stable").to_string(index=False))
-    c = r["correcao"]
-    if c: print("correção:", {k: round(b, 2) for k, b in zip(c["cols"], c["beta"])}, "· n", c["n"])
-t = pd.to_numeric(u.get("ovr_nota_fotmob"), errors="coerce"); m = pd.to_numeric(u["minutos_12m"], errors="coerce").fillna(0); q = pd.to_numeric(u["qualidade"], errors="coerce")
-k = (m >= 900) & q.notna()
-print("900+ min com nota:", int(k.sum()), "· sem nota dos jogos:", int((k & t.isna()).sum()), "· mediana da nota com e sem:", q[k & t.notna()].median(), q[k & t.isna()].median())
+from src.data_hub import minutes as M
+db = DataHubDB()
+Q = """SELECT m.match_date d, m.competition_name comp, p.match_id mid, p.team_name t, COUNT(*) n, SUM(p.minutes IS NULL) nulos, SUM(COALESCE(p.minutes, 0) > 0) jogaram,
+       EXISTS(SELECT 1 FROM match_lineups l WHERE l.match_id = p.match_id) tem, EXISTS(SELECT 1 FROM match_lineups l WHERE l.match_id = p.match_id AND l.team_name = p.team_name) mesmo
+       FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id WHERE m.data_source = 'espn' GROUP BY 3, 4"""
+with db.connect() as c:
+    print("## Times sem minutos na ESPN")
+    a = pd.read_sql_query(Q, c)
+    s_ = a[(a["jogaram"] == 0) & (a["n"] >= 8)]
+    print("times por jogo com números:", len(a), "· com 8+ atletas e ninguém com minutos:", len(s_), "· destes com escalação:", int((s_["tem"] > 0).sum()), "· com escalação e outro nome:", int(((s_["tem"] > 0) & (s_["mesmo"] == 0)).sum()))
+    t0 = time.time()
+    try:
+        r = M.fill_from_timeline(c)
+        b = pd.read_sql_query(Q, c)
+    finally:
+        c.rollback()
+    x = a.merge(b[["mid", "t", "nulos", "jogaram"]], on=["mid", "t"], suffixes=("", "_2"))
+    y = x[x["nulos_2"] < x["nulos"]]
+    print("preenchido na cópia, sem gravar:", r, "· times por jogo que ganham minutos:", len(y), "· atuações com minutos a mais:", int((y["jogaram_2"] - y["jogaram"]).sum()), f"· {time.time() - t0:.0f} s")
+    print(y.groupby("t").size().sort_values(ascending=False).head(15).to_string())
+    print(y.groupby("comp").size().sort_values(ascending=False).head(15).to_string())
+    print("de", y["d"].min(), "a", y["d"].max())
+    k = b[(b["jogaram"] == 0) & (b["n"] >= 8) & (b["tem"] > 0)]
+    print("continuam sem minutos, com escalação:", len(k)); print(k.sort_values("d", ascending=False).head(8)[["d", "comp", "t", "n", "mesmo"]].to_string(index=False))
 '''
 
 
