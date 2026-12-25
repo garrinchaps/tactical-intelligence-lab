@@ -907,6 +907,7 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
         dup = result["core_nome"].duplicated(keep=False)
         result["core"] = result["core_nome"].where(~dup, result["core_nome"] + "#" + result["pid"].astype(str))
         result["homonimo"] = dup
+        result["grafias_time"] = result["ultimo_time"].map({t: "|".join(sorted({team_core(str(n)) for n in names})) for t, names in spellings.items()})
         result = attach_roster_identity(db, result.assign(_clubes=result["ultimo_time"].map(spellings))).drop(columns=["_clubes"])
     report(f"Histórico agregado: {len(result):,} jogadores")
     return result
@@ -3710,6 +3711,14 @@ def origin_group(comp: Any) -> str:
     return "Europa e outras"
 
 
+def _club_names(u: pd.DataFrame) -> List[frozenset]:
+    """Os nomes do clube de hoje de cada linha. Rodada 34: além do próprio, as grafias que as MESMAS partidas provaram ("Athletic" na ESPN, "Athletic Club MG" na
+    FotMob), só quando são desse clube: as de quem trocou de clube falam do antigo."""
+    cores = [_tc_memo(_safe_str(c)) for c in u["clube"]]
+    proof = u["grafias_time"].map(lambda g: frozenset(_safe_str(g).split("|")) - {""}) if "grafias_time" in u else [frozenset()] * len(u)
+    return [(g if c in g else frozenset((c,))) if c else frozenset() for c, g in zip(cores, proof)]
+
+
 def _for_the_club(u: pd.DataFrame, team: str) -> pd.Series:
     """Rodada 34: uma competição só diz a liga do clube do atleta quando foi jogada POR ESSE clube (`team`: a coluna com o time da competição).
     Quem trocou de clube ficava na liga do clube de onde saiu. Sem o nome do time (fotografia antiga) nada muda."""
@@ -3717,7 +3726,7 @@ def _for_the_club(u: pd.DataFrame, team: str) -> pd.Series:
         return pd.Series(True, index=u.index)
     a, b = (u[c].map(lambda x: team_core(_safe_str(x)) if _safe_str(x) else "") for c in ("clube", team))
     memo = {p: not all(p) or _club_like(*p) for p in set(zip(a, b))}
-    return pd.Series([memo[p] for p in zip(a, b)], index=u.index)
+    return pd.Series([memo[p] or p[1] in names for p, names in zip(zip(a, b), _club_names(u))], index=u.index)
 
 
 def merge_rankings(universe: pd.DataFrame, evals: Optional[pd.DataFrame]) -> pd.DataFrame:
@@ -3919,8 +3928,8 @@ def fix_club_leagues(universe: pd.DataFrame) -> pd.DataFrame:
     # um país diferente da liga atribuída, fica a liga dos jogos dele.
     if "ultimos_jogos" in u:
         from src.data_hub.gender import comp_country
-        for i in u.index:
-            own = _own_league(u.at[i, "ultimos_jogos"], club[i])
+        for i, names in zip(u.index, _club_names(u)):
+            own = _own_league(u.at[i, "ultimos_jogos"], club[i], names=names)
             if not own:
                 continue
             a, b = comp_country(own), comp_country(new[i])
@@ -5315,7 +5324,7 @@ def current_season_leagues(u: pd.DataFrame, min_games: int = 5, window_days: int
         def canonical_league(x):
             return x
     games: Dict[str, Dict[str, Tuple[int, str]]] = {}
-    for club, raw in zip(u["clube"].fillna("").astype(str), u["ultimos_jogos"]):
+    for club, names, raw in zip(u["clube"].fillna("").astype(str), _club_names(u), u["ultimos_jogos"]):
         if not club or not isinstance(raw, str) or len(raw) < 5:
             continue
         cc = _tc_memo(club)
@@ -5327,7 +5336,7 @@ def current_season_leagues(u: pd.DataFrame, min_games: int = 5, window_days: int
             if not isinstance(g, dict):
                 continue
             comp = _safe_str(g.get("competition_name"))
-            if not comp or is_cup_competition(comp) or _tc_memo(_safe_str(g.get("team_name"))) != cc:
+            if not comp or is_cup_competition(comp) or _tc_memo(_safe_str(g.get("team_name"))) not in names:
                 continue
             try:
                 t = date.fromisoformat(str(g.get("match_date"))[:10]).toordinal()
@@ -5352,7 +5361,7 @@ def current_season_leagues(u: pd.DataFrame, min_games: int = 5, window_days: int
     return out
 
 
-def _own_league(raw: Any, club: str, min_games: int = 3) -> str:
+def _own_league(raw: Any, club: str, min_games: int = 3, names: frozenset = frozenset()) -> str:
     """Liga nacional mais jogada pela PRÓPRIA linha (jogos pelo clube dela, sem copas); vazio se < min_games."""
     if not isinstance(raw, str) or len(raw) < 5 or not club:
         return ""
@@ -5366,7 +5375,7 @@ def _own_league(raw: Any, club: str, min_games: int = 3) -> str:
         if not isinstance(g, dict):
             continue
         comp = _safe_str(g.get("competition_name"))
-        if comp and not is_cup_competition(comp) and _tc_memo(_safe_str(g.get("team_name"))) == cc:
+        if comp and not is_cup_competition(comp) and _tc_memo(_safe_str(g.get("team_name"))) in (names or (cc,)):
             cnt[comp] += 1
     if not cnt:
         return ""
