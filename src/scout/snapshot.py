@@ -903,6 +903,11 @@ def attach_club_metadata(universe: pd.DataFrame, clubs: pd.DataFrame) -> pd.Data
             pairs = pd.Series(list(zip(clube.map(team_core), old)), index=u.index)
             same = pairs.map({p: not p[1] or _club_like(*p) for p in set(pairs)})
             ids = ids.where(~_boolean_mask(u["clube_observado"]) | same.astype(bool), "")
+            # quem chegou a um clube de nome oficial diferente ("Lazio"): o código vem dos inscritos, que já trazem o nome dos jogos (`played_club_names`)
+            reg = pd.DataFrame({"core": old.where(_boolean_mask(u["clube_observado"]) & old.ne(""), clube.map(team_core)), "id": u["clube_id"].astype(str)})
+            reg = reg[reg["core"].ne("") & reg["id"].isin(by_id.index)].drop_duplicates()
+            reg = reg[~reg["core"].duplicated(keep=False)].set_index("core")["id"]
+            ids = ids.where(ids.isin(by_id.index), clube.map(team_core).map(reg).fillna(""))
     else:
         by_id, ids = None, None
     if "nome" in rows:

@@ -1287,6 +1287,37 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
     return out
 
 
+def _market_club_key(p: pd.DataFrame) -> pd.Series:
+    """O clube de cada linha do cadastro: o código dele; sem código, o nome."""
+    code = p["clube_id"].map(_safe_str) if "clube_id" in p else pd.Series("", index=p.index)
+    return code.where(code.ne("") | p["clube"].map(_safe_str).eq(""), p["clube"].map(lambda c: team_core(_safe_str(c)) if _safe_str(c) else ""))
+
+
+def played_club_names(p: pd.DataFrame, hist: pd.DataFrame, links: pd.Series, min_n: int = 5) -> Dict[str, str]:
+    """Rodada 34 — como os jogos chamam cada clube do cadastro, aprendido com os próprios atletas. O cadastro escreve o nome oficial ("Società Sportiva
+    Lazio S.p.A.", "Stade Rennais FC") e os jogos "Lazio", "Rennes": sem reconhecer que é o mesmo clube, o atleta perdia liga, país, valor do elenco e
+    contrato. É o mesmo quando `min_n`+ inscritos jogam lá, é o time em que mais inscritos dele jogam, ele é o clube de mais gente de lá e ainda: são ao
+    menos metade de quem joga lá com cadastro, ou o nome dos jogos está inteiro dentro do oficial. Transferência em grupo, time B e o "Santos" que nos
+    jogos é também o Santos Laguna não passam. Só devolve o que o nome sozinho não reconhece (chave: `_market_club_key`)."""
+    k = links.dropna()
+    if k.empty or not {"core", "ultimo_time", "ultimo_jogo"} <= set(hist.columns):
+        return {}
+    rec = hist.drop_duplicates("core").set_index("core")
+    x = pd.DataFrame({"id": _market_club_key(p.loc[k.index]), "cad": p.loc[k.index, "clube"].map(_safe_str), "time": k.map(rec["ultimo_time"]).map(_safe_str),
+                      "dia": pd.to_datetime(k.map(rec["ultimo_jogo"]), errors="coerce")})
+    x = x[x["id"].ne("") & x["cad"].ne("") & x["time"].ne("") & (x["dia"] >= pd.Timestamp.today().normalize() - pd.Timedelta(days=400))]
+    x = x[~_national(x["time"])]
+    if x.empty:
+        return {}
+    x["core"] = x["time"].map(team_core)
+    n = x.groupby(["id", "core"], sort=True).agg(n=("time", "size"), time=("time", lambda v: v.value_counts().sort_index(kind="stable").idxmax()), cad=("cad", "first")).reset_index()
+    # o maior dos dois lados, sem empate no topo
+    first = lambda by: n["n"].eq(n.groupby(by)["n"].transform("max")) & n.groupby([by, "n"])["n"].transform("size").eq(1)
+    inside = pd.Series([set(c.split()) <= set(team_core(a).split()) for a, c in zip(n["cad"], n["core"])], index=n.index)
+    same = n[first("id") & first("core") & n["n"].ge(min_n) & (n["n"].ge(.5 * n["core"].map(x.groupby("core").size())) | inside)]
+    return {i: t for i, t, c, a in zip(same["id"], same["time"], same["core"], same["cad"]) if not _club_like(team_core(a), c) and _club_qkey(team_core(a)) != _club_qkey(c)}
+
+
 def _clubs_of(rec: Dict[str, Any], past: bool = True) -> set:
     """Clubes da pessoa nos jogos: o de hoje e, com `past`, também os por que ela passou."""
     now = {team_core(_safe_str(rec.get(k))) for k in ("ultimo_time", "clube_fm") if _safe_str(rec.get(k))}
@@ -1370,6 +1401,10 @@ def build_market_universe(tm_players: Optional[pd.DataFrame], history: Optional[
     p["historico_ambiguo"] = False
     if history_columns:
         p["_hkey"] = match_market_to_history(p, history_frame)
+        names = played_club_names(p, history_frame, p["_hkey"])
+        if names:                                        # rodada 34: com o nome dos jogos o clube também confere, e as etapas seguintes o reconhecem
+            p["clube"] = pd.Series([names.get(k) or c for k, c in zip(_market_club_key(p), p["clube"])], index=p.index, dtype=object)
+            p["_hkey"] = match_market_to_history(p, history_frame)
     matched = p["_hkey"].notna()
     if history_columns and matched.any():
         base_columns = set(p.columns)
