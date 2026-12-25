@@ -1822,7 +1822,10 @@ def market_club(tm_clubs: Optional[pd.DataFrame], club_name: str) -> Optional[Di
         return None
     c = tm_clubs.copy()
     c["_core"] = c["nome"].map(team_core)
-    hit = c[c["_core"] == target]
+    # rodada 34: primeiro o nome que os jogos dão ao clube, aprendido com os inscritos ("Lazio" = "Società Sportiva Lazio S.p.A.")
+    hit = c[c["nome_jogos"].map(lambda x: team_core(_safe_str(x)) if _safe_str(x) else "").eq(target)] if "nome_jogos" in c else c.iloc[0:0]
+    if hit.empty:
+        hit = c[c["_core"] == target]
     if hit.empty:
         # correspondência aproximada só é aceita quando há tokens distintivos suficientes
         toks = set(target.split())

@@ -60,6 +60,14 @@ def _market_data(version: str):
     return None
 
 
+def _known_clubs() -> pd.DataFrame:
+    """A tabela de clubes da fotografia (com o nome dos jogos); sem fotografia, a do cadastro."""
+    from src.scout import snapshot as S
+
+    clubs = (S.cached_data() or {}).get("clubs")
+    return clubs if clubs is not None and not clubs.empty else D.table("tm_clubes")
+
+
 def _market_data_legacy(version: str):
     from src.ui.context import get_service
 
@@ -775,7 +783,7 @@ def _diagnosis(team, version, roster_records):
     from src.ui.context import get_service
     from src.ui.pages.clubs import same_team_names
 
-    club = E.market_club(D.table("tm_clubes"), team)
+    club = E.market_club(_known_clubs(), team)
     transfers = D.table("tm_transferencias", None, "para_clube_id", [club["transfermarkt_id"]]) \
         if club and club.get("transfermarkt_id") is not None else pd.DataFrame()
     return E.diagnose_club(get_service().db, same_team_names(team), pd.DataFrame(roster_records),
@@ -796,7 +804,7 @@ def _club_squad(team, version, universe):
     except Exception:
         from src.ui.context import get_service
         from src.ui.pages.clubs import same_team_names
-        club = E.market_club(D.table("tm_clubes"), team)
+        club = E.market_club(_known_clubs(), team)
         roster = E.current_roster(get_service().db, club, same_team_names(team), D.table("tm_jogadores"), universe)
         return {"squad": _merge_roster(roster, universe, team, f"{version}|roster-name-resolution-v3"), "club": club, "fonte": "Transfermarkt + escalações"}
 

@@ -62,6 +62,7 @@ def build_universe(db) -> Dict[str, Any]:
     valuations = D.table("tm_valores", ["transfermarkt_id", "data", "valor_mercado_eur"])
     universe = E.build_market_universe(players, history, valuations)
     if not clubs.empty:
+        clubs = with_played_names(clubs, universe)
         universe = attach_club_metadata(universe, clubs)
     universe = E.fill_homonyms_from_club(db, universe)   # rodada 20: homônimos pelos jogos do próprio clube
     # rodada 10: a qualidade usa o nível do clube (valor do elenco), então vem DEPOIS de juntar os clubes
@@ -876,6 +877,24 @@ def main() -> None:
     print(f"Pronto em {time.time() - t0:.0f} s: {m['jogadores']:,} jogadores.".replace(",", "."))
     if u is not None and "origem" in u:
         print(u["origem"].value_counts().to_string())
+
+
+def with_played_names(clubs: pd.DataFrame, universe: pd.DataFrame) -> pd.DataFrame:
+    """A tabela de clubes com o nome que os jogos dão a cada um (`nome_jogos`), só quando o oficial não é reconhecido. Vem do cadastro dos atletas, que
+    `engine.played_club_names` já renomeou."""
+    from src.data_lake.ids import team_core
+    from src.scout.engine import _boolean_mask, _club_like, _safe_str
+
+    if clubs is None or clubs.empty or not {"clube", "clube_id"} <= set(universe.columns) or not {"transfermarkt_id", "nome"} <= set(clubs.columns):
+        return clubs
+    moved = _boolean_mask(universe["clube_observado"]) if "clube_observado" in universe else pd.Series(False, index=universe.index)
+    name = universe["clube_tm"].where(moved, universe["clube"]) if "clube_tm" in universe else universe["clube"]
+    seen = pd.DataFrame({"id": universe["clube_id"].map(_safe_str), "nome": name.map(_safe_str)})
+    seen = seen[seen["id"].ne("") & seen["nome"].ne("")].groupby("id")["nome"].agg(lambda v: v.value_counts().sort_index(kind="stable").idxmax())
+    out = clubs.copy()
+    learned = out["transfermarkt_id"].map(_safe_str).map(seen)
+    out["nome_jogos"] = [b if isinstance(b, str) and not _club_like(team_core(_safe_str(a)), team_core(b)) else None for a, b in zip(out["nome"], learned)]
+    return out
 
 
 def attach_club_metadata(universe: pd.DataFrame, clubs: pd.DataFrame) -> pd.DataFrame:
