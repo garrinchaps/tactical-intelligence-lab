@@ -2694,6 +2694,29 @@ def why_chosen(player: Dict[str, Any], roster: Optional[pd.DataFrame] = None) ->
     return {"porque": pro, "atencao": con}
 
 
+def _first_of_each_person(ranked: pd.DataFrame) -> List[bool]:
+    """Rodada 34: uma linha por PESSOA, na ordem da lista (antes, uma por nome: o homônimo sumia sem aviso).
+    Mesmo nome é a mesma pessoa quando o id da FotMob é o mesmo; sem os dois ids, quando a idade bate (±1 ano) ou falta."""
+    kept: Dict[str, List[Dict[str, Any]]] = {}
+    out = []
+    for r in ranked.reindex(columns=["_core", "pid", "fotmob_id", "idade"]).to_dict("records"):
+        fid, age = _num(r["fotmob_id"]), _num(r["idade"])
+
+        def same(k):
+            if fid is not None and k["fid"] is not None:
+                return fid == k["fid"]
+            if _safe_str(r["pid"]) and _safe_str(r["pid"]) == k["pid"]:
+                return True
+            return age is None or k["age"] is None or abs(age - k["age"]) <= 1.0
+
+        group = kept.setdefault(str(r["_core"]), [])
+        new = not any(same(k) for k in group)
+        if new:
+            group.append({"fid": fid, "age": age, "pid": _safe_str(r["pid"])})
+        out.append(new)
+    return out
+
+
 def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dict[str, Any],
               buyer_country: str = "", competition: str = "", roster: Optional[pd.DataFrame] = None,
               rejected: Optional[Iterable[str]] = None, feedback_reason: str = "",
@@ -2835,7 +2858,7 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
     out["_realismo_score"] = [float((r or {}).get("score") or 0) if isinstance(r, dict) else 0.0 for r in out["realismo"]]
     # rodada 34 (3ª conferência): persistindo o empate, a regra declarada em `ordering` (antes, a ordem das linhas)
     out = rank_by(out, ["score_scout", "_realismo_score"]).drop(columns=["_realismo_score"])
-    return out.drop_duplicates("_core", keep="first").reset_index(drop=True)
+    return out[_first_of_each_person(out)].reset_index(drop=True)
 
 
 # Rodada 28u (TIL-SCOUT-058): pesos da nota da INDICAÇÃO (não é o overall do jogador). Regra de negócio calibrada à
