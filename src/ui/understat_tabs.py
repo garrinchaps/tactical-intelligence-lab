@@ -71,14 +71,14 @@ def club_xg_base(db, names: Iterable[str]) -> pd.DataFrame:
     `match_team_stats.stat_key = 'xg'` dos dois times da partida. Só jogos com o xG dos DOIS lados (sem xG = fora,
     nunca zero); a mesma partida de duas fontes conta uma vez (data + adversário). Mesmo gênero/categoria do time."""
     names = [n for n in (names or []) if n]
-    cols = ["data", "temporada", "adversario", "xg_pro", "xg_contra", "fonte"]
+    cols = ["data", "temporada", "adversario", "xg_pro", "xg_contra", "fonte", "fontes"]
     if db is None or not names:
         return pd.DataFrame(columns=cols)
     from src.data_hub.gender import comp_sql
 
     ph = ",".join("?" * len(names))
     sql = (f"SELECT m.match_date AS data, m.season_name AS temporada, m.home_team_name AS mandante, "
-           f"m.away_team_name AS visitante, m.data_source AS fonte, "
+           f"m.away_team_name AS visitante, m.data_source AS fonte, m.home_score AS gm, m.away_score AS gv, "
            f"(SELECT s.value FROM match_team_stats s WHERE s.match_id = m.match_id AND s.team_name = m.home_team_name "
            f"AND s.stat_key = 'xg') AS xg_m, "
            f"(SELECT s.value FROM match_team_stats s WHERE s.match_id = m.match_id AND s.team_name = m.away_team_name "
@@ -98,18 +98,47 @@ def club_xg_base(db, names: Iterable[str]) -> pd.DataFrame:
                         "adversario": df["visitante"].where(home, df["mandante"]),
                         "xg_pro": pd.to_numeric(df["xg_m"].where(home, df["xg_v"]), errors="coerce"),
                         "xg_contra": pd.to_numeric(df["xg_v"].where(home, df["xg_m"]), errors="coerce"),
-                        "fonte": df["fonte"].astype(str)})
+                        "fonte": df["fonte"].astype(str), "_casa": home.to_numpy(),
+                        "_placar": [f"{a}-{b}" if pd.notna(a) and pd.notna(b) else "" for a, b in zip(df["gm"], df["gv"])]})
+    return dedupe_fixtures(out)[cols]
+
+
+# Revisão do PR #52 (P2-5): a mesma partida de duas fontes = mesmo adversário, MESMO MANDO, mesmo placar e data a até
+# 1 dia (fuso) da 1ª cópia (sem encadear). Fica a fonte mais confiável para xG; as outras ficam listadas em `fontes`.
+XG_SOURCE_PRIORITY = ("espn", "fotmob", "openplay", "statsbomb", "understat")
+
+
+def _prio(src: str) -> int:
+    s = str(src or "").lower()
+    return next((i for i, p in enumerate(XG_SOURCE_PRIORITY) if s.startswith(p)), len(XG_SOURCE_PRIORITY))
+
+
+def dedupe_fixtures(out: pd.DataFrame) -> pd.DataFrame:
     from src.data_lake.ids import team_core
 
-    # mesma partida em duas fontes = mesmo adversário com até 1 dia de diferença (fuso), como no resto do app
-    out["_opp"] = out["adversario"].astype(str).map(team_core)
-    out["_d"] = pd.to_datetime(out["data"], errors="coerce")
-    out = out.sort_values(["_opp", "_d"]).reset_index(drop=True)
-    gap = out.groupby("_opp")["_d"].diff().dt.days
-    out = out[~(gap.notna() & (gap <= 1))]
-    return out.sort_values("_d").reset_index(drop=True)[cols]
+    if out.empty:
+        return out.assign(fontes=pd.Series(dtype=str))
+    x = out.copy()
+    x["_opp"] = x["adversario"].astype(str).map(team_core)
+    x["_d"] = pd.to_datetime(x["data"], errors="coerce")
+    x["_p"] = x["fonte"].map(_prio)
+    x = x.sort_values(["_opp", "_casa", "_placar", "_d", "_p"]).reset_index(drop=True)
+    keep, fontes = [], []
+    for _k, g in x.groupby(["_opp", "_casa", "_placar"], sort=False):
+        idx = list(g.index)
+        while idx:
+            first = x.loc[idx[0], "_d"]
+            same = [i for i in idx if pd.notna(first) and pd.notna(x.loc[i, "_d"]) and (x.loc[i, "_d"] - first).days <= 1]
+            same = same or [idx[0]]
+            best = min(same, key=lambda i: (x.loc[i, "_p"], x.loc[i, "_d"]))
+            keep.append(best)
+            fontes.append(" + ".join(sorted({str(x.loc[i, "fonte"]) for i in same}, key=_prio)))
+            idx = [i for i in idx if i not in same]
+    res = x.loc[keep].assign(fontes=fontes)
+    return res.sort_values("_d").reset_index(drop=True)
 
 
 BASE_NOTE = ("Fonte: xG publicado pelas fontes da base (ESPN/Opta e FotMob guardada) — o Understat está fora do ar "
-             "desde " + OFFLINE_SINCE + ". Só jogos com o xG dos dois times; a mesma partida de duas fontes conta uma vez.")
+             "desde " + OFFLINE_SINCE + ". Só jogos com o xG dos dois times; a mesma partida de duas fontes (mesmo adversário, "
+             "mando e placar, até 1 dia de diferença) conta uma vez, com o xG da ESPN/Opta antes do da FotMob.")
 
