@@ -3987,7 +3987,10 @@ def canonical_clubs(universe: pd.DataFrame) -> pd.DataFrame:
 
 def fill_homonyms_from_club(db, universe: pd.DataFrame, days: int = 365) -> pd.DataFrame:
     """Homônimos (dois "Matheus Pereira") não recebem o histórico somado pelo nome — que mistura os dois. Aqui cada um
-    recebe minutos, jogos e nota dos jogos do PRÓPRIO clube no último ano (nome + clube), só se ainda estiver sem."""
+    recebe minutos, jogos e nota dos jogos do PRÓPRIO clube no último ano (nome + clube), só se ainda estiver sem.
+
+    Rodada 34: os jogos são de UMA pessoa. Se já estão noutra linha (o Pepê do Porto) ou se dois homônimos sem histórico os disputam, quem
+    não tem prova fica com a lacuna (o Pepe de 43 anos aparecia com os 3.509 minutos do Pepê)."""
     if universe is None or universe.empty:
         return universe
     u = universe.copy()
@@ -4036,27 +4039,35 @@ def fill_homonyms_from_club(db, universe: pd.DataFrame, days: int = 365) -> pd.D
     cores = pd.Series({club: team_core(club) for club in spellings})
     only = cores[~cores.duplicated(keep=False) & cores.ne("")]
     values = dict(zip(zip(g["_core"], g["team_name"]), g[["mins", "games", "rating"]].itertuples(index=False, name=None)))
-    values.update({k: values[(core, k[1])] for k, core in other.items() if (core, k[1]) in values})
     club_of, by_core = dict(zip(names["exact"], names["team_name"])), {core: club for club, core in only.items()}
+
+    def played(i, clubs, past=""):
+        """As chaves (atleta, clube) dos jogos com o nome desta linha em cada um desses clubes (`past`: núcleos do histórico dela)."""
+        who = str(u.at[i, "_core"])
+        found = [club for c in map(_safe_str, clubs) if c for club in (club_of.get(_norm(c)), by_core.get(team_core(c)))]
+        keys = [(other.get((who, club), who), club) for club in [*found, *map(by_core.get, past.split("|"))] if club]
+        return [k for k in keys if k in values]
+
+    names_of = [c for c in ("clube", "ultimo_time") if c in u]
+    taken = {k for i in u.index[~need & (mins > 0) & u["_core"].astype(str).isin(set(raw["_core"]) | wanted)]
+             for k in played(i, u.loc[i, names_of], _safe_str(u.at[i, "times_hist"]) if "times_hist" in u else "")}
+    claims = {i: played(i, [u.at[i, c] for c in ("clube", "clube_tm") if c in u])[:1] for i in u.index[need]}
+    disputed = Counter(k for keys in claims.values() for k in keys)
     for c in ("minutos_12m", "jogos_12m", "rating_12m", "minutos", "jogos", "fonte_clube_observado"):
         if c not in u.columns:                    # rodada 28p: .at numa coluna nova vira erro no pandas 4
             u[c] = None
-    for i in u.index[need]:
-        for club_col in ("clube", "clube_tm"):
-            c = _safe_str(u.at[i, club_col]) if club_col in u else ""
-            who = str(u.at[i, "_core"])
-            hit = (values.get((who, club_of.get(_norm(c)))) or values.get((who, by_core.get(team_core(c))))) if c else None
-            if hit:
-                m_, g_, r_ = hit
-                u.at[i, "minutos_12m"] = m_
-                u.at[i, "jogos_12m"] = g_
-                if pd.notna(r_):
-                    u.at[i, "rating_12m"] = round(float(r_), 2)
-                if pd.isna(pd.to_numeric(u.at[i, "minutos"], errors="coerce")) if "minutos" in u else True:
-                    u.at[i, "minutos"] = m_
-                    u.at[i, "jogos"] = g_
-                u.at[i, "fonte_clube_observado"] = "jogos do próprio clube (homônimo separado pelo clube)"
-                break
+    for i, keys in claims.items():
+        if not keys or keys[0] in taken or disputed[keys[0]] > 1:
+            continue
+        m_, g_, r_ = values[keys[0]]
+        u.at[i, "minutos_12m"] = m_
+        u.at[i, "jogos_12m"] = g_
+        if pd.notna(r_):
+            u.at[i, "rating_12m"] = round(float(r_), 2)
+        if pd.isna(pd.to_numeric(u.at[i, "minutos"], errors="coerce")) if "minutos" in u else True:
+            u.at[i, "minutos"] = m_
+            u.at[i, "jogos"] = g_
+        u.at[i, "fonte_clube_observado"] = "jogos do próprio clube (homônimo separado pelo clube)"
     return u
 
 
