@@ -159,7 +159,9 @@ def signals(u: pd.DataFrame, fam: pd.Series) -> pd.DataFrame:
     m12 = _col(u, "minutos_12m")
     if m12.isna().all():
         m12 = _col(u, "minutos")
-    lvl = _col(u, "_lvl").fillna(_col(u, "nivel_competicao_principal"))
+    from src.scout.evaluation import known_level
+
+    lvl = known_level(u)
     elig = m12.fillna(0) >= 450
     s = pd.DataFrame(index=u.index)
     s["producao"] = production_index(u, fam, elig)

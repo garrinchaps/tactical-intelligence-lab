@@ -155,8 +155,9 @@ def attributes(u: pd.DataFrame) -> pd.DataFrame:
         pd.to_numeric(u.get("minutos"), errors="coerce")).fillna(0)
     elig = mins >= 90
     r = mins / (mins + SHRINK_MIN)
-    lvl = pd.to_numeric(u.get("_lvl"), errors="coerce") if "_lvl" in u else pd.Series(np.nan, index=u.index)
-    lvl = lvl.fillna(pd.to_numeric(u.get("nivel_competicao_principal"), errors="coerce")).fillna(.5).clip(0, 1)
+    from src.scout.evaluation import known_level
+
+    lvl = known_level(u).fillna(.5).clip(0, 1)
     opp = pd.to_numeric(u.get("nivel_adversario_12m", u.get("nivel_adversario_medio")), errors="coerce") \
         if ("nivel_adversario_12m" in u or "nivel_adversario_medio" in u) else pd.Series(np.nan, index=u.index)
     opp_n = ((opp.fillna(50) - 50) / 25).clip(-1, 1)

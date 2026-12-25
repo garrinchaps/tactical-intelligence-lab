@@ -162,6 +162,25 @@ def prior_level(comp: str) -> float:
     return .6
 
 
+def league_level(u: pd.DataFrame) -> pd.Series:
+    """O nível da LIGA de cada linha do mercado, pela tabela; sem liga conhecida, NaN."""
+    liga = next((u[c] for c in ("clube_liga", "liga_clube", "ultima_competicao") if c in u), None)
+    if liga is None:
+        return pd.Series(np.nan, index=u.index)
+    text = liga.astype(str)
+    return text.map({x: prior_level(x) for x in liga.dropna().astype(str).unique() if x.strip() and x != "nan"}).astype(float)
+
+
+def known_level(u: pd.DataFrame) -> pd.Series:
+    """Nível da competição do atleta (0 a 1): o medido e, sem ele, o da liga do clube. NaN só quando nada disso é conhecido.
+    Rodada 34: quem tem homônimo no mercado não recebe a avaliação dos Rankings, e o nível vazio virava 0,45 mesmo com a liga conhecida."""
+    lvl = pd.Series(np.nan, index=u.index)
+    for c in ("_lvl", "nivel_competicao_principal"):
+        if c in u:
+            lvl = lvl.fillna(pd.to_numeric(u[c], errors="coerce"))
+    return lvl.fillna(league_level(u))
+
+
 def second_division(comp: Any) -> bool:
     c = _fold(comp)
     return any(pat.search(c) for pat, _ in _tier_patterns()[:len(SECOND_TIERS)])

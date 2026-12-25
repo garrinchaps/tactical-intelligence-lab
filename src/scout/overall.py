@@ -469,20 +469,13 @@ def components(u: pd.DataFrame, reference: Optional[pd.DataFrame] = None) -> pd.
     d["_rep_val"] = np.log1p(rep_val * age_factor(_col(u, "idade")))
     raw = _col(u, "_perf_raw")
     conf = _col(u, "_conf").fillna(0)
-    lvl = _col(u, "_lvl")
-    lvl = lvl.fillna(_col(u, "nivel_competicao_principal")).fillna(.45).clip(0, 1)
+    from src.scout.evaluation import known_level, league_level
+
+    lvl = known_level(u).fillna(.45).clip(0, 1)
     # rodada 27: o nível pelo VALOR dos elencos põe a Arábia (Al Hilal, Al Nassr) perto das grandes ligas — mistura com
     # a tabela de nível das competições (estimativa declarada em evaluation.TIERS)
-    liga = next((u[c] for c in ("clube_liga", "liga_clube", "ultima_competicao") if c in u), None)
-    if liga is not None:
-        try:
-            from src.scout.evaluation import prior_level
-
-            uniq = {x: prior_level(x) for x in liga.dropna().astype(str).unique() if x.strip() and x != "nan"}
-            tier = liga.astype(str).map(uniq)
-            lvl = (.5 * lvl + .5 * tier).where(tier.notna(), lvl).clip(0, 1)
-        except Exception:
-            pass
+    tier = league_level(u)
+    lvl = (.5 * lvl + .5 * tier).where(tier.notna(), lvl).clip(0, 1)
     perf = 50 + (raw - 50) * conf
     d["_perf_adj"] = perf * (.55 + .45 * lvl)
     d["_rank_nota"] = _col(u, "nota_rankings")
