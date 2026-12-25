@@ -5,7 +5,7 @@
 O código do backtest vem do checkout `tool` (este arquivo); a base e o cadastro são preparados por `_base_real.py`.
 Só números AGREGADOS vão para o resumo do GitHub Actions (com nome, no máximo os 10 maiores erros e 12 casos em que o
 corte mudou a decisão); nenhum valor de mercado, taxa ou contrato de atleta, nenhum dado bruto, nenhuma credencial. O
-relatório completo fica em data/processed/validacao.json do runner (não é enviado como artefato).
+relatório completo fica numa pasta temporária do runner, uma por execução (não é enviado como artefato).
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))      # src/ do checkout `tool` (código novo)
@@ -32,7 +33,8 @@ def main() -> int:
     BR.write_summary(txt)
     from src.validation import backtest as V
 
-    args = ["--bootstrap", os.environ.get("TIL_VALIDACAO_BOOTSTRAP", "300"),
+    report = Path(tempfile.mkdtemp(prefix="validacao_")) / "validacao.json"        # desta execução, nunca o de outra
+    args = ["--saida", str(report), "--bootstrap", os.environ.get("TIL_VALIDACAO_BOOTSTRAP", "300"),
             # revisão do PR #52 (P1-2) e 3ª conferência: -1 = corte EXATO em todas as contratações (N = amostra de N datas)
             "--corte-exato", os.environ.get("TIL_VALIDACAO_EXATO", "-1"),
             "--processos", os.environ.get("TIL_VALIDACAO_PROCESSOS", "3")]
@@ -40,8 +42,11 @@ def main() -> int:
     if summary:
         args += ["--resumo-md", summary]
     code = V.main(args)
+    if not report.exists():
+        print("::error::o backtest terminou sem relatório: nenhum número desta execução pode ser citado")
+        return code or 1
     print("::group::números agregados com intervalos (JSON, sem nomes)")
-    print(json.dumps(aggregated(json.loads(V.OUT_PATH.read_text(encoding="utf-8"))), ensure_ascii=False))
+    print(json.dumps(aggregated(json.loads(report.read_text(encoding="utf-8"))), ensure_ascii=False))
     print("::endgroup::")
     return code
 

@@ -71,14 +71,36 @@ def test_o_app_abre_a_mesma_base_que_o_script_preparou(package):
     assert Path(ensure_database()).resolve() == package["cheia"].resolve()     # antes: a base reduzida do site
 
 
-def test_o_backtest_abre_o_pacote_de_artefatos_antes_de_rodar(package, monkeypatch):
+def test_o_backtest_abre_o_pacote_de_artefatos_antes_de_rodar(package, monkeypatch, capsys):
     import validacao_backtest as VB
     from src.validation import backtest as V
 
     seen = {}
-    monkeypatch.setattr(V, "main", lambda args: seen.update(antes=list(package["calls"])) or 0)
+
+    def fake(args):                                         # como o de verdade: grava o relatório onde mandaram
+        seen["antes"] = list(package["calls"])
+        Path(args[args.index("--saida") + 1]).write_text('{"base": {"atuacoes": 7}}', encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(V, "main", fake)
     assert VB.main() == 0
     assert "promoveu" in seen["antes"]                      # antes: baixava e deixava fechado
+    assert '"atuacoes": 7' in capsys.readouterr().out
+
+
+def test_relatorio_de_outra_execucao_nunca_sai_como_se_fosse_desta(package, monkeypatch, capsys, tmp_path):
+    """Regressão do de5de53 (o CI pegou): o script lia sempre o mesmo arquivo. Sem relatório novo ele quebrava; com um
+    de ontem no lugar, imprimiria os números de ontem como os desta execução."""
+    import validacao_backtest as VB
+    from src.validation import backtest as V
+
+    old = tmp_path / "validacao.json"
+    old.write_text('{"base": {"atuacoes": 999999}}', encoding="utf-8")
+    monkeypatch.setattr(V, "OUT_PATH", old)
+    monkeypatch.setattr(V, "main", lambda args: 0)          # terminou "bem", mas não gravou nada
+    assert VB.main() != 0
+    out = capsys.readouterr().out
+    assert "999999" not in out and "sem relatório" in out
 
 
 def test_o_rotulo_diz_qual_base_e_o_que_ha_nela(package):
