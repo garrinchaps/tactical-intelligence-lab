@@ -41,3 +41,35 @@ def EC_cheap():
     from src.recruitment import opportunities as OP
 
     return OP.CHEAP_EUR
+
+
+# Execução 51783897531: ainda 1 e 9 saídas por preço dentro da arena. Quem não caberia nem de graça não sai por preço.
+def test_quem_nao_caberia_nem_de_graca_nao_sai_por_preco():
+    from src.recruitment import opportunities as OP
+
+    c = {"qualidade": 66.0, "idade": 25.0, "potencial": 68.0, "valor_mercado_eur": 1e6, "dimensoes_melhores": ["a", "b"]}
+    target, rest = {"minimo_titular": 72.0, "minimo_reserva": 68.0}, dict(young_best=None, cap=2e6, cheap=3e6)
+    call = lambda f, d, restricted, *a: f(dict(d), False, target, 60.0, rest["young_best"], rest["cap"], rest["cheap"], restricted, *a)
+    assert call(OP._band, c, True) is None and call(OP._band, {**c, "valor_mercado_eur": 0.0}, True) is None        # nem de graça
+    assert call(OP._band, c, False) == "pronto"                                  # o clube sem restrição o veria como "perfil diferente"
+    assert call(OP._no_band, c, True, 7)[0] == "nivel"
+    dear = {**c, "qualidade": 70.0, "valor_mercado_eur": 9e6}                    # útil e caro: aí sim é o preço
+    assert call(OP._no_band, dear, True, 7)[0] == "preco"
+
+
+def test_o_motivo_preco_sempre_quer_dizer_que_de_graca_caberia():
+    import numpy as np
+
+    from src.recruitment import opportunities as OP
+
+    rng, seen = np.random.default_rng(5), 0
+    for _ in range(4000):
+        c = {"qualidade": float(rng.integers(50, 90)), "idade": float(rng.integers(16, 38)), "potencial": float(rng.integers(55, 95)),
+             "valor_mercado_eur": float(rng.choice([2e5, 1e6, 2.5e6, 6e6, 3e7])), "dimensoes_melhores": ["x"] * int(rng.integers(0, 4))}
+        target = {"minimo_titular": float(rng.integers(60, 85)), "minimo_reserva": float(rng.integers(55, 80))}
+        a = (False, target, float(rng.integers(55, 85)), None)
+        cap, restricted = float(rng.choice([1.5e6, 3e6, 2e7])), bool(rng.integers(0, 2))
+        if OP._band(dict(c), *a, cap, 3e6, restricted) is None and OP._no_band(dict(c), *a, cap, 3e6, restricted, 0)[0] == "preco":
+            seen += 1
+            assert OP._band({**c, "valor_mercado_eur": 0.0}, *a, None, 3e6, restricted), (c, target, a, cap, restricted)
+    assert seen > 50
