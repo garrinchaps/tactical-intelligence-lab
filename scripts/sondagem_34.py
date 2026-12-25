@@ -11,37 +11,49 @@ import sys, warnings, logging, os
 sys.path.insert(0, "."); print("base de jogos definida:", bool(os.getenv("TACTICAL_DB_PATH")))
 warnings.simplefilter("ignore"); logging.disable(logging.WARNING)
 import pandas as pd
-from collections import Counter
 from src.data_hub.db import DataHubDB
-from src.data_hub import gender as G
-from src.scout import engine as E, snapshot as S
+from src.data_hub import same_match as SM
+from src.scout import engine as E
 db = DataHubDB(); got = {}
-real = E.load_player_history
-def spy(*a, **k):
-    h = real(*a, **k)
-    if len(h) > got.get("n", 0): got["n"], got["h"] = len(h), h
-    return h
-E.load_player_history = spy
-if hasattr(S, "load_player_history"): S.load_player_history = spy
-r = S.build_universe(db); u = r["universe"]; h = got.get("h", pd.DataFrame())
+real = SM.groups
+def spy(d):
+    out = real(d)
+    if len(d) > got.get("n", 0): got.update(n=len(d), d=d.assign(game=out[0]))
+    return out
+SM.groups = spy
+E.load_player_history(db, days=1825)
+d = got.get("d", pd.DataFrame())
 with db.connect() as c:
-    comps = [x for (x,) in c.execute("SELECT DISTINCT competition_name FROM matches") if G.is_women_competition(x)]
-    ph = ",".join("?" * len(comps))
-    w = pd.read_sql_query(f"SELECT p.player_name n, p.team_name t, CAST(json_extract(p.stats_json, '$.fotmob_id') AS INTEGER) f, SUM(p.minutes) mi FROM matches m JOIN match_player_stats p ON p.match_id = m.match_id WHERE m.competition_name IN ({ph}) AND p.minutes > 0 GROUP BY 1, 2, 3", c, params=comps)
-    ids = [int(i) for i in w["f"].dropna().unique()]
-    men = set()
-    c.execute("CREATE TEMP TABLE _w (m INTEGER PRIMARY KEY)"); c.executemany(f"INSERT OR IGNORE INTO _w SELECT match_id FROM matches WHERE competition_name = ?", [(x,) for x in comps])
-fm = {f"fm{i}" for i in ids}
-print("## Jogadoras no Scout masculino")
-print("competições femininas na base:", len(comps), "· jogadoras com id:", len(ids), "· nomes:", w["n"].nunique())
-hp = h["pid"].astype(str) if "pid" in h else pd.Series(dtype=str)
-print("histórico: linhas", len(h), "· de jogadoras", int(hp.isin(fm).sum()))
-up = u["pid"].astype(str); x = u[up.isin(fm)]
-q = pd.to_numeric(x["qualidade"], errors="coerce")
-print("mercado: linhas", len(u), "· de jogadoras", len(x), "· com nota", int(q.notna().sum()), "· nota mediana", q.median(), "· com cadastro (nome igual ao de um jogador)", int(x["transfermarkt_id"].notna().sum()) if "transfermarkt_id" in x else None)
-print("clubes:", Counter(x["clube"].map(E._safe_str)).most_common(8))
-cols = [k for k in ("nome", "clube", "papel", "qualidade", "minutos_12m") if k in x]
-print(x.assign(q=q).sort_values("q", ascending=False, kind="stable")[cols].head(10).to_string(index=False))
+    m = pd.read_sql_query("SELECT match_id, match_date, data_source, competition_name, home_team_name h, away_team_name a, home_score hs, away_score s FROM matches", c)
+    print("## Partidas não ligadas e com três registros")
+    want = m[(m["h"].str.contains("Brusque", na=False) & m["a"].str.contains("Athletico", na=False) & m["match_date"].astype(str).str.startswith("2025-05"))
+             | (m["a"].str.contains("Brusque", na=False) & m["h"].str.contains("Athletico", na=False) & m["match_date"].astype(str).str.startswith("2025-05"))
+             | (m["h"].str.contains("Breidablik|Breiðablik", na=False) & m["a"].str.contains("Shamrock", na=False) & m["match_date"].astype(str).str.startswith("2025-12"))]
+    print(want.to_string(index=False))
+    for r in want.itertuples():
+        for t in ("match_player_stats", "match_lineups"):
+            q = pd.read_sql_query(f"SELECT team_name, COUNT(*) n, MIN(player_name) primeiro{', SUM(minutes > 0) com_min' if t == 'match_player_stats' else ''} FROM {t} WHERE match_id = ? GROUP BY 1", c, params=(int(r.match_id),))
+            print(r.data_source, r.match_id, t, q.to_dict("records"))
+if len(d):
+    k = d[d["match_id"].isin(want["match_id"])]
+    for (t, mid), g in k.groupby(["team", "match_id"]):
+        print(mid, t, len(g), sorted(g["core"])[:16])
+    info = m.set_index("match_id")
+    n = d.drop_duplicates("match_id").groupby("game")["match_id"].agg(list)
+    three = n[n.map(len) > 2]
+    print("grupos com 3+ registros:", len(three))
+    for ids in three:
+        print("---"); print(info.loc[ids].to_string())
+    red = SM.links(d, refused=3); red = red[red["regra"] < 0]
+    ids = sorted(d["match_id"].unique()); sc = info
+    keep = []
+    for r in red.itertuples():
+        a, b = sc.loc[ids[r.mi]], sc.loc[ids[r.mj]]
+        if a["data_source"] != b["data_source"] and str(a["match_date"])[:10] == str(b["match_date"])[:10]: keep.append((r.n, ids[r.mi], ids[r.mj]))
+    print("pares do mesmo dia em fontes diferentes recusados com 3+ atletas em comum:", len(keep))
+    for n_, a, b in sorted(keep, reverse=True)[:15]:
+        A, B = sc.loc[a], sc.loc[b]
+        print(n_, "|", A["match_date"][:10], A["competition_name"], A["h"], A["hs"], "x", A["s"], A["a"], "||", B["competition_name"], B["h"], B["hs"], "x", B["s"], B["a"])
 '''
 
 
