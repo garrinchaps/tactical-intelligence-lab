@@ -82,3 +82,58 @@ def test_grafias_diferentes_da_mesma_competicao_continuam_juntando(tmp_path):
     db = _db(tmp_path, rows, {**_both(1, "Cruzeiro", "Bahia"), **_both(2, "Cruzeiro", "Bahia")})
     out = UT.club_xg_base(db, ["Cruzeiro"])
     assert len(out) == 1 and out.iloc[0]["fontes"] == "espn + fotmob"
+
+
+# Achado da sondagem 51719040798: as fontes escrevem o ADVERSÁRIO de jeitos diferentes ("Ajax" × "Ajax Amsterdam") e a partida contava 2×.
+FIRST = ["Abelardo", "Benicio", "Caetano", "Damiao", "Eliseu", "Fausto", "Genaro", "Horacio", "Inacio", "Justino", "Leonel"]
+eleven = lambda family: [f"{f} {family}" for f in FIRST]
+
+
+def _lineups(db, *rows):
+    with db.connect() as conn:
+        for mid, team, players in rows:
+            conn.executemany("INSERT INTO match_lineups (match_id, team_name, player_name, position, is_starter) VALUES (?,?,?,'CM',1)",
+                             [(mid, team, p) for p in players])
+    return db
+
+
+def test_adversario_escrito_de_outro_jeito_e_a_mesma_partida(tmp_path):
+    """Nomes sem palavra em comum: só os atletas provam que é o mesmo jogo."""
+    rows = [(1, "2025-08-10", "MLS", "Cruzeiro", "LAFC", 1, 0, "fotmob"), (2, "2025-08-10", "MLS", "Cruzeiro", "Los Angeles Football Club", 1, 0, "espn")]
+    db = _db(tmp_path, rows, {**_both(1, "Cruzeiro", "LAFC", 1.7), **_both(2, "Cruzeiro", "Los Angeles Football Club", 1.8)})
+    _lineups(db, (1, "Cruzeiro", eleven("Raposo")), (1, "LAFC", eleven("Preto")), (2, "Cruzeiro", eleven("Raposo")),
+             (2, "Los Angeles Football Club", eleven("Preto")))
+    out = UT.club_xg_base(db, ["Cruzeiro"])
+    assert len(out) == 1 and out.iloc[0]["xg_pro"] == 1.8 and out.iloc[0]["fontes"] == "espn + fotmob"
+
+
+def test_sem_escalacao_o_nome_parecido_basta_no_mesmo_dia_e_competicao(tmp_path):
+    rows = [(1, "2025-08-10", "Eredivisie", "Cruzeiro", "AZ", 1, 0, "fotmob"), (2, "2025-08-10", "Eredivisie", "Cruzeiro", "AZ Alkmaar", 1, 0, "espn")]
+    db = _db(tmp_path, rows, {**_both(1, "Cruzeiro", "AZ"), **_both(2, "Cruzeiro", "AZ Alkmaar")})
+    assert UT.club_xg_base(db, ["Cruzeiro"])["fontes"].tolist() == ["espn + fotmob"]
+
+
+def test_sem_escalacao_e_sem_nome_parecido_continuam_duas(tmp_path):
+    """Dois clubes homônimos na busca, no mesmo dia, mando e placar: adversários que não se parecem são dois jogos."""
+    rows = [(1, "2025-08-10", "Liga A", "Cruzeiro", "Bahia", 1, 0, "fotmob"), (2, "2025-08-10", "Liga A", "Cruzeiro", "Vitória", 1, 0, "espn")]
+    db = _db(tmp_path, rows, {**_both(1, "Cruzeiro", "Bahia"), **_both(2, "Cruzeiro", "Vitória")})
+    assert len(UT.club_xg_base(db, ["Cruzeiro"])) == 2
+
+
+def test_nome_parecido_nao_junta_dias_competicoes_ou_placares_diferentes(tmp_path):
+    base = (1, "2025-08-10", "Copa do Brasil", "Cruzeiro", "Atlético Mineiro", 1, 0, "fotmob")
+    for k, other in enumerate([(2, "2025-08-11", "Copa do Brasil", "Cruzeiro", "Atlético Goianiense", 1, 0, "espn"),
+                               (2, "2025-08-10", "Brasileirão", "Cruzeiro", "Atlético", 1, 0, "espn"),
+                               (2, "2025-08-10", "Copa do Brasil", "Cruzeiro", "Atlético", 2, 0, "espn")]):
+        (tmp_path / str(k)).mkdir()
+        db = _db(tmp_path / str(k), [base, other], {**_both(1, "Cruzeiro", base[4]), **_both(2, "Cruzeiro", other[4])})
+        assert len(UT.club_xg_base(db, ["Cruzeiro"])) == 2, other
+
+
+def test_escalacoes_diferentes_nao_juntam_partidas(tmp_path):
+    """O teste do ChatGPT com escalação: mesmo dia, rival, mando e placar, outra competição, outros atletas = duas partidas."""
+    rows = [(1, "2025-08-10", "Copa do Brasil", "Cruzeiro", "Bahia", 1, 0, "espn"), (2, "2025-08-10", "Brasileirão", "Cruzeiro", "Bahia", 1, 0, "fotmob")]
+    db = _db(tmp_path, rows, {**_both(1, "Cruzeiro", "Bahia"), **_both(2, "Cruzeiro", "Bahia")})
+    _lineups(db, (1, "Cruzeiro", eleven("Raposo")), (1, "Bahia", eleven("Baiano")), (2, "Cruzeiro", eleven("Junior")),
+             (2, "Bahia", eleven("Reserva")))
+    assert len(UT.club_xg_base(db, ["Cruzeiro"])) == 2
