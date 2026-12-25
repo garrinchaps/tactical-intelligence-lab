@@ -7,51 +7,81 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve()
 CHILD = r'''
-import sys, warnings, logging
-sys.path.insert(0, "."); print("base de jogos definida:", bool(__import__("os").getenv("TACTICAL_DB_PATH")))
+import sys, warnings, logging, os
+sys.path.insert(0, "."); print("base de jogos definida:", bool(os.getenv("TACTICAL_DB_PATH")))
 warnings.simplefilter("ignore"); logging.disable(logging.WARNING)
-import pandas as pd
-from collections import Counter, defaultdict
+import numpy as np, pandas as pd
+from collections import Counter
 from src.data_hub.db import DataHubDB
+from src.data_hub import same_match as SM, gender as G
+from src.data_hub.comp_names import comp_key, _fold
 from src.data_lake.ids import team_core
-from src.scout import engine as E, snapshot as S
-got = {}
-real = E.match_market_to_history
-def spy(p, h):
-    r = real(p, h); got.update(p=p.copy(), h=h.copy(), r=r); return r
-E.match_market_to_history = spy
-class Stop(Exception): pass
-at = S.attach_club_metadata
-def spy2(u, clubs):
-    out = at(u, clubs); got.update(u=u.copy(), out=out.copy(), clubs=clubs.copy()); raise Stop
-S.attach_club_metadata = spy2
-try: S.build_universe(DataHubDB())
-except Stop: pass
-p, h, r = got["p"], got["h"], got["r"].dropna()
-team = dict(zip(h["core"], h["ultimo_time"].map(E._safe_str))); last = dict(zip(h["core"], h["ultimo_jogo"].astype(str)))
-cut = (pd.Timestamp.today() - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
-x = pd.DataFrame([(E._safe_str(p.at[i, "clube_id"]), E._safe_str(p.at[i, "clube"]), team[k]) for i, k in r.items() if last.get(k, "") >= cut and team.get(k) and E._safe_str(p.at[i, "clube"])], columns=["id", "cad", "jogo"])
-x["jc"] = x["jogo"].map(team_core)
-like = lambda a, b: E._club_like(team_core(a), team_core(b)) or E._club_qkey(team_core(a)) == E._club_qkey(team_core(b))
-n = x.groupby(["id", "cad", "jc"]).agg(n=("jogo", "size"), jogo=("jogo", lambda v: v.mode().iloc[0])).reset_index()
-nc = x.groupby("id").size(); nt = x.groupby("jc").size()
-n["share_c"] = n["n"] / n["id"].map(nc); n["share_t"] = n["n"] / n["jc"].map(nt)
-n["like"] = [like(a, b) for a, b in zip(n["cad"], n["jogo"])]
-print("## O nome do clube no cadastro e nos jogos")
-print("clubes do cadastro com atleta ligado e jogando:", n["id"].nunique(), "· atletas:", len(x))
-ok = n[n["n"].ge(3) & n["share_c"].ge(.4) & n["share_t"].ge(.4)]
-print("mesmo clube pelos atletas (3+, 40% dos dois lados):", len(ok), "· reconhecidos pelo nome:", int(ok["like"].sum()), "· NÃO reconhecidos pelo nome:", int((~ok["like"]).sum()), "com", int(ok.loc[~ok["like"], "n"].sum()), "atletas")
-miss = ok[~ok["like"]].sort_values("n", ascending=False)
-print("\n".join(f"{a} = {b} ({k}; {c:.0%} dos inscritos, {t:.0%} dos que jogam lá)" for a, b, k, c, t in zip(miss["cad"], miss["jogo"], miss["n"], miss["share_c"], miss["share_t"])))
-far = n[n["n"].ge(3) & ~n["like"] & ~n.index.isin(ok.index)].sort_values("n", ascending=False).head(25)
-print("\nfora do limite (não juntar):"); print("\n".join(f"{a} / {b} ({k}; {c:.0%}, {t:.0%})" for a, b, k, c, t in zip(far["cad"], far["jogo"], far["n"], far["share_c"], far["share_t"])))
-u, out = got["u"], got["out"]
-obs = E._boolean_mask(u["clube_observado"]); hasid = u["clube_id"].map(E._safe_str).ne("")
-print("\natletas com clube observado e código no cadastro:", int((obs & hasid).sum()), "· sem liga do clube:", int((obs & hasid & out["clube_liga"].map(E._safe_str).eq("")).sum()), "· sem país:", int((obs & hasid & out["clube_pais"].map(E._safe_str).eq("")).sum()), "· sem valor do elenco:", int((obs & hasid & pd.to_numeric(out["clube_valor_total_eur"], errors="coerce").isna()).sum()))
-off = {(E._safe_str(a), team_core(b)) for a, b in zip(miss["id"], miss["jogo"])}
-bad = pd.Series([(E._safe_str(a), team_core(E._safe_str(b))) in off if E._safe_str(b) else False for a, b in zip(u["clube_id"], u["clube"])], index=u.index)
-print("desses, no MESMO clube com outro nome:", int((obs & bad).sum()), "· sem liga:", int((obs & bad & out["clube_liga"].map(E._safe_str).eq("")).sum()))
-print("ligas dos clubes não reconhecidos:", dict(Counter(got["clubs"].assign(i=got["clubs"]["transfermarkt_id"].map(E._safe_str)).query("i in @miss.id")["liga"]).most_common(20)) if "liga" in got["clubs"] else list(got["clubs"].columns))
+from src.scout import engine as E, snapshot as S, overall as O
+db = DataHubDB(); got = {}
+real = SM.groups
+def spy(d):
+    r = real(d)
+    if "comp" in d: got["m"] = d.assign(game=r[0]).drop_duplicates("match_id")[["match_id", "game", "day", "home_score", "away_score", "comp", "season"]].copy()
+    return r
+SM.groups = spy
+band = O.league_band
+def spy2(u, comps, s, *a, **k):
+    out = band(u, comps, s, *a, **k)
+    if "band" not in got and len(u) > 5000:
+        c = comps.copy(); c["_zR" if "_zR" in c else "R"] = np.nan
+        got["band"] = (u, out, band(u, c, s, *a, **k), comps)
+    return out
+O.league_band = spy2
+u, cov = None, None
+r = S.build_universe(db); u = r["universe"]
+SM.groups = real; O.league_band = band
+print("## Partidas e competições no histórico do Scout (5 anos, masculino, sem base)")
+m = got["m"].reset_index(drop=True)
+with db.connect() as c:
+    c.execute("CREATE TEMP TABLE _i (id INTEGER PRIMARY KEY)"); c.executemany("INSERT INTO _i VALUES (?)", [(int(i),) for i in m["match_id"]])
+    t = pd.read_sql_query("SELECT match_id, home_team_name h, away_team_name a, COALESCE(data_source,'') src FROM matches WHERE match_id IN (SELECT id FROM _i)", c)
+m = m.merge(t, on="match_id", how="left"); m["hc"], m["ac"] = m["h"].map(team_core), m["a"].map(team_core); m["ck"] = m["comp"].map(comp_key)
+n = m.groupby("game")["match_id"].transform("size")
+print("registros:", len(m), m["src"].value_counts().to_dict(), "| partidas reais:", m["game"].nunique(), "| em 2+ registros:", m.loc[n > 1, "game"].nunique(), "| registros por partida:", m.groupby("game").size().value_counts().to_dict())
+g = m[n > 1].sort_values(["game", "match_id"]); k = g.groupby("game")
+print("fontes das repetidas:", dict(Counter(k["src"].agg(lambda v: "+".join(sorted(v))))))
+sc = g.assign(s=[tuple(sorted((x, y))) if pd.notna(x) and pd.notna(y) else None for x, y in zip(g["home_score"], g["away_score"])])
+dif = sc.dropna(subset=["s"]).groupby("game")["s"].nunique()
+both = lambda q: len(set(q["hc"]) | set(q["ac"]))
+teams = k.apply(both); names2 = k.apply(lambda q: len({frozenset(x) for x in zip(q["hc"], q["ac"])}))
+print("ligadas com placar diferente:", int((dif > 1).sum()), "· com data a um dia:", int(k["day"].nunique().gt(1).sum()), "· com clube escrito de outro jeito:", int((names2 > 1).sum()),
+      "· com os QUATRO nomes diferentes:", int((teams >= 4).sum()), "· com competição de nome canônico diferente:", int(k["ck"].nunique().gt(1).sum()))
+show = lambda ids, k=12: print("\n".join(" | ".join(f"{x.day} {x.h} {x.home_score}x{x.away_score} {x.a} [{x.comp}; {x.src}]" for x in g[g["game"] == i].itertuples()) for i in list(ids)[:k]))
+print("placar diferente:"); show(dif[dif > 1].index); print("quatro nomes diferentes:"); show(teams[teams >= 4].index)
+ck = k["ck"].agg(lambda v: " × ".join(sorted(set(v)))); print("competições diferentes ligadas:", Counter(ck[ck.str.contains(" × ")]).most_common(25))
+x = m.merge(m, on=["day", "hc", "ac"]); x = x[(x["match_id_x"] < x["match_id_y"]) & (x["game_x"] != x["game_y"])]
+same = x["home_score_x"].eq(x["home_score_y"]) & x["away_score_x"].eq(x["away_score_y"])
+print("\nmesmo dia e mesmos clubes, NÃO ligadas:", len(x), "· com placar igual:", int(same.sum()), "· mesma competição:", int(x["ck_x"].eq(x["ck_y"]).sum()))
+print("\n".join(f"{a} {b} {c}x{d} {e} [{f}; {i}] / {j}x{l} [{o}; {p}]" for a, b, c, d, e, f, i, j, l, o, p in x[["day", "h_x", "home_score_x", "away_score_x", "a_x", "comp_x", "src_x", "home_score_y", "away_score_y", "comp_y", "src_y"]].head(20).itertuples(index=False)))
+l = pd.concat([m[["game", "day", "hc", "h", "comp", "src"]].rename(columns={"hc": "t", "h": "nm"}), m[["game", "day", "ac", "a", "comp", "src"]].rename(columns={"ac": "t", "a": "nm"})]).drop_duplicates(["game", "t"])
+two = l[l.duplicated(["day", "t"], keep=False) & l["t"].ne("")]
+print("mesmo time em duas partidas reais no mesmo dia:", two.drop_duplicates(["day", "t"]).shape[0], "· por fontes:", Counter(two.groupby(["day", "t"])["src"].agg(lambda v: "+".join(sorted(v)))).most_common(6))
+print("exemplos:", "; ".join(f"{d} {t}: {' / '.join(q['nm'] + ' [' + q['comp'].astype(str) + ']')}" for (d, t), q in list(two.groupby(["day", "t"]))[:25]))
+W = r"wom[ae]n|femin|fémin|frauen|femen|nwsl|\bwsl\b|liga f\b|damallsv|toppserien|vrouwen|kvinde|kobiet|ladies|\(w\)"
+cc = m.groupby("comp").size(); f = {c: _fold(c) for c in cc.index.astype(str)}
+import re
+print("competições no histórico:", len(cc), "· com palavra de futebol feminino:", {c: int(cc[c]) for c in cc.index if re.search(W, str(c), re.I) or re.search(W, f[str(c)])}, "· de base:", {c: int(cc[c]) for c in cc.index if G.is_youth_competition(c) or re.search(r"\bu ?-?\d\d\b|sub ?-?\d\d|primavera|juvenil|reserve", str(c), re.I)})
+fam = pd.Series(list(f)).groupby(pd.Series([comp_key(c) for c in f])).agg(list); print("nomes unificados:", int((fam.map(len) > 1).sum()), "famílias")
+print("\n## Degrau do valor de mercado no piso da liga")
+a, o, w, comps = got["band"]; q0, q1, q2 = (pd.to_numeric(d["qualidade"], errors="coerce") for d in (a, o, w))
+known = comps["_zR"].notna() if "_zR" in comps else comps["R"].notna()
+if "_R_estimada" in comps: known &= ~comps["_R_estimada"].fillna(False).astype(bool)
+mi = pd.to_numeric(a["minutos_12m"], errors="coerce").fillna(0)
+d = (q2 - q1)[known]; up, down = d[d > 0], d[d < 0]
+print("com nota:", int(q1.notna().sum()), "· valor conhecido:", int((known & q1.notna()).sum()), "· piso usado hoje (sem valor):", int((q1 > q0).sum()), "· teto usado hoje (sem valor, pouco jogo):", int((q1 < q0).sum()))
+print("com valor conhecido, se a regra os alcançasse: subiriam", len(up), "mediana", up.median(), "p90", up.quantile(.9), "· 5+:", int((up >= 5).sum()), "· 10+:", int((up >= 10).sum()), "· desceriam", len(down), "mediana", down.median())
+L = a["clube_liga"].map(E._safe_str); print("ligas onde mais subiriam 5+:", Counter(L[up[up >= 5].index]).most_common(12))
+nv = ~known & q1.notna() & mi.ge(900); kv = known & q1.notna() & mi.ge(900)
+print("titulares (900+ min): sem valor", int(nv.sum()), "nota mediana", q1[nv].median(), "· com valor", int(kv.sum()), "nota mediana", q1[kv].median())
+print("\n## Contrato e empréstimo"); ln = E.active_loans(db); print("empréstimos em andamento publicados:", len(ln))
+ob = u["contrato_obs"].map(E._safe_str) if "contrato_obs" in u else pd.Series(dtype=str)
+print("linhas:", len(u), "· com fim de contrato:", int(u["fim_contrato"].notna().sum()) if "fim_contrato" in u else None, "·", dict(Counter(ob.map(lambda v: "emprestado: contrato com o dono" if v.startswith("emprestado") else "mudou de clube: data antiga separada" if v.startswith("a data") else "venceu e seguiu jogando: data antiga separada" if v else "—"))))
+print("montagem:", r.get("montagem") or (r.get("meta") or {}).get("montagem"))
 '''
 
 
