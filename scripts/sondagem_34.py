@@ -13,46 +13,56 @@ warnings.simplefilter("ignore"); logging.disable(logging.WARNING)
 import pandas as pd
 from collections import Counter
 from src.data_hub.db import DataHubDB
-from src.scout import engine as E, snapshot as S
+from src.data_lake.ids import player_core
+from src.scout import engine as E, evaluation as EV, snapshot as S
 db = DataHubDB()
-print("## Dois nomes no mesmo jogo")
-with db.connect() as c:
-    p = pd.read_sql_query("""SELECT m.data_source f, p.match_id mid, p.team_name t, p.player_name n, COALESCE(p.position, '') pos, p.minutes mi, m.match_date d, m.competition_name comp,
-        EXISTS(SELECT 1 FROM match_lineups l WHERE l.match_id = p.match_id AND l.team_name = p.team_name AND l.player_name = p.player_name) na
-        FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id WHERE m.data_source IN ('espn', 'fotmob') AND m.match_date >= '2023-12-01'""", c)
-    lu = pd.read_sql_query("SELECT l.match_id mid, l.team_name t, l.player_name n, l.is_starter st, l.shirt_number sh FROM match_lineups l JOIN matches m ON m.match_id = l.match_id WHERE m.data_source = 'espn' AND m.match_date >= '2023-12-01'", c)
-    nl = lu.groupby(["mid", "t"]).agg(tit=("st", "sum"), tot=("n", "size"), camisa=("sh", lambda s: int((s.fillna("") != "").sum())))
-    print("escalações ESPN:", len(nl), "· com 11 titulares:", int((nl["tit"] == 11).sum()), "· com número da camisa em todos:", int((nl["camisa"] == nl["tot"]).sum()))
-    for f, q in p.groupby("f"):
-        q = q[pd.to_numeric(q["mi"], errors="coerce").fillna(0) > 0]
-        print(f, "atuações com minutos:", len(q), "· nome fora da escalação:", int((q["na"] == 0).sum()))
-    q = p[(p["f"] == "espn") & (pd.to_numeric(p["mi"], errors="coerce").fillna(0) > 0)].join(nl, on=["mid", "t"])
-    x = q[(q["na"] == 0) & (q["tit"] == 11)]
-    print("ESPN, escalação completa e nome fora dela:", len(x), "atuações ·", x.groupby(["t", "n"]).ngroups, "nomes ·", x["mid"].nunique(), "jogos · posição vazia:", int((x["pos"] == "").sum()))
-    tm = q.groupby(["mid", "t"])["mi"].sum(); print("times por jogo com mais de 11 jogos inteiros de minutos (>1.000, sem prorrogação <1.300):", int(((tm > 1000) & (tm < 1080)).sum()), "·", int(((tm >= 1080) & (tm < 1210)).sum()), "de", len(tm))
-    g = x.groupby(["t", "n"]).agg(j=("mid", "nunique"), mi=("mi", "sum"), de=("d", "min"), ate=("d", "max")).sort_values("j", ascending=False, kind="stable")
-    print(g.head(60).to_string())
-    # quem da escalação tem os mesmos minutos e está sem os números detalhados
-    ex = x.sort_values(["d", "mid"]).drop_duplicates(["t", "n"], keep="last").head(12)
-    for r in ex.itertuples():
-        w = pd.read_sql_query("SELECT player_name n, position pos, minutes mi, LENGTH(stats_json) tam, SUBSTR(stats_json, 1, 160) js FROM match_player_stats WHERE match_id = ? AND team_name = ? AND ABS(COALESCE(minutes, -9) - ?) <= 2", c, params=[int(r.mid), r.t, float(r.mi)])
-        print("---", r.d, r.t, r.n, r.mi); print(w.to_string(index=False))
+print("## Minutos sem nota")
+EV.save(EV.build(db))
 keep = {}
-orig = E.fill_homonyms_from_club
-def spy(d, u, *a, **k):
-    r = orig(d, u, *a, **k); keep["a"], keep["b"] = u, r; return r
-E.fill_homonyms_from_club = spy
+def spy(name):
+    orig = getattr(E, name)
+    def f(*a, **k):
+        r = orig(*a, **k); keep[name] = (a, r); return r
+    setattr(E, name, f)
+for n in ("fill_homonyms_from_club", "add_quality_scores", "load_player_history", "match_market_to_history"):
+    spy(n)
 u = S.build_universe(db)["universe"]
-a, b = keep["a"], keep["b"]
+b = keep["fill_homonyms_from_club"][1]
 src = b["fonte_clube_observado"].astype(str).eq("jogos do próprio clube (homônimo separado pelo clube)")
-print("linhas que receberam minutos pelo clube:", int(src.sum()))
 k = b["_core"].astype(str) + "|" + b["clube"].map(E._safe_str).map(E.team_core)
-m = pd.to_numeric(a["minutos_12m"], errors="coerce").fillna(0)
-own = set(k[(m > 0)]); dono = src & k.isin(own); dois = src & k.duplicated(keep=False) & ~k.isin(own)
-print("o clube e o nome já são de outra linha com minutos:", int(dono.sum()), "· duas linhas sem minutos recebem os mesmos jogos:", int(dois.sum()))
-cols = [c for c in ("nome", "clube", "idade", "nacionalidade", "papel", "minutos_12m", "historico_ambiguo", "transfermarkt_id", "fotmob_id") if c in b]
-for t, s_ in (("já de outra linha", dono), ("duas recebem", dois), ("só dela", src & ~dono & ~dois)):
-    kk = k[s_].drop_duplicates().head(12); print("==", t); print(b[k.isin(kk) & b["nome"].notna()].assign(k=k).sort_values(["k", "minutos_12m"], kind="stable")[cols].head(26).to_string(index=False))
+own = set(k[pd.to_numeric(b["minutos_12m"], errors="coerce").gt(0) & ~src])
+print("linhas que receberam minutos pelo clube:", int(src.sum()), "· com o clube e o nome de outra linha com minutos:", int((src & k.isin(own)).sum()))
+cols = [c for c in ("nome", "clube", "idade", "papel", "minutos_12m", "transfermarkt_id", "fotmob_id") if c in b]
+print(b.loc[src, cols].sort_values("nome").to_string(index=False))
+q = keep["add_quality_scores"][0][0]
+def measured(r):
+    role = str(r["papel"]); sp = E.ROLE_METRICS.get(role, E.ROLE_METRICS.get(E._role_family(role), []))
+    return sum(pd.notna(pd.to_numeric(r.get(m), errors="coerce")) for m, _, _ in sp)
+m, r = pd.to_numeric(u["minutos_12m"], errors="coerce"), pd.to_numeric(u["qualidade"], errors="coerce")
+no = u[(m > 0) & r.isna() & ~u["papel"].map(E._safe_str).isin(["", "nan", "None"])].copy()
+no["metricas"] = [measured(x) for _, x in no.iterrows()]
+faixa = lambda x: pd.cut(pd.to_numeric(x, errors="coerce"), [0, 90, 270, 450, 900, 99999], labels=["1-90", "91-270", "271-450", "451-900", "901+"])
+print("com minutos:", int((m > 0).sum()), "· com minutos e função, sem nota:", len(no))
+print(pd.crosstab(faixa(no["minutos_12m"]), no["metricas"].clip(upper=3)).to_string())
+print("== 271+ minutos sem nota"); print(no[pd.to_numeric(no["minutos_12m"]) > 270][[c for c in ("nome", "clube", "clube_liga", "papel", "jogos_12m", "minutos_12m", "rating_12m", "metricas", "fonte_clube_observado", "pid") if c in no]].sort_values("minutos_12m", ascending=False).head(40).to_string(index=False))
+comps = Counter()
+for t in no["ultimos_jogos"]:
+    try: g = json.loads(t) if isinstance(t, str) else (t or [])
+    except Exception: g = []
+    comps.update({str(x.get("competicao") or x.get("competition") or x.get("competition_name") or "?") for x in g})
+print("competições de quem ficou sem nota:", comps.most_common(18))
+with db.connect() as c:
+    t = pd.read_sql_query("""SELECT m.competition_name comp, COUNT(*) n, AVG(p.stats_json LIKE '%"interceptions"%') inter, AVG(p.stats_json LIKE '%accurate_passes%' OR p.stats_json LIKE '%"passes%') passes,
+        AVG(p.rating IS NOT NULL) nota, AVG(p.stats_json LIKE '%chances_created%') chances FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
+        WHERE m.match_date >= '2025-12-25' AND COALESCE(p.minutes, 0) > 0 AND m.data_source = 'fotmob' GROUP BY 1 HAVING n > 200 ORDER BY inter LIMIT 25""", c)
+print(t.round(2).to_string(index=False))
+mk, h = keep["match_market_to_history"][0][0], keep["load_player_history"][1]
+for name, club in (("riquelme", "vasco"), ("pedro rangel", "sport"), ("lucas lohan", "vitoria"), ("jose rodriguez", "necaxa"), ("emilio rodriguez", "necaxa"), ("miku fedor", "rayo")):
+    w = name.split()[0]
+    x = mk[mk["_core"].astype(str).str.contains(w, regex=False) & mk["clube"].map(lambda c: club in E.team_core(E._safe_str(c)) or club in str(c).lower())]
+    print("---", name, "· cadastro"); print(x[[c for c in ("nome", "clube", "nascimento", "funcao", "ultima_temporada", "transfermarkt_id") if c in x]].head(8).to_string(index=False))
+    y = h[h["core"].astype(str).str.contains(w, regex=False) & h["ultimo_time"].map(lambda c: club in E.team_core(E._safe_str(c)) or club in str(c).lower())]
+    print("histórico"); print(y[[c for c in ("core", "ultimo_time", "posicao_observada", "minutos_12m", "nascimento_fm", "grafias") if c in y]].head(8).to_string(index=False))
 '''
 
 
