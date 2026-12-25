@@ -654,7 +654,7 @@ def h_subs_impact(g: Game, q: str, team: str, memory) -> Optional[str]:
     from src.intelligence.lab_ai.reasoning import _momentum_window, xgp
 
     p = _players(g)
-    rows, score = [], []
+    rows, score, measured = [], [], False
     for e in subs:
         t, m = str(e.get("team")), _f(e.get("minute")) or 0
         name, out = e.get("player"), e.get("related") or "?"
@@ -668,15 +668,20 @@ def h_subs_impact(g: Game, q: str, team: str, memory) -> Optional[str]:
                 v = col(r, k).iloc[0]
                 if v:
                     bits.append(f"{int(v)} {lab}")
-        sb, xb = _shots_window(g, t, max(0, m - 15), m)
-        sa, xa = _shots_window(g, t, m, min(95, m + 15))
+        timed = g.shots is not None and not g.shots.empty                          # rodada 34: sem o minuto dos chutes, "0 antes → 0 depois" era lacuna
+        sb, xb = _shots_window(g, t, max(0, m - 15), m) if timed else (0, None)
+        sa, xa = _shots_window(g, t, m, min(95, m + 15)) if timed else (0, None)
         mb, ma = _momentum_window(g, t, max(0, m - 15), m), _momentum_window(g, t, m, m + 15)
         delta = (xa - xb if xa is not None and xb is not None else (sa - sb) / 10) + ((ma - mb) / 50 if mb is not None and ma is not None else 0)
         score.append((delta + (rating or 6) / 10, name, t))
-        rows.append(f"{int(m)}' **{name}** ({g.pt(t)}, no lugar de {out}) — {fmt(mins, 0)} min"
+        measured = measured or timed or (mb is not None and ma is not None)
+        rows.append(f"{int(m)}' **{name}** ({g.pt(t)}, no lugar de {out})" + (f" — {fmt(mins, 0)} min" if mins is not None else "")
                     + (f", nota {fmt(rating, 1)}" if rating is not None else "") + (f"; {', '.join(bits)}" if bits else "")
-                    + f"; time: {sb} chutes{xgp(xb)} nos 15 min antes → {sa}{xgp(xa)} nos 15 depois"
+                    + (f"; time: {sb} chutes{xgp(xb)} nos 15 min antes → {sa}{xgp(xa)} nos 15 depois" if timed else "")
                     + (f"; pressão {mb:+.0f} → {ma:+.0f}" if mb is not None and ma is not None else ""))
+    if not measured:
+        return _block("não dá para medir a mudança de ritmo: a fonte deste jogo não traz os chutes minuto a minuto nem a pressão. Abaixo, quem entrou e o que fez.",
+                      rows, [], "jogador com poucos minutos tem números instáveis.")
     best = max(score)
     return _block(f"quem mais coincidiu com mudança no ritmo foi **{best[1]}** ({g.pt(best[2])}).", rows,
                   ["Ritmo aqui = chutes, xG e pressão (momentum da FotMob) nos 15 min antes × depois da entrada — "

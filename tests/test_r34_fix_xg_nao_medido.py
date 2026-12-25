@@ -62,6 +62,11 @@ def test_sem_xg_a_conta_e_por_chutes_e_a_resposta_diz(q, want, never):
     assert want in a and never not in a, a
 
 
+def test_sem_o_minuto_dos_chutes_nao_ha_antes_e_depois_da_troca():
+    a = ask(BM.atletico_boca(), "Quem entrou e conseguiu alterar o ritmo da partida?")          # 9 finalizações no jogo, sem mapa de chutes
+    assert "0 chutes" not in a and "— — min" not in a and "dá para medir a mudança de ritmo" in a and "Reserva ATL entrou" in a
+
+
 def test_com_xg_medido_nada_muda():
     g = game(.12)
     a = ask(g, "o Boca Juniors jogou melhor no primeiro ou no segundo tempo?")
