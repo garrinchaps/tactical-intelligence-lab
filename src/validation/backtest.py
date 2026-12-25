@@ -563,28 +563,29 @@ def _quarter_start(d: str) -> str:
     return date(ts.year, 3 * ((ts.month - 1) // 3) + 1, 1).isoformat()
 
 
-def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, Any],
-                       transfers: Optional[pd.DataFrame] = None, values_fn: Optional[Callable[[str], Dict]] = None,
-                       state_cache: Optional[Dict[str, pd.DataFrame]] = None, span: Optional[Dict] = None,
-                       n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N) -> Dict[str, Any]:
-    """Cada transferência: informação ANTES (estado no início do trimestre da transferência, que é ≤ a data — nada
-    depois dela) × desempenho DEPOIS no clube novo. Exclusões só por impossibilidade de medir, contadas por motivo."""
-    tm = transfers_from_tm(transfers)
-    T = tm if not tm.empty else detect_transfers(games, horizon=cfg["horizonte"])
-    fonte = "Transfermarkt (tm_transferencias)" if not tm.empty else "jogos (mudança de clube nas escalações)"
-    regra = ("inclui quem jogou pouco ou nada no clube novo (minutos baixos = resultado). Fora só: janela depois do fim "
-             "da base (censurado), clube novo sem jogos na base no período (sem cobertura), jogador sem jogos pelo clube "
-             "antigo antes da data (identidade não confirmada) e nomes com dois clubes ao mesmo tempo (homônimos).")
-    if tm.empty:
-        # auditoria r29: pelos jogos, só aparece quem ENTROU EM CAMPO no clube novo — ninguém tem 0 min; a frase
-        # "inclui quem não jogou" seria falsa aqui e a % que "virou jogador" fica inflada.
-        regra = ("VIÉS DE SOBREVIVÊNCIA: transferências detectadas pelos jogos só incluem quem entrou em campo pelo "
-                 "clube novo (ninguém com 0 min); a % que 'virou jogador' é um teto, não a taxa real. " + regra.split(
-                     ". ", 1)[1])
-    res: Dict[str, Any] = {"fonte": fonte, "regra": regra}
-    if T.empty:
-        res.update(n=0, status="inconclusivo (nenhuma transferência encontrada)")
-        return res
+# Revisão do PR #52 (P1-2): o estado era reconstruído no INÍCIO DO TRIMESTRE da transferência (data < q), não na data
+# da transferência. Não vaza futuro, mas joga fora o que aconteceu entre q e a transferência. "exato" corta em data < t;
+# custa uma reconstrução por data (≈ 20 s cada na base real), por isso o relatório completo usa o trimestre e mede a
+# diferença numa amostra de datas com corte exato (`cut_sensitivity`).
+CUT_MODE = "trimestre"
+CUT_LABEL = {"trimestre": "estado reconstruído no início do trimestre da transferência (jogos com data < 1º dia do "
+                          "trimestre; defasagem de até 3 meses, medida em `sensibilidade_do_corte`)",
+             "exato": "estado reconstruído na data da transferência (jogos com data < data da transferência)"}
+
+
+def cut_for(t: str, mode: str = CUT_MODE) -> str:
+    if mode == "exato":
+        return str(t)[:10]
+    if mode == "trimestre":
+        return _quarter_start(t)
+    raise ValueError(f"corte desconhecido: {mode}")
+
+
+def _transfer_rows(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, Any], T: pd.DataFrame,
+                   values_fn: Optional[Callable[[str], Dict]], state_cache: Optional[Dict[Any, pd.DataFrame]],
+                   span: Optional[Dict], mode: str = CUT_MODE, only_dates: Optional[set] = None):
+    """Uma linha por transferência medível; `excl` conta as exclusões por motivo. O estado (nota, titular) vem só de
+    jogos com data < `cut_for(t, mode)` ≤ t."""
     span = span or {"inicio": games["day"].min(), "fim": games["day"].max()}
     state_cache = state_cache if state_cache is not None else {}
     # auditoria r29: homônimo decidido pela janela ANTES da transferência; ambíguo só depois = alvo não medível
@@ -597,6 +598,8 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
     by_core = {c: g for c, g in games.groupby("core")}
     for tr in T.itertuples(index=False):
         t = str(tr.data)[:10]
+        if only_dates is not None and t not in only_dates:
+            continue
         if _shift(t, -cfg["janela"]) < str(span["inicio"]) or _shift(t, cfg["horizonte"]) > _shift(str(span["fim"]), 1):
             excl["censurado"] += 1
             continue
@@ -616,7 +619,7 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
         if not tw["t"].map(lambda x: club_like(x, tr.para_clube)).any():
             excl["sem_cobertura"] += 1
             continue
-        q = _quarter_start(t)
+        q = cut_for(t, mode)
         if q not in state_cache:
             state_cache[q] = state_at(games, matches, q, cfg["janela"])
         if ("clube", q) not in state_cache:
@@ -639,8 +642,82 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
                      "modelo": s["modelo"], "nota_anterior": s["nota_anterior"], "minutos": s["minutos"],
                      "valor": np.log1p(v) if v else np.nan, "minutos_novo": mins, "nota_novo": nota_novo,
                      "sucesso": mins >= SUCCESS_MIN, "familia": s["family"],
-                     "titular_modelo": tit.get("modelo"), "titular_minutos": tit.get("minutos")})
-    D = pd.DataFrame(rows)
+                     "titular_modelo": tit.get("modelo"), "titular_minutos": tit.get("minutos"),
+                     "corte_usado": q})
+    return pd.DataFrame(rows), excl
+
+
+def cut_sensitivity(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, Any], T: pd.DataFrame,
+                    values_fn: Optional[Callable[[str], Dict]] = None, state_cache: Optional[Dict] = None,
+                    span: Optional[Dict] = None, n_dates: int = 20, seed: int = SEED,
+                    dates: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """As MESMAS transferências com corte trimestral × corte exato, numa amostra sorteada de datas (semente fixa):
+    quantas mudam de passa/barrado, quantas trocam de titular, quanto muda a nota do contratado."""
+    cand = sorted({str(d)[:10] for d in T["data"]}) if T is not None and not T.empty else []
+    if dates is None:
+        rng = np.random.default_rng(seed)
+        dates = sorted(rng.choice(cand, size=min(n_dates, len(cand)), replace=False).tolist()) if cand else []
+    only = set(dates)
+    cache = state_cache if state_cache is not None else {}
+    Q, _ = _transfer_rows(games, matches, cfg, T, values_fn, cache, span, mode="trimestre", only_dates=only)
+    X, _ = _transfer_rows(games, matches, cfg, T, values_fn, cache, span, mode="exato", only_dates=only)
+    out: Dict[str, Any] = {"datas": len(dates), "regra": "mesma transferência, corte no início do trimestre × na data"}
+    if Q.empty or X.empty:
+        out.update(n=0, status="inconclusivo (nenhuma transferência medível nas datas sorteadas)")
+        return out
+    k = ["core", "data", "para"]
+    M = Q.merge(X, on=k, suffixes=("_tri", "_exa"))
+    out["n"] = int(len(M))
+    out["so_no_trimestral"] = int(len(Q) - len(M))
+    out["so_no_exato"] = int(len(X) - len(M))
+    both = M.dropna(subset=["modelo_tri", "titular_modelo_tri", "modelo_exa", "titular_modelo_exa"])
+    pt = both["modelo_tri"] >= both["titular_modelo_tri"]
+    px = both["modelo_exa"] >= both["titular_modelo_exa"]
+    out["com_titular_nos_dois"] = int(len(both))
+    out["decisao_igual_pct"] = _r(100 * float((pt == px).mean()), 1) if len(both) else None
+    out["passa_trimestral"] = int(pt.sum())
+    out["passa_exato"] = int(px.sum())
+    tm = M["titular_minutos_tri"].fillna(-1) != M["titular_minutos_exa"].fillna(-1)
+    out["titular_mudou_pct"] = _r(100 * float(tm.mean()), 1)
+    dm = (pd.to_numeric(M["modelo_exa"], errors="coerce") - pd.to_numeric(M["modelo_tri"], errors="coerce")).abs()
+    out["nota_contratado_dif_mediana"] = _r(float(dm.median()), 2) if dm.notna().any() else None
+    out["nota_contratado_dif_p90"] = _r(float(dm.quantile(.9)), 2) if dm.notna().any() else None
+    pass_x = X.dropna(subset=["modelo", "titular_modelo"])
+    if len(pass_x):
+        ok = pass_x["modelo"] >= pass_x["titular_modelo"]
+        a, b = pass_x.loc[ok, "sucesso"], pass_x.loc[~ok, "sucesso"]
+        out["exato_virou_jogador_passa_pct"] = _r(100 * float(a.mean()), 1) if len(a) else None
+        out["exato_virou_jogador_barrado_pct"] = _r(100 * float(b.mean()), 1) if len(b) else None
+    out["status"] = ("inconclusivo (amostra pequena)" if len(both) < MIN_N else
+                     "o corte trimestral quase não muda a decisão (≥ 90% iguais)" if out["decisao_igual_pct"] >= 90 else
+                     "o corte trimestral MUDA decisões (< 90% iguais) — usar o corte exato")
+    return out
+
+
+def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str, Any],
+                       transfers: Optional[pd.DataFrame] = None, values_fn: Optional[Callable[[str], Dict]] = None,
+                       state_cache: Optional[Dict[str, pd.DataFrame]] = None, span: Optional[Dict] = None,
+                       n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N) -> Dict[str, Any]:
+    """Cada transferência: informação ANTES (estado no início do trimestre da transferência, que é ≤ a data — nada
+    depois dela) × desempenho DEPOIS no clube novo. Exclusões só por impossibilidade de medir, contadas por motivo."""
+    tm = transfers_from_tm(transfers)
+    T = tm if not tm.empty else detect_transfers(games, horizon=cfg["horizonte"])
+    fonte = "Transfermarkt (tm_transferencias)" if not tm.empty else "jogos (mudança de clube nas escalações)"
+    regra = ("inclui quem jogou pouco ou nada no clube novo (minutos baixos = resultado). Fora só: janela depois do fim "
+             "da base (censurado), clube novo sem jogos na base no período (sem cobertura), jogador sem jogos pelo clube "
+             "antigo antes da data (identidade não confirmada) e nomes com dois clubes ao mesmo tempo (homônimos).")
+    if tm.empty:
+        # auditoria r29: pelos jogos, só aparece quem ENTROU EM CAMPO no clube novo — ninguém tem 0 min; a frase
+        # "inclui quem não jogou" seria falsa aqui e a % que "virou jogador" fica inflada.
+        regra = ("VIÉS DE SOBREVIVÊNCIA: transferências detectadas pelos jogos só incluem quem entrou em campo pelo "
+                 "clube novo (ninguém com 0 min); a % que 'virou jogador' é um teto, não a taxa real. " + regra.split(
+                     ". ", 1)[1])
+    res: Dict[str, Any] = {"fonte": fonte, "regra": regra}
+    if T.empty:
+        res.update(n=0, status="inconclusivo (nenhuma transferência encontrada)")
+        return res
+    D, excl = _transfer_rows(games, matches, cfg, T, values_fn, state_cache, span, mode=CUT_MODE)
+    res["corte"] = CUT_LABEL[CUT_MODE]
     res.update(candidatas=int(len(T)), exclusoes=excl, n=int(len(D)))
     if D.empty:
         res["status"] = "inconclusivo (nenhuma transferência medível)"
@@ -796,7 +873,8 @@ def config(janela: int = LOOKBACK_DAYS, horizonte: int = HORIZON_DAYS, min_antes
 def run(db, cutoffs: Optional[List[str]] = None, cfg: Optional[Dict[str, Any]] = None, n_boot: int = N_BOOT,
         seed: int = SEED, min_n: int = MIN_N, valuations: Optional[pd.DataFrame] = None,
         names: Optional[pd.DataFrame] = None, transfers: Optional[pd.DataFrame] = None,
-        use_lake: bool = True, say: Callable[[str], None] = lambda m: None) -> Dict[str, Any]:
+        use_lake: bool = True, say: Callable[[str], None] = lambda m: None,
+        exact_dates: int = 0) -> Dict[str, Any]:
     t0 = time.time()
     cfg = dict(cfg or config())
     span = data_span(db)
@@ -850,6 +928,13 @@ def run(db, cutoffs: Optional[List[str]] = None, cfg: Optional[Dict[str, Any]] =
     report["contratacoes"] = transfers_backtest(
         games, matches, cfg, transfers, values_fn=lambda q: market_values_at(valuations, names, q),
         state_cache=state_cache, span=span, n_boot=n_boot, seed=seed, min_n=min_n)
+    if exact_dates > 0:
+        say(f"sensibilidade do corte: trimestral × exato em {exact_dates} datas sorteadas…")
+        tm = transfers_from_tm(transfers)
+        T = tm if not tm.empty else detect_transfers(games, horizon=cfg["horizonte"])
+        report["contratacoes"]["sensibilidade_do_corte"] = cut_sensitivity(
+            games, matches, cfg, T, values_fn=lambda q: market_values_at(valuations, names, q),
+            state_cache=state_cache, span=span, n_dates=exact_dates, seed=seed)
     st = report["geral"]["nota"]["modelo"].get("status", "")
     report["status"] = st
     report["segundos"] = round(time.time() - t0, 1)
@@ -952,6 +1037,22 @@ def _starter_md(c: Dict[str, Any]) -> List[str]:
                          f"{r['diferenca_pontos']} {r['diferenca_ic95'] or ''} | {r['mediana_min_passa']} × "
                          f"{r['mediana_min_barrado']} | {r['nota_clube_novo_passa']} × {r['nota_clube_novo_barrado']} | "
                          f"{r['status']} |")
+    if (c or {}).get("corte"):
+        L += ["", f"Corte: {c['corte']}."]
+    sc = (c or {}).get("sensibilidade_do_corte") or {}
+    if sc:
+        L += ["", "#### Sensibilidade do corte (trimestral × data exata, mesmas transferências)", "",
+              f"Datas sorteadas: {sc.get('datas')} · transferências nas duas versões: {sc.get('n', 0)} "
+              f"(com titular medido nas duas: {sc.get('com_titular_nos_dois', 0)}; só no trimestral "
+              f"{sc.get('so_no_trimestral', 0)}, só no exato {sc.get('so_no_exato', 0)})", "",
+              f"- decisão passa/barrado igual: {sc.get('decisao_igual_pct')}% · passa trimestral {sc.get('passa_trimestral')}"
+              f" × exato {sc.get('passa_exato')}",
+              f"- titular do clube novo mudou: {sc.get('titular_mudou_pct')}%",
+              f"- nota do contratado (diferença absoluta): mediana {sc.get('nota_contratado_dif_mediana')}, "
+              f"90% até {sc.get('nota_contratado_dif_p90')}",
+              f"- no corte exato, virou jogador: passa {sc.get('exato_virou_jogador_passa_pct')}% × barrado "
+              f"{sc.get('exato_virou_jogador_barrado_pct')}%",
+              f"- status: {sc.get('status')}"]
     return L
 
 
@@ -964,6 +1065,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--min-depois", type=int, default=MIN_MIN_AFTER)
     ap.add_argument("--bootstrap", type=int, default=N_BOOT)
     ap.add_argument("--semente", type=int, default=SEED)
+    ap.add_argument("--corte-exato", type=int, default=0,
+                    help="mede trimestral × corte exato em N datas sorteadas de transferências (≈ 20 s por data)")
     ap.add_argument("--resumo-md", default="", help="grava o resumo agregado (markdown) neste arquivo (acrescenta)")
     ap.add_argument("--saida", default=str(OUT_PATH))
     ap.add_argument("--drift", nargs=2, metavar=("ANTIGA", "NOVA"), help="compara duas fotografias do Scout (.pkl)")
@@ -982,7 +1085,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     say = lambda m: print(f"  [{time.time() - t0:6.0f} s] {m}", flush=True)
     cuts = [_iso(c.strip()) for c in a.cortes.split(",") if c.strip()]
     rep = run(DataHubDB(), cuts or None, config(a.janela, a.horizonte, a.min_antes, a.min_depois),
-              n_boot=a.bootstrap, seed=a.semente, say=say)
+              n_boot=a.bootstrap, seed=a.semente, say=say, exact_dates=a.corte_exato)
     p = save(rep, Path(a.saida))
     md = summary_md(rep)
     print(md)

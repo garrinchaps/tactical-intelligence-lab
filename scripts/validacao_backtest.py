@@ -46,7 +46,8 @@ def main() -> int:
             fh.write(f"Base usada: **{used}**\n\n")
     from src.validation import backtest as V
 
-    args = ["--bootstrap", os.environ.get("TIL_VALIDACAO_BOOTSTRAP", "300")]
+    args = ["--bootstrap", os.environ.get("TIL_VALIDACAO_BOOTSTRAP", "300"),
+            "--corte-exato", os.environ.get("TIL_VALIDACAO_EXATO", "20")]       # revisão do PR #52 (P1-2)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         args += ["--resumo-md", summary]
