@@ -5136,14 +5136,28 @@ _YOUTH_COLS = ("selecao_base_jogos", "selecao_base_comp", "selecao_base_nota", "
                "idade_max_base", "idade_estimada")
 
 
+def _weak_names(names: pd.Series, common: int = 25) -> pd.Series:
+    """Nome que sozinho não identifica ninguém: uma palavra só, ou todas as palavras em `common`+ nomes diferentes da base ("Pedro Oliveira")."""
+    core = names.map(lambda x: player_core(_safe_str(x)))
+    count: Dict[str, int] = {}
+    for c in set(core):
+        for w in set(c.split()):
+            count[w] = count.get(w, 0) + 1
+    return core.map(lambda c: len(c.split()) < 2 or all(count[w] >= common for w in c.split())).astype(bool)
+
+
 def identity_sanity(u: pd.DataFrame, clubs: Optional[pd.DataFrame] = None) -> pd.DataFrame:
     """Rodada 27q — a ficha de UMA linha não pode misturar duas pessoas. Confere o cadastro (Transfermarkt / seleção de
     base) contra os JOGOS da linha (que são da pessoa que joga):
       R2 idade × carreira: temporadas com minutos desde antes dos 15 anos da idade da ficha = outra pessoa (o Vitor Hugo
          zagueiro veterano com "18 anos" de um homônimo da base);
-      R1 clube × país: o clube do cadastro não aparece em nenhum jogo da linha, a linha joga (≥ 300 min no ano) por um
-         clube de OUTRO país e a nacionalidade do cadastro difere da observada OU os países dos clubes diferem
-         (o Emerson lateral do América-MG com idade, país e valor do Emerson Palmieri, italiano).
+      R1 clube × país: o clube do cadastro não aparece em nenhum jogo da linha, a linha joga (≥ 300 min no ano) por outro
+         clube e a nacionalidade do cadastro difere da observada (o Emerson lateral do América-MG com idade, país e valor do
+         Emerson Palmieri, italiano).
+         Rodada 34: clube de outro PAÍS sozinho é transferência, não outra pessoa: na base real, 541 das 691 separações tinham a
+         mesma data de nascimento nas duas fontes e nenhuma data diferente (execução 51824710075). Mesma data = mesma pessoa,
+         mesmo com outra nacionalidade. Sem data nem nacionalidade para conferir, outro país só separa nome fraco (`_weak_names`);
+         o resto fica ligado e marcado em `identidade_a_confirmar`.
     Em conflito, a parte que não é da pessoa que joga sai da linha (idade, nascimento, valor, id e clube do cadastro, ou
     os dados de base) — vira lacuna — e o cadastro volta a ser uma linha própria sem jogos (nada é perdido). A idade e o
     país passam a vir do elenco da FotMob (mesmo id do atleta), quando existe. Marca `identidade_conflito` com o motivo."""
@@ -5163,10 +5177,18 @@ def identity_sanity(u: pd.DataFrame, clubs: Optional[pd.DataFrame] = None) -> pd
     th = d.get("times_hist", pd.Series("", index=d.index)).map(_safe_str)
     uj = d.get("ultimos_jogos", pd.Series(None, index=d.index))
     tm_country: Dict[str, str] = {}
+    code_country: Dict[str, str] = {}
     if clubs is not None and not clubs.empty and {"nome", "pais"} <= set(clubs.columns):
         for n, pais in zip(clubs["nome"], clubs["pais"]):
             if _safe_str(n):
                 tm_country.setdefault(_club_qkey(team_core(_safe_str(n))), _country_code(pais))
+        if "transfermarkt_id" in clubs:
+            code_country = {_safe_str(k): _country_code(pais) for k, pais in zip(clubs["transfermarkt_id"], clubs["pais"])}
+    code = d.get("clube_id", pd.Series("", index=d.index)).map(_safe_str)
+    born, seen_born = (pd.to_datetime(d.get(c, pd.Series(None, index=d.index)), errors="coerce") for c in ("nascimento", "nascimento_fm"))
+    same_birth = (born - seen_born).abs() <= pd.Timedelta(days=3)
+    weak = _weak_names(d["nome"])
+    unsure = pd.Series(False, index=d.index)
     liga = d.get("clube_liga", pd.Series("", index=d.index)).fillna("").astype(str)
     cpais = d.get("clube_pais", pd.Series("", index=d.index)).map(_safe_str)
     nat_tm = d.get("nacionalidade", pd.Series("", index=d.index)).map(_country_code)
@@ -5175,21 +5197,26 @@ def identity_sanity(u: pd.DataFrame, clubs: Optional[pd.DataFrame] = None) -> pd
         nat_obs = nat_obs.where(nat_obs.ne(""), d["nacionalidade_observada"].map(_country_code))
     r1 = pd.Series(False, index=d.index)
     cand = ctm.ne("") & club.ne("") & (mins >= 300)
-    for i in d.index[cand]:
+    for i in d.index[cand & ~same_birth]:
         a, b = team_core(ctm[i]), team_core(club[i])
         if _club_like(a, b) or _club_qkey(a) == _club_qkey(b):
             continue
         played = {x for x in th[i].split("|") if x} | {t for _, t in _games(uj[i])}
         if any(_club_like(a, x) or _club_qkey(a) == _club_qkey(x) for x in played):
             continue                                        # transferência: o cadastro ainda mostra o clube anterior
-        c_tm = tm_country.get(_club_qkey(a), "")
+        c_tm = code_country.get(code[i], "") or tm_country.get(_club_qkey(a), "")
         c_now = _country_code(cpais[i]) or _league_country(liga[i])
         nat_conf = bool(nat_tm[i]) and bool(nat_obs[i]) and nat_tm[i] != nat_obs[i]
         country_conf = bool(c_tm) and bool(c_now) and c_tm != c_now
-        if nat_conf or country_conf:
+        if nat_conf or (country_conf and weak[i] and not (nat_tm[i] and nat_tm[i] == nat_obs[i])):
             r1.at[i] = True
+        elif country_conf and not nat_obs[i]:
+            unsure.at[i] = True
     bad_tm = (r2 & ~est) | r1
     bad_youth = r2 & est
+    if unsure.any():
+        u = u.assign(identidade_a_confirmar=unsure)
+        d["identidade_a_confirmar"] = unsure
     if not (bad_tm.any() or bad_youth.any()):
         return u
     if "identidade_conflito" not in d.columns:      # rodada 28p: .at numa coluna nova vira erro no pandas 4

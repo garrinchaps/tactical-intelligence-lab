@@ -1,7 +1,8 @@
 """Rodada 34 — quem mudou de clube e aparece nos jogos com o nome mais longo continua UMA pessoa só.
 
-Regressão minha de 5202af3, vista na comparação das notas (execução 51809537868): 568 linhas repetidas no mercado do Scout (eram 27) e 659 atletas
-sem nota (eram 89). Uma grafia dos jogos que não é a principal passou a valer só com o clube conferindo. O cadastro diz "Sverre Nypan, Manchester
+Regressão minha de 5202af3, pequena: uma grafia dos jogos que não é a principal passou a valer só com o clube conferindo. (Este texto dizia que ela
+explicava as 568 linhas repetidas e as 659 notas perdidas da execução 51809537868. Estava errado: as medições por commit mostraram que elas nasceram
+em 91a42d9 — ver `test_r34_fix_transferencia_nao_e_homonimo.py`.) O cadastro diz "Sverre Nypan, Manchester
 City"; os jogos do ano, "Sverre Halseth Nypan" (FotMob) e "Sverre Nypan" (ESPN), por outro clube: ninguém conferia, e ele ficava em duas linhas, uma
 com valor e sem minutos, outra com minutos e sem valor.
 

@@ -63,6 +63,10 @@ def explain_row(r: Dict[str, Any]) -> List[str]:
     warn = []
     if r.get("historico_ambiguo"):
         warn.append("histórico com homônimo (nome repetido em outro clube)")
+    if str(r.get("identidade_conflito") or "") not in ("", "nan"):
+        warn.append(str(r["identidade_conflito"]))
+    if str(r.get("identidade_a_confirmar")) == "True":
+        warn.append("cadastro de outro país, ligado só pelo nome: sem data de nascimento nem nacionalidade nos jogos para confirmar")
     if r.get("sem_cadastro_mercado"):
         warn.append("sem cadastro no Transfermarkt — idade/valor podem faltar")
     if str(r.get("idade_estimada") or "").startswith("pela categoria"):
