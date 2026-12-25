@@ -104,6 +104,9 @@ Na base real (GitHub Actions): Actions → **Site - diagnóstico de memória (ma
 
 ### 6.1 Execução na base REAL depois das correções da auditoria (22/12/2026, run 51042274938)
 
+> **Superada pela 6.2.** Esta execução é de antes dos consertos da rodada 34: contava partidas de duas fontes em dobro, perdia a posição de metade das
+> atuações, não abria o cadastro do Transfermarkt e usava só 300 sorteios. Fica como histórico.
+
 - **Base:** a base cheia do robô diário (`trabalho.db`, 4,9 GB aberta, jogos de 07/12/2023 a 21/12/2026). A base
   reduzida do site deu "inconclusivo" por falta de histórico (run 51033532045).
 - **Desenho:** um corte em 01/07/2025, 365 dias antes e 365 depois, bootstrap 300× reamostrando JOGADORES
@@ -123,7 +126,7 @@ Diferenças (modelo − baseline) são PAREADAS, nas mesmas linhas, com IC 95% p
 | nota do laboratório (só jogos antes do corte) | **0,288 [0,265; 0,313]** | 4.632 | — |
 | só minutos antes | 0,175 [0,155; 0,198] | 7.094 | **+0,112 [0,086; 0,140]** modelo melhor |
 | só a nota FotMob/ESPN do ano anterior | 0,447 [0,427; 0,467] | 7.073 | **−0,162 [−0,190; −0,137]** baseline melhor |
-| só valor de mercado | indisponível (o pacote não leva `tm_valores`) | 0 | — |
+| só valor de mercado | indisponível nesta execução (o script não abria o cadastro, que estava no pacote; corrigido na rodada 34) | 0 | — |
 
 **Alvo 2: produção por 90 na função no ano seguinte**
 
@@ -133,7 +136,7 @@ Diferenças (modelo − baseline) são PAREADAS, nas mesmas linhas, com IC 95% p
 | só minutos antes | 0,066 [0,037; 0,093] | 5.034 | **+0,273 [0,244; 0,303]** modelo melhor |
 | só a nota do ano anterior | 0,282 [0,258; 0,309] | 4.931 | **+0,041 [0,012; 0,065]** modelo melhor |
 
-**Contratações** (mudança de clube detectada pelas escalações; o Transfermarkt não estava no pacote)
+**Contratações** (mudança de clube detectada pelas escalações; o cadastro do Transfermarkt não era aberto pelo script)
 - 17.410 candidatas e 5.443 medidas.
 - Exclusões contadas: 10.706 censuradas, 557 com alvo ambíguo depois, 378 sem cobertura, 252 homônimos antes,
   46 sem estado antes e 28 com identidade não confirmada.
@@ -161,6 +164,33 @@ Erro de colocação da previsão no clube novo: 28,7 pontos percentuais. O acaso
    está provada.
 6. **Próximos passos:**
    - combinação nota do laboratório + nota externa do ano anterior, no mesmo protocolo (o overall não muda antes);
-   - baseline de valor de mercado (levar `tm_valores` ao pacote do robô);
+   - ~~baseline de valor de mercado~~ (feito na 6.2);
    - mais cortes (01/01/2025, 01/01/2026);
    - drift entre fotografias (pede duas fotografias guardadas).
+
+### 6.2 Medição da rodada 34: base inteira, cadastro real e data exata (25/12/2026, run @@VAL@@, código `@@CODE@@`)
+
+O detalhe (exclusões, contextos, portas dos motores, exemplos) está em [`RODADA_34_TERCEIRA_CONFERENCIA.md`](RODADA_34_TERCEIRA_CONFERENCIA.md), itens 1 e 6.
+
+- **O que mudou no método:** a mesma partida em duas fontes conta uma vez; posições da ESPN lidas; contratações do cadastro do Transfermarkt, na data exata de
+  cada uma; valor de mercado e idade da época na conta; intervalos da régua com 5.000 sorteios; correção de Holm nos contextos.
+- **População:** 11.246 jogadores avaliados no corte de 01/07/2025; 7.594 com nota dos dois lados (eram 4.632 na 6.1).
+
+| previsor | ρ com a nota dos jogos depois | ρ com a produção por 90 depois |
+|---|---|---|
+| nota do laboratório | 0,295 [0,274; 0,317] | **0,317** [0,297; 0,340] |
+| nota externa do ano anterior | **0,444** [0,427; 0,462] | 0,293 [0,274; 0,315] |
+| valor de mercado | 0,212 [0,189; 0,235] | 0,179 [0,157; 0,203] |
+| minutos | 0,175 [0,154; 0,197] | 0,062 [0,043; 0,086] |
+
+**Contratações reais** (2.786 medidas de 91.842; 62,6% viraram jogador do clube novo):
+
+| previsor | AUC "virou jogador" |
+|---|---|
+| minutos | **0,638** [0,617; 0,661] |
+| valor de mercado | 0,618 [0,596; 0,639] |
+| nota do laboratório | 0,596 [0,573; 0,617] |
+| nota externa | 0,596 [0,572; 0,617] |
+
+**Resultados negativos, que continuam valendo:** a nota externa prevê melhor a nota futura; minutos preveem melhor quem vira jogador; para goleiro a nota não
+antecipa nada (ρ 0,051 [−0,048; 0,148]); a régua do núcleo canônico não ganha da comparação por minutos (−1,9 pontos [−7,1; 3,2]).

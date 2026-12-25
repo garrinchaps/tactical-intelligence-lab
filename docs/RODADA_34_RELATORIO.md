@@ -1,5 +1,8 @@
 # Rodada 34 — Missão de excelência (24–25/12/2026)
 
+> **Atualizado depois das conferências do ChatGPT.** O detalhe, com os números que valem, está em
+> [`RODADA_34_TERCEIRA_CONFERENCIA.md`](RODADA_34_TERCEIRA_CONFERENCIA.md). Os itens 8 a 12, 17, 18 e 20 e os portões foram corrigidos aqui.
+
 Ramo isolado `claude/r34-excelencia`, criado de `5c73279` (só o documento da auditoria R32 sobre o código `57e05be`
 da rodada 31). **Sem merge na `main`, sem publicação no site, sem mexer em banco, secrets ou cobrança.**
 
@@ -11,7 +14,7 @@ pessoa — a revisão independente está PENDENTE (o ChatGPT revisa depois, a pe
 
 ## 1. Estado do ramo
 - Inicial: `5c73279` (= código `57e05be`, 1.540 testes verdes na rodada 31).
-- Código final testado: **`99ae07c`** (ver item 20). Este relatório vai num commit SEPARADO, depois dele.
+- Código da entrega inicial: `99ae07c`. Código depois das conferências: **`@@CODE@@`** (ver item 20). Os documentos vão em commit SEPARADO.
 
 ## 2. Lotes (SHA de cada um)
 | Lote | SHA | O quê |
@@ -74,19 +77,16 @@ pessoa — a revisão independente está PENDENTE (o ChatGPT revisa depois, a pe
 - Núcleo canônico do Scout (experimental, desligado).
 
 ## 8. Motor do Scout
-Base real, 5 clubes × 4 posições, mercado de 49.587 jogadores (`motores=sim`, última execução 51692890678): os 4
-motores quase não concordam (A∩B = 0 em 18 de 20 posições). Pela régua comum do núcleo:
+A tabela que estava aqui (Top 5 19 × 66, Recrutamento 14 × 56, Joias 23 × 62 pela régua do núcleo) foi **retirada**: a bateria daquela época abria a base
+reduzida do site, montava o comprador incompleto e barrava os nomes dos outros motores pela régua de um deles. Com o comprador completo, 241 dos 320
+nomes do Top 5 e 197 dos 320 das Joias são outros.
 
-| Aba | passa na régua do elenco | barrado | outros (ambíguo / posição fora do raio-X) |
-|---|---|---|---|
-| Top 5 | 19 | 66 | 13 |
-| Recrutamento | 14 | 56 | 5 |
-| Joias U23 | 23 | 62 | 5 |
+A medição que vale (64 buscas, base cheia, 49.587 jogadores, os quatro com o mesmo comprador):
+- na tela os motores têm de 0 a 29 nomes em comum em cerca de 300;
+- com os **mesmos jogadores e os mesmos filtros**, de 16% a 50% do top 5 é comum, 2 a 12 vezes o que o sorteio daria;
+- o que sobra é critério: cada motor responde a uma pergunta diferente. Nenhum está "certo" no lugar dos outros.
 
-Motivos dos barrados: abaixo do titular/nível 84 · idade 56 · posição 42 · preço 2. O Recrutamento aceita posição
-vizinha (encaixe ≥ 0,60: volante como zagueiro, zagueiro como lateral) e não acha ninguém para lateral/zagueiro do
-Barcelona. `src/recruitment/core.py` é a régua única; com `TIL_SCOUT_NUCLEO=1` os cartões do Top 5/Três melhores e a
-tabela das Joias mostram "Régua do elenco (experimental)". **A ordem das abas e as notas não mudam.**
+`src/recruitment/core.py` é a régua única, experimental. **`TIL_SCOUT_NUCLEO` continua desligado** e a ordem das abas não muda.
 
 Suspeita conferida e descartada (`sondagem=34`): o mercado põe Ferran Torres no Paris Saint-Germain e Álex Jiménez na
 Fiorentina — a ESPN tem 8 e 9 jogos seguidos deles por esses clubes em nov–dez/2026 (Jiménez também na FotMob). São
@@ -95,34 +95,38 @@ transferências que estão na base, não erro de identidade.
 ## 9. Antes × depois
 - Chat (fixtures): texto idêntico fora a troca de rótulos; recomendados e vetos idênticos (exceto as correções do 4).
 - Raio-X sem formação: igual ao de antes (teste).
-- Notas: idênticas (âncora).
+- Notas: idênticas na troca da âncora. **As correções posteriores mudam notas** (posição, minutos, homônimos, nível das segundas divisões): o antes ×
+  depois medido na base real está na terceira conferência, item 7.
 - Raio-X na base real, 1ª pergunta do Cruzeiro: 49,2 s → 35,5 s (16 s são o download da base, uma vez por servidor;
   ~5 s o catálogo, uma vez por processo). Outros clubes: 5,7–8,3 s → 4,7–5,1 s; 2ª pergunta do mesmo clube 0,6–0,7 s.
 
-## 10. Backtest (no tempo, sem vazamento) — REVISADO depois do parecer do ChatGPT
-A primeira versão deste item dizia "a régua separa: +8,7 [4,2; 13,4]". O parecer do ChatGPT no PR #52 achou um erro e
-três lacunas; a resposta completa está em `docs/RODADA_34_RESPOSTA_REVISAO.md`. Resultado depois das correções (base
-CHEIA, corte 01/07/2025, execução 51698287637):
+## 10. Backtest (no tempo, sem vazamento)
+Resultado da medição final (base cheia, corte em 01/07/2025 para as notas e a data exata de cada uma das 2.786 contratações medidas):
 
-- titular do clube novo pelos minutos NAQUELE clube e função (antes somava outros clubes): 1.767 contratações,
-  69,9% × 60,8% viraram jogador, +9,1 [4,6; 13,9] bruto;
-- **com controles** (função × minutos antes × nível do clube novo): **+5,0 [0,2; 10,1]**; regressão: +5,7 [0,5; 10,8];
-- **régua simples "jogou mais minutos que o titular": +12,7 [6,7; 17,7]** — separa tanto quanto a régua ou mais;
-- corte trimestral × data exata: mesma decisão em 94,7% (20 datas sorteadas, 133 contratações);
-- dados posteriores à transferência não mudam nada do que se sabia antes (teste ponta a ponta).
+| régua (com o que se sabia antes) | contratações | virou jogador: passa − barrado |
+|---|---|---|
+| nota do laboratório ≥ a do titular (o núcleo) | 2.271 | +13,7 pontos [9,6; 17,6] |
+| **minutos ≥ os do titular** | 2.271 | **+15,7 [11,2; 20,2]** |
+| nota externa ≥ a do titular | 2.171 | +11,0 [6,8; 15,2] |
+| valor de mercado ≥ o do titular | 1.958 | +12,8 [8,5; 17,3] |
 
-**Leitura:** associação retrospectiva e **exploratória**. Não prova que usar a régua melhora contratações, e a régua não
-mostrou valor acima de "quem jogou mais que o titular". O núcleo continua desligado.
+Núcleo − minutos, nas mesmas contratações: −1,9 [−7,1; 3,2]. Descontado o valor de mercado dos dois jogadores: +3,2 [−2,3; 8,9].
+
+**Leitura:** associação retrospectiva e **exploratória**. A régua do núcleo **não mostrou vantagem** sobre "jogou mais minutos que o titular", e o que ela
+acrescenta ao valor de mercado não se distingue de zero. Isso **não** justifica ligar o núcleo. As versões anteriores deste item ("+8,7", depois "+9,1" e
+"resiste aos controles") foram feitas com cadastro errado, 300 sorteios e defeitos já corrigidos.
 
 ## 11. Testes
 - Suíte completa no `a061fe2` (mesmo código de `99ae07c` fora o script de sondagem e o workflow): **1.580 verdes,
   0 falhas** (`-W error::pandas.errors.Pandas4Warning`).
 - CI no `a061fe2`: full-regression Python 3.11 e 3.13 + React — verde.
+- Depois das conferências: **@@SUITE@@ verdes, 0 falhas** no `@@CODE@@`; React 44/44.
 - Prova fixa do Assistente: 232/232.
 
 ## 12. Revisão independente
 1ª revisão do ChatGPT (PR #52, 25/12): não aprovar; 4 achados P1 e 2 P2, todos confirmados e corrigidos em ramos
-próprios (`docs/RODADA_34_RESPOSTA_REVISAO.md`). A 2ª conferência está pendente; não declaro como aprovado.
+próprios (`docs/RODADA_34_RESPOSTA_REVISAO.md`). Na 2ª e na 3ª conferências vieram mais exigências, respondidas em
+`docs/RODADA_34_TERCEIRA_CONFERENCIA.md`. A **2ª revisão independente do código está pendente**; não declaro como aprovado.
 
 ## 13. Desempenho
 | Medida | Valor | Onde |
@@ -149,35 +153,35 @@ Understat continua fora do ar (24/12: "We will come back soon"); o xG da aba do 
 FotMob guardada. Nenhuma fonte nova.
 
 ## 17. Limitações
-- Núcleo desligado; ordem das abas continua a de cada motor.
+- Núcleo desligado; ordem das abas continua a de cada motor. As listas dos motores não podem ser refeitas no passado: só dá para validar a porta de
+  entrada de cada um. As demais limitações estão na terceira conferência, itens 7 e 11.
 - Processo frio do Raio-X > 10 s.
 - "Etapas de conferência" são regras fixas em sequência — não IAs independentes (o texto diz isso).
 - Formação no Chat muda titulares e posições, não mede encaixe tático de cada jogador.
 
 ## 18. Problemas em aberto
 Os dois campinhos da Escalação; Recrutamento com posição vizinha e vazio para o Barcelona; decidir se o núcleo passa a
-filtrar as abas (o backtest sustenta); margem 0 × −3; revisão independente.
+filtrar as abas (**o backtest não sustenta**; aqui estava escrito o contrário); revisão independente.
 
 ## 19. Custo de operação
 Sem custo novo. Cada execução na base real: 5–40 min de GitHub Actions (dentro da cota grátis).
 
 ## 20. SHA testável
-Código: **`99ae07c`** (último commit de código; suíte e CI completos no `a061fe2`, que só difere pelo script de
-sondagem e pelo workflow). Este relatório vem num commit à parte.
+Código: **`@@CODE@@`** (suíte e CI completos nele). Os documentos vêm num commit à parte, sem mudar código.
 
 ## Portões G0–G10
 | Portão | Estado |
 |---|---|
 | G0 ramo isolado, sem merge/publicação | ✅ |
-| G1 testes completos verdes | ✅ 1.580 |
-| G2 CI verde no SHA | ✅ a061fe2 |
+| G1 testes completos verdes | ✅ @@SUITE@@ no `@@CODE@@` |
+| G2 CI verde no SHA | ✅ `@@CODE@@`; a lista por SHA, com 10 commits intermediários vermelhos, está na terceira conferência, item 10 |
 | G3 prova fixa do Assistente | ✅ 232/232 |
 | G4 segurança (4 conferências a cada commit) | ✅ |
-| G5 antes × depois exato onde prometido | ✅ |
-| G6 base real medida | ✅ 7 execuções |
+| G5 antes × depois exato onde prometido | ✅ na âncora; as correções posteriores mudam notas, com o tamanho medido |
+| G6 base real medida | ✅ base cheia; as baterias até `c772001` usaram a reduzida e foram refeitas |
 | G7 desempenho na meta | ⚠️ só com o app aberto |
 | G8 navegador (telas mexidas) | ✅ base de desenvolvimento |
-| G9 backtest temporal do núcleo | ⚠️ feito e revisado: associação exploratória, não supera a régua por minutos |
-| G10 revisão independente | ❌ 1ª revisão do ChatGPT: não aprovar; 6 achados corrigidos, 2ª conferência pendente |
+| G9 backtest temporal do núcleo | ⚠️ feito: associação exploratória, **não supera** a régua por minutos; o núcleo fica desligado |
+| G10 revisão independente | ❌ pendente: a 1ª revisão do ChatGPT foi "não aprovar"; os achados foram corrigidos e a 2ª revisão foi pedida |
 
 **Não está "pronta"**: falta a revisão independente (G10) e G7 é parcial.

@@ -1,5 +1,9 @@
 # Rodada 34 — resposta ao parecer do ChatGPT (PR #52, G10)
 
+> **Este é o registro da 1ª resposta (estado `148d99f`), com os trechos errados corrigidos.** Os números que valem estão em
+> [`RODADA_34_TERCEIRA_CONFERENCIA.md`](RODADA_34_TERCEIRA_CONFERENCIA.md): depois desta resposta achei defeitos que mudaram a amostra e o método, e as
+> medições foram refeitas. As correções aqui aparecem como **[corrigido]**.
+
 Parecer original: comentário de 25/12/2026 no PR #52 ("NÃO APROVAR / NÃO FAZER MERGE NESTE ESTADO"), também na Issue #33.
 Tudo abaixo está no ramo `claude/r34-excelencia` (PR #52, rascunho). **Sem merge, sem publicação, `main` intacta,
 `TIL_SCOUT_NUCLEO` desligado, nada de `data/` em commit.**
@@ -22,7 +26,8 @@ Validação:
 - CI no `1e419f7`: Python 3.11, 3.13 e React verdes.
 - Testes dirigidos no `bd39d99`: verdes.
 - Base real: execução `51698287637` no `fa8502d` (base CHEIA de 3 anos, corte 01/07/2025, 1.343.499 atuações).
-  A execução `51701855403` no `bd39d99` refaz tudo e compara de novo os 4 motores (resultado anexado na Mesa quando terminar).
+  A execução `51701855403` no `bd39d99` refez tudo e comparou de novo os 4 motores. **[corrigido]** Nela, a bateria dos motores abriu a base reduzida do
+  site, não a cheia, e com o comprador incompleto; a que vale está na terceira conferência.
 
 ## P1-1 — titular escolhido por minutos de outro clube
 - **Onde:** `src/validation/backtest.py`, `state_at()` (soma `minutes` por jogador em TODOS os clubes) +
@@ -44,7 +49,7 @@ Validação:
 - **Correção:**
   - `cut_for(t, mode)` com `mode="exato"` (jogos com data < t) e `"trimestre"`; `_transfer_rows()` aceita os dois.
   - Cada reconstrução custa ~20 s na base real, então corte exato em todas as datas passaria de 1 hora. Por isso o
-    relatório completo segue no trimestre, DECLARADO no campo `corte`.
+    relatório completo segue no trimestre, DECLARADO no campo `corte`. **[corrigido em `08325d0`]** Agora todas as contratações usam o corte exato.
   - `cut_sensitivity()` mede, nas MESMAS transferências de 20 datas sorteadas (semente fixa), o que muda.
 - **Testes:** `tests/test_r34_fix_corte_exato.py`:
   - modo exato conta os jogos entre o início do trimestre e t, mas não os da própria data t;
@@ -56,7 +61,7 @@ Validação:
   - no corte exato a separação persiste (virou jogador 79,1% × 67,4%).
 - **Correção da minha própria métrica (`bd39d99`):** o "titular mudou 30,7%" desta execução comparava os MINUTOS do
   titular, não quem ele é — no corte exato os minutos crescem mesmo sem troca de titular, então o número estava
-  inflado. Agora compara o jogador e mostra os minutos à parte.
+  inflado. Agora compara o jogador e mostra os minutos à parte. Na medição final o jogador titular muda em cerca de 12% dos casos.
 
 ## P1-3 — invariância temporal ponta a ponta
 - **Teste novo** (`tests/test_r34_fix_invariancia.py`): banco → `load_games` → `state_at`/`club_minutes_at` (cache)
@@ -86,8 +91,8 @@ Validação:
   3. **Efeito médio numa regressão logística** com os mesmos fatores.
 
   O status bruto virou "associação retrospectiva…". A conclusão diz "não prova que USAR a régua melhora contratações"
-  e vira "exploratório" quando os controles apagam o sinal ou quando uma régua simples separa tanto quanto ela. A idade
-  da época não existe na base (declarado).
+  e vira "exploratório" quando os controles apagam o sinal ou quando uma régua simples separa tanto quanto ela.
+  **[corrigido]** Aqui eu dizia que a idade da época não existe na base. Existe, no pacote do Transfermarkt, que o script não abria (`08325d0`).
 - **Testes** (`tests/test_r34_fix_regua_controles.py`):
   - confusão fabricada (virar jogador depende só dos minutos): o bruto "separa", os controles derrubam e a conclusão
     diz "NÃO se sustenta";
@@ -107,6 +112,8 @@ Validação:
   - **Ajustada: +5,7 pontos [0,5; 10,8].**
   - **Conclusão do próprio relatório:** "O sinal resiste aos controles, mas uma régua simples (minutos ou nota externa)
     separa tanto quanto ela: a régua não mostrou valor ACIMA do óbvio — exploratório."
+  **[corrigido]** "Resiste aos controles" era frágil: com 300 sorteios a ponta do intervalo encostava em zero, e na execução seguinte passou para o
+  outro lado. Desde `f322db0` são 5.000 sorteios e a conclusão não depende de qual lado do zero a ponta caiu.
 - **O que isso muda:** a frase da rodada 34 ("a régua separa, +8,7 [4,2; 13,4]") **não sustenta** usar o núcleo como
   filtro. Mais da metade da separação some com os controles, e "quem jogou mais que o titular" separa ao menos tanto.
 
@@ -120,6 +127,7 @@ Validação:
   partida de duas fontes, com a prioridade e a procedência; três jogos seguidos sem encadear. Os 4 falhavam antes.
 - **O que não foi usado:** a competição não entrou na chave porque as fontes escrevem o mesmo torneio de jeitos
   diferentes ("Brazil Serie A" × "Brasileirão") e isso separaria cópias da mesma partida. O placar faz esse papel.
+  **[corrigido em `a02ead9` e `0901fdd`]** Agora a competição entra, com o nome unificado, e os atletas das duas escalações decidem os casos que sobram.
 
 ## P2-6 — heurísticas de elenco
 - **Correção:**
@@ -130,9 +138,9 @@ Validação:
 - **Testes:** `tests/test_r34_fix_linguagem_elenco.py` falhava antes e passa.
 
 ## O que fica pendente / limitações
-- Relatório completo no corte trimestral; o corte exato é medido numa amostra de 20 datas (94,7% de decisões iguais).
+- **[corrigido]** Aqui estava: relatório no corte trimestral, exato só em 20 datas. Agora o exato vale em tudo e o trimestral é a comparação.
 - Viés de sobrevivência (só quem jogou no clube novo) e seleção da amostra pelo horizonte (P1-3).
-- Nota por desempenho, não a oficial; sem idade da época; valor de mercado da época indisponível nesta base.
+- Nota por desempenho, não a oficial. **[corrigido]** Idade e valor de mercado da época existem e entram na conta.
 - **Núcleo continua desligado.** Com o resultado do P1-4, a minha recomendação é NÃO ligar o núcleo como filtro das
   abas; no máximo como informação ("régua do elenco"), ao lado de "jogou mais que o titular", que é tão bom quanto.
 - G10: depende da nova conferência do ChatGPT sobre estes commits.
