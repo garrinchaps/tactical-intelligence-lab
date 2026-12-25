@@ -892,6 +892,13 @@ def attach_club_metadata(universe: pd.DataFrame, clubs: pd.DataFrame) -> pd.Data
         by_id = rows.drop_duplicates("transfermarkt_id").set_index(rows.drop_duplicates("transfermarkt_id")[
             "transfermarkt_id"].astype(str))
         ids = u["clube_id"].astype(str)
+        if {"clube_tm", "clube_observado"} <= set(u.columns):        # rodada 34: o código é do clube do CADASTRO; quem já joga noutro usa o nome
+            from src.scout.engine import _boolean_mask, _club_like
+
+            old = u["clube_tm"].map(lambda x: team_core(x) if isinstance(x, str) and x.strip() else "")
+            pairs = pd.Series(list(zip(clube.map(team_core), old)), index=u.index)
+            same = pairs.map({p: not p[1] or _club_like(*p) for p in set(pairs)})
+            ids = ids.where(~_boolean_mask(u["clube_observado"]) | same.astype(bool), "")
     else:
         by_id, ids = None, None
     if "nome" in rows:

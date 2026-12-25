@@ -1,8 +1,11 @@
 """Rodada 34 — a liga do CLUBE do atleta nunca é a do clube anterior dele.
 
-Comparação das notas antes × depois na base real (execução 51801964341): Ádám Nagy e Nathan Zohoré, do Ferencváros, apareciam na "Serie A" e na
-"Ligue 2", e Maxence Carlier, do Ararat-Armenia, na "Ligue 2". O clube deles só tem jogos de copa europeia na base, e o preenchimento usava a
-competição principal do ATLETA (a de mais minutos nos últimos 400 dias), jogada pelo clube de onde ele saiu. Sem a liga do clube, é lacuna."""
+Quando o clube só tem jogos de copa na base, o preenchimento usava a competição principal do ATLETA (a de mais minutos nos últimos 400 dias), mesmo
+jogada pelo clube de onde ele saiu. Sem a liga do clube, é lacuna.
+
+Correção de registro: este arquivo e o commit 84bec98 atribuíam a este defeito a "Serie A" de Ádám Nagy no Ferencváros (execução 51801964341). A
+sondagem 51806797579 mostrou que a dele vinha do CADASTRO do clube anterior: está em `test_r34_fix_liga_do_cadastro.py`. O nome dele fica aqui só como
+exemplo montado."""
 
 import json
 

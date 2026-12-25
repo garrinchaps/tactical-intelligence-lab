@@ -3585,7 +3585,7 @@ def origin_group(comp: Any) -> str:
 
 def _for_the_club(u: pd.DataFrame, team: str) -> pd.Series:
     """Rodada 34: uma competição só diz a liga do clube do atleta quando foi jogada POR ESSE clube (`team`: a coluna com o time da competição).
-    Ádám Nagy, no Ferencváros, ficava na "Serie A" do clube de onde saiu. Sem o nome do time (fotografia antiga) nada muda."""
+    Quem trocou de clube ficava na liga do clube de onde saiu. Sem o nome do time (fotografia antiga) nada muda."""
     if team not in u or "clube" not in u:
         return pd.Series(True, index=u.index)
     a, b = (u[c].map(lambda x: team_core(_safe_str(x)) if _safe_str(x) else "") for c in ("clube", team))
