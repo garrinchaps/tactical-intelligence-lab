@@ -132,8 +132,7 @@ def derived(u: pd.DataFrame) -> pd.DataFrame:
     d = pd.DataFrame(index=u.index)
     goals, shots = _num(u, "goals_p90"), _num(u, "shots_p90")
     d["_conv"] = (goals / shots.where(shots >= .8)).clip(0, 1)
-    d["_cards_p90"] = _num(u, "yellow_cards_p90").fillna(0) + 2 * _num(u, "red_cards_p90").fillna(0) \
-        if "yellow_cards_p90" in u else np.nan
+    d["_cards_p90"] = _num(u, "yellow_cards_p90") + 2 * _num(u, "red_cards_p90").fillna(0)       # rodada 34: amarelo não medido (FotMob) não é "nenhum cartão"
     saves, xgot = _num(u, "saves_p90"), _num(u, "xgot_faced_p90")
     d["_save_ratio"] = (saves / xgot.where(xgot >= .5)).clip(0, 3)
     return d
