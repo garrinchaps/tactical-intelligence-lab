@@ -57,3 +57,28 @@ def test_tres_jogos_em_dias_seguidos_nao_encadeiam(tmp_path):
             (3, "2025-08-12", "B", "Cruzeiro", "Bahia", 1, 0, "openplay")]
     xg = {**_both(1, "Cruzeiro", "Bahia"), **_both(2, "Cruzeiro", "Bahia"), **_both(3, "Cruzeiro", "Bahia")}
     assert len(UT.club_xg_base(_db(tmp_path, rows, xg), ["Cruzeiro"])) == 2
+
+
+# 2ª conferência do ChatGPT: partidas DIFERENTES, mesma data, adversário, mando e placar, competições diferentes.
+def test_mesmo_dia_mando_placar_mas_competicoes_diferentes_sao_duas(tmp_path):
+    rows = [(1, "2025-08-10", "Copa do Brasil", "Cruzeiro", "Bahia", 1, 0, "espn"),
+            (2, "2025-08-10", "Brasileirão", "Cruzeiro", "Bahia", 1, 0, "fotmob")]
+    db = _db(tmp_path, rows, {**_both(1, "Cruzeiro", "Bahia"), **_both(2, "Cruzeiro", "Bahia")})
+    assert len(UT.club_xg_base(db, ["Cruzeiro"])) == 2
+
+
+def test_mesma_fonte_com_competicoes_diferentes_sao_duas(tmp_path):
+    """Uma fonte não duplica a própria partida: mesma fonte + competição diferente = partidas diferentes, mesmo com
+    grafia fora da tabela canônica."""
+    rows = [(1, "2025-08-10", "Torneio Regional X", "Cruzeiro", "Bahia", 1, 0, "espn"),
+            (2, "2025-08-11", "Copa Amistosa Y", "Cruzeiro", "Bahia", 1, 0, "espn")]
+    db = _db(tmp_path, rows, {**_both(1, "Cruzeiro", "Bahia"), **_both(2, "Cruzeiro", "Bahia")})
+    assert len(UT.club_xg_base(db, ["Cruzeiro"])) == 2
+
+
+def test_grafias_diferentes_da_mesma_competicao_continuam_juntando(tmp_path):
+    rows = [(1, "2025-08-10", "Brazil Serie A", "Cruzeiro", "Bahia", 1, 0, "fotmob"),
+            (2, "2025-08-10", "Campeonato Brasileiro Série A", "Cruzeiro", "Bahia", 1, 0, "espn")]
+    db = _db(tmp_path, rows, {**_both(1, "Cruzeiro", "Bahia"), **_both(2, "Cruzeiro", "Bahia")})
+    out = UT.club_xg_base(db, ["Cruzeiro"])
+    assert len(out) == 1 and out.iloc[0]["fontes"] == "espn + fotmob"

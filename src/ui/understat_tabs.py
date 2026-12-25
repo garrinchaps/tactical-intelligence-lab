@@ -79,6 +79,7 @@ def club_xg_base(db, names: Iterable[str]) -> pd.DataFrame:
     ph = ",".join("?" * len(names))
     sql = (f"SELECT m.match_date AS data, m.season_name AS temporada, m.home_team_name AS mandante, "
            f"m.away_team_name AS visitante, m.data_source AS fonte, m.home_score AS gm, m.away_score AS gv, "
+           f"m.competition_name AS comp, "
            f"(SELECT s.value FROM match_team_stats s WHERE s.match_id = m.match_id AND s.team_name = m.home_team_name "
            f"AND s.stat_key = 'xg') AS xg_m, "
            f"(SELECT s.value FROM match_team_stats s WHERE s.match_id = m.match_id AND s.team_name = m.away_team_name "
@@ -99,6 +100,7 @@ def club_xg_base(db, names: Iterable[str]) -> pd.DataFrame:
                         "xg_pro": pd.to_numeric(df["xg_m"].where(home, df["xg_v"]), errors="coerce"),
                         "xg_contra": pd.to_numeric(df["xg_v"].where(home, df["xg_m"]), errors="coerce"),
                         "fonte": df["fonte"].astype(str), "_casa": home.to_numpy(),
+                        "_comp": df["comp"].astype(str),
                         "_placar": [f"{a}-{b}" if pd.notna(a) and pd.notna(b) else "" for a, b in zip(df["gm"], df["gv"])]})
     return dedupe_fixtures(out)[cols]
 
@@ -111,6 +113,24 @@ XG_SOURCE_PRIORITY = ("espn", "fotmob", "openplay", "statsbomb", "understat")
 def _prio(src: str) -> int:
     s = str(src or "").lower()
     return next((i for i, p in enumerate(XG_SOURCE_PRIORITY) if s.startswith(p)), len(XG_SOURCE_PRIORITY))
+
+
+def _distinct_comp(a: pd.Series, b: pd.Series) -> bool:
+    """2ª conferência do PR #52: competições diferentes = partidas diferentes quando dá para AFIRMAR que são
+    diferentes — as duas grafias estão na tabela canônica (`comp_names`) e dão chaves diferentes, ou a MESMA fonte traz
+    as duas (uma fonte não duplica a própria partida). Grafia desconhecida de fontes diferentes continua juntando
+    (o placar, o mando e a data já casam): limite declarado."""
+    if "_comp" not in a or "_comp" not in b:
+        return False
+    from src.data_hub.comp_names import ALIASES, comp_key
+
+    ka, kb = comp_key(a["_comp"]), comp_key(b["_comp"])
+    if not ka or not kb or ka == kb:
+        return False
+    if str(a.get("fonte")) == str(b.get("fonte")):
+        return True
+    canon = set(ALIASES.values())
+    return ka in canon and kb in canon
 
 
 def dedupe_fixtures(out: pd.DataFrame) -> pd.DataFrame:
@@ -127,9 +147,11 @@ def dedupe_fixtures(out: pd.DataFrame) -> pd.DataFrame:
     for _k, g in x.groupby(["_opp", "_casa", "_placar"], sort=False):
         idx = list(g.index)
         while idx:
-            first = x.loc[idx[0], "_d"]
-            same = [i for i in idx if pd.notna(first) and pd.notna(x.loc[i, "_d"]) and (x.loc[i, "_d"] - first).days <= 1]
-            same = same or [idx[0]]
+            a0 = idx[0]
+            first = x.loc[a0, "_d"]
+            same = [i for i in idx if pd.notna(first) and pd.notna(x.loc[i, "_d"]) and (x.loc[i, "_d"] - first).days <= 1
+                    and not _distinct_comp(x.loc[a0], x.loc[i])]
+            same = same or [a0]
             best = min(same, key=lambda i: (x.loc[i, "_p"], x.loc[i, "_d"]))
             keep.append(best)
             fontes.append(" + ".join(sorted({str(x.loc[i, "fonte"]) for i in same}, key=_prio)))
