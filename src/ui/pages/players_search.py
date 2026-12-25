@@ -216,7 +216,7 @@ def player_matches(name: str) -> pd.DataFrame:
                   {xg.SQL_SUM} AS xg,
                   SUM(e.type_name = 'Dribble') AS dribles, SUM(e.type_name = 'Ball Recovery') AS recuperacoes
            FROM events e JOIN matches m ON m.match_id = e.match_id
-           WHERE e.player_name = ? GROUP BY e.match_id ORDER BY m.match_date DESC"""
+           WHERE e.player_name = ? AND e.period <= 4 GROUP BY e.match_id ORDER BY m.match_date DESC"""
     with get_service().db.connect() as conn:
         try:
             return xg.fill_sums(conn, pd.read_sql_query(q, conn, params=(name,)), [name]).round({"xg": 2})
