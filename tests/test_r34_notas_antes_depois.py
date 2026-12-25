@@ -240,3 +240,44 @@ def test_os_primeiros_do_mercado_antes_e_depois_com_a_colocacao_na_outra_versao(
     text = RC.leaders(a, b, RC.pair(a, b)[0], n=3)
     assert text[0].startswith("- antes: 1. P0 90 (depois 1.º, 90) · 2. P1 89 (depois 5.º, 80) · 3. P2 88")
     assert text[1].startswith("- depois: 1. P0 90 (antes 1.º, 90) · 2. P2 88 (antes 3.º, 88)") and len(text) == 2
+
+
+# ------------------------------------------------------------------ o que é cada linha repetida e por que cada nota sumiu
+def split_market():
+    a = market([(1, 50, "Sverre Nypan", "City", "CM", 70, 900), (2, 60, "Bia", "PSV", "GK", 65, 900), (3, 70, "Caio", "Ajax", "CB", 60, 400),
+                (4, None, "Dino", "NEC", "CB", 55, 0), (5, 80, "Elis", "Lyon", "ST", 66, 700), (6, 90, "Fabi", "Lyon", "", 66, 700)]).assign(idade=[20, 30, 25, 28, 24, 24])
+    b = market([(1, None, "Sverre Nypan", "City", "CM", None, None), (None, 50, "Sverre Halseth Nypan", "Boro", "CM", 68, 900),
+                (2, 60, "Bia", "PSV", "GK", 65, 900), (None, 61, "Bia", "PSV", "GK", 64, 300), (3, None, "Caio", "Ajax", "CB", None, None),
+                (4, None, "Dino", "NEC", "CB", None, 0), (5, 80, "Elis", "Lyon", "ST", None, 700), (6, 90, "Fabi", "Lyon", "", None, 700)])
+    return a, b.assign(idade=[20, None, 30, 19, 25, 28, 24, 24])
+
+
+def test_cada_linha_repetida_diz_de_que_tipo_e():
+    a, b = split_market()
+    p, n = RC.pair(a, b)
+    r = RC.repeated(a, b, p)
+    assert n["repetidas_depois"] == len(r["depois"]) == 2 and len(r["antes"]) == 0
+    by = {b.at[i, "nome"]: (b.at[j, "nome"], kind, by) for i, j, kind, by in r["depois"].itertuples(index=False)}
+    assert by["Sverre Halseth Nypan"] == ("Sverre Nypan", RC.SPLIT, "id da FotMob")
+    assert by["Bia"] == ("Bia", RC.AGES, "nome e clube")                              # 30 e 19 anos: podem ser duas pessoas
+    assert RC.scout(a, b)["repetidas"]["depois"] == {RC.SPLIT: 1, RC.AGES: 1}
+
+
+def test_cada_nota_perdida_diz_por_que():
+    a, b = split_market()
+    p, _ = RC.pair(a, b)
+    why = RC.lost_ratings(a, b, p, RC.repeated(a, b, p)["depois"])
+    assert {b.at[j, "nome"]: w for _, j, w in why.itertuples(index=False)} == {
+        "Sverre Nypan": RC.ELSEWHERE, "Caio": RC.NO_MINUTES, "Dino": RC.ZERO, "Elis": RC.UNRATED, "Fabi": RC.NO_ROLE}
+    s = RC.scout(a, b)
+    assert sum(s["perdas"].values()) == s["colunas"]["qualidade"]["perdeu"] == 5
+
+
+def test_o_texto_mostra_as_duas_classificacoes_e_os_nomes_ficam_no_artefato():
+    a, b = split_market()
+    p, _ = RC.pair(a, b)
+    lines = "\n".join(RC.split_people(a, b, p))
+    assert "Sverre Halseth Nypan (Boro, 900 min) e Sverre Nypan (City, sem minutos)" in lines and RC.ELSEWHERE in lines
+    ev = ranking([("ana", "L", "26", "AZ", "ST", 900, 60.0)], {})
+    text = RC.to_md(RC.compare((a, ev, {}), (b, ev, {})))
+    assert RC.SPLIT in text and RC.NO_MINUTES in text and "Nypan" not in text

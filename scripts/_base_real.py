@@ -76,6 +76,7 @@ def prepare(prefer: str = "cheia", say: Callable[[str], None] = print) -> Dict[s
     from src.tools import baixar_nucleo as BN
     from src.tools import site_pacote as SP
 
+    fixed = (os.getenv("TIL_BASE_VERSAO") or "").strip()  # medir de novo na mesma amostra, mesmo depois de o robô publicar outra
     path: Optional[Path] = None
     label = "reduzida do site (nucleo.db)"
     mark = SP.OUT_DIR / "_base_real.json"                # outro passo do MESMO trabalho já preparou: não baixa 5 GB de novo
@@ -87,7 +88,7 @@ def prepare(prefer: str = "cheia", say: Callable[[str], None] = print) -> Dict[s
             say("Base e artefatos já preparados neste trabalho.")
     if path is None and prefer == "cheia" and (os.getenv("HF_TOKEN") or "").strip():
         try:
-            man = SP.fetch(dest_dir=SP.OUT_DIR, with_artifacts=True)
+            man = SP.fetch(dest_dir=SP.OUT_DIR, with_artifacts=True, **({"version": fixed} if fixed else {}))
             db = SP.OUT_DIR / "nucleo.db"
             if db.exists():
                 path = db
@@ -101,6 +102,8 @@ def prepare(prefer: str = "cheia", say: Callable[[str], None] = print) -> Dict[s
                 mark.write_text(json.dumps({"rotulo": label, "bytes": path.stat().st_size,
                                             "pasta": str(Path(".").resolve())}), encoding="utf-8")
         except BaseException as e:                       # noqa: BLE001 — nunca imprime credencial: só o tipo do erro
+            if fixed:
+                raise SystemExit(f"A base {fixed} pedida não pôde ser aberta ({type(e).__name__}): medição cancelada, sem trocar de amostra.")
             say(f"Base cheia indisponível ({type(e).__name__}); usando a do site.")
             path = None
     if path is None:

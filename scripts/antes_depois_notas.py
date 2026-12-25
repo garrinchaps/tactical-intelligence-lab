@@ -177,7 +177,8 @@ def names(RC, a: tuple, b: tuple) -> List[str]:
     """Quem mais mudou de nota e quem entra ou sai de cada lista (artefato de 1 dia)."""
     p = RC.pair(a[0], b[0])[0]
     L = ["## Os 30 primeiros do mercado, antes e depois", *RC.leaders(a[0], b[0], p), "", "## Quem mais mudou na nota do Scout (900+ minutos)",
-         *RC.movers(a[0], b[0], p), "", "## Quem perdeu os minutos do ano", *RC.lost(a[0], b[0], p), "", "## Listas dos motores"]
+         *RC.movers(a[0], b[0], p), "", "## Quem perdeu os minutos do ano", *RC.lost(a[0], b[0], p), "",
+         *RC.split_people(a[0], b[0], p), "", "## Listas dos motores"]
     tag = lambda p: f"{p['nome']} ({p['clube']}, {p['papel']})"
     for cell, engines in a[2].items():
         for m, x in engines.items():

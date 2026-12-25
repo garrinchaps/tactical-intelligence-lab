@@ -38,6 +38,11 @@ on:
         default: "nao"
         type: string
 
+      base:
+        description: "Versão da base a usar, ex. 20261224T183922Z (vazio = a mais nova). Só a base cheia; para comparar na mesma amostra"
+        default: ""
+        type: string
+
 permissions:
   contents: read
 
@@ -49,6 +54,7 @@ jobs:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       TIL_SITE_REPO: ${{ vars.TIL_SITE_REPO || 'garrinchaps/tactical-intelligence-db' }}
       PYTHONUNBUFFERED: "1"
+      TIL_BASE_VERSAO: ${{ inputs.base }}
     steps:
       - uses: actions/checkout@v4
         with:

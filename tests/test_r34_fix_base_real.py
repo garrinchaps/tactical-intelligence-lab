@@ -145,3 +145,46 @@ def test_o_segundo_passo_do_mesmo_trabalho_nao_baixa_de_novo(package, monkeypatc
     monkeypatch.setattr(SP, "fetch", lambda *x, **k: pytest.fail("baixou de novo"))
     b = BR.prepare(say=lambda m: None)
     assert {k: v for k, v in a.items()} == b
+
+
+# ------------------------------------------------------------------ medir de novo na mesma amostra depois que o robô publica outra base
+def _history(asked):
+    import httpx
+
+    from src.tools.hf_http import HFRepo
+
+    published = {"main": "20261225T184000Z", "c3": "20261225T184000Z", "c2": "20261224T183922Z"}
+
+    def answer(req):
+        asked.append(req.url.path)
+        if "/commits/" in req.url.path:
+            return httpx.Response(200, json=[{"id": x} for x in ("c3", "c2", "c1")] if req.url.params.get("p") == "0" else [])
+        rev = req.url.path.split("/resolve/")[1].split("/")[0]
+        return httpx.Response(200, json={"versao": published[rev]}) if rev in published else httpx.Response(404)
+
+    return HFRepo("dono/base", tok="hf_" + "x" * 34, client=httpx.Client(transport=httpx.MockTransport(answer)))
+
+
+def test_a_versao_pedida_e_achada_no_historico_e_tudo_baixa_do_mesmo_envio():
+    from src.tools import site_pacote as SP
+
+    r = _history([])
+    assert SP.at_version(r, "20261224T183922Z")["versao"] == "20261224T183922Z" and "/resolve/c2/" in r.resolve_url("x")
+
+
+def test_versao_que_nao_existe_e_erro_e_nunca_a_mais_nova():
+    from src.tools import site_pacote as SP
+
+    r = _history([])
+    with pytest.raises(SystemExit, match="20200101T000000Z"):
+        SP.at_version(r, "20200101T000000Z")
+
+
+def test_a_medicao_com_base_fixa_nao_troca_de_amostra_calada(package, monkeypatch):
+    import _base_real as BR
+    from src.tools import site_pacote as SP
+
+    monkeypatch.setenv("TIL_BASE_VERSAO", "20261224T183922Z")
+    monkeypatch.setattr(SP, "fetch", lambda *a, **k: (_ for _ in ()).throw(OSError("sem rede")))
+    with pytest.raises(SystemExit, match="sem trocar de amostra"):
+        BR.prepare("cheia")

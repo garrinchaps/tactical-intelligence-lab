@@ -4,7 +4,7 @@ As correções da rodada (goleiros sem nota, zero falso da ESPN, atuação conta
 mudam as notas dos Rankings e do Scout quando o PR for integrado. Aqui se mede quanto, para quem decide. Dizer que mudou não é dizer que
 melhorou: a única medida de qualidade daqui é a estabilidade entre metades da temporada; acerto pede desfecho (`validation.backtest`).
 
-O que sai em `compare` e `to_md` é agregado (público). `leaders`, `movers` e `lost` trazem nomes, sem valor de mercado, taxa nem contrato."""
+O que sai em `compare` e `to_md` é agregado (público). `leaders`, `movers`, `lost` e `split_people` trazem nomes, sem valor de mercado, taxa nem contrato."""
 
 from __future__ import annotations
 
@@ -41,6 +41,13 @@ def _name_club(d: pd.DataFrame) -> pd.Series:
 
 
 KEYS = (lambda d: _id(d, "transfermarkt_id"), lambda d: _id(d, "fotmob_id"), _name_club)
+KEY_NAMES = ("id do cadastro", "id da FotMob", "nome e clube")
+# o que é cada linha repetida
+SPLIT, AGES, BOTH, NEITHER = ("uma linha com o cadastro e sem jogos, a outra com os jogos", "idades com mais de dois anos de diferença: podem ser duas pessoas",
+                              "as duas linhas com minutos no ano", "nenhuma das duas com minutos no ano")
+# por que quem tinha nota ficou sem
+ELSEWHERE, NO_MINUTES, ZERO, NO_ROLE, UNRATED = ("os jogos dele estão em outra linha", "perdeu os minutos do ano e não há outra linha dele",
+                                                 "sem minutos no ano nas duas versões", "tem minutos e ficou sem função", "tem minutos e função, e ficou sem nota")
 
 
 def pair(a: pd.DataFrame, b: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, int]]:
@@ -68,6 +75,59 @@ def pair(a: pd.DataFrame, b: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, int]
     ra, rb = again(left_a, 0), again(left_b, 1)
     return p, {"antes": len(a), "depois": len(b), "pares": len(p), "repetidas_antes": ra, "repetidas_depois": rb,
                "so_antes": len(left_a) - ra, "so_depois": len(left_b) - rb}
+
+
+def repeated(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame) -> Dict[str, pd.DataFrame]:
+    """Cada linha repetida de `pair`, com a linha da mesma pessoa no mesmo mercado (`outra`), o tipo e a chave que as liga.
+    Repetida é a linha sem par cuja chave (id do cadastro, id da FotMob, nome e clube) é a de alguém já pareado: a pessoa tem uma linha só na
+    outra versão e duas nesta. Não é temporada nem partida: o mercado tem uma linha por atleta."""
+    keys = [(f(a), f(b)) for f in KEYS]
+    out = {}
+    for name, d, mine, side in (("antes", a, p["a"], 0), ("depois", b, p["b"], 1)):
+        minutes, age = _num(d, "minutos_12m").fillna(0) > 0, _num(d, "idade")
+        left, rows = d.index.difference(mine, sort=False), []
+        owners = [{**dict(zip(kb.loc[p["b"]], mine)), **dict(zip(ka.loc[p["a"]], mine))} for ka, kb in keys]
+        for i in left:
+            hit = next(((o[k], by) for o, pair_, by in zip(owners, keys, KEY_NAMES) if (k := pair_[side].at[i]) and k in o), None)
+            if hit is None:
+                continue
+            j, by = hit
+            kind = (AGES if abs(age[i] - age[j]) > 2 else SPLIT if minutes[i] != minutes[j] else BOTH if minutes[i] else NEITHER)
+            rows.append((i, j, kind, by))
+        out[name] = pd.DataFrame(rows, columns=["linha", "outra", "tipo", "chave"])
+    return out
+
+
+def lost_ratings(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame, again: pd.DataFrame) -> pd.DataFrame:
+    """Quem tinha nota do Scout e ficou sem, e por quê. `again` = as linhas repetidas de depois (`repeated`)."""
+    qa, qb, ma, mb = (_num(d, c) for c in ("qualidade", "minutos_12m") for d in (a, b))
+    twins = again.groupby("outra")["linha"].agg(list).to_dict() if len(again) else {}
+    rows = []
+    for i, j in p[["a", "b"]].itertuples(index=False):
+        if pd.isna(qa[i]) or pd.notna(qb[j]):
+            continue
+        has = mb[j] > 0
+        if not has and any(mb[t] > 0 for t in twins.get(j, [])):
+            why = ELSEWHERE
+        elif not has:
+            why = NO_MINUTES if ma[i] > 0 else ZERO
+        else:
+            why = UNRATED if str(b.at[j, "papel"] or "").strip() not in ("", "nan", "None") else NO_ROLE
+        rows.append((i, j, why))
+    return pd.DataFrame(rows, columns=["a", "b", "motivo"])
+
+
+def split_people(a: pd.DataFrame, b: pd.DataFrame, p: pd.DataFrame, n: int = 1000) -> List[str]:
+    """As linhas repetidas de depois e as notas perdidas, uma a uma (com nomes: só no artefato de 1 dia)."""
+    again, mb = repeated(a, b, p)["depois"], _num(b, "minutos_12m")
+    mins = lambda j: f"{mb[j]:g} min" if mb[j] > 0 else "sem minutos"
+    who = lambda j: f"{b.at[j, 'nome']} ({b.at[j, 'clube']}, {mins(j)})"
+    why, qa = lost_ratings(a, b, p, again), _num(a, "qualidade")
+    L = ["## Linhas repetidas da mesma pessoa, depois"]
+    L += [f"- {r.tipo} · mesmo {r.chave}: {who(r.linha)} e {who(r.outra)}" for r in again.sort_values(["tipo", "linha"]).head(n).itertuples()]
+    L += ["", "## Quem perdeu a nota do Scout"]
+    L += [f"- {r.motivo}: {who(r.b)}, tinha {qa[r.a]:g}" for r in why.sort_values(["motivo", "b"]).head(n).itertuples()]
+    return L
 
 
 def shift(x: pd.Series, y: pd.Series) -> Dict[str, Any]:
@@ -168,6 +228,9 @@ def scout(a: pd.DataFrame, b: pd.DataFrame) -> Dict[str, Any]:
     x, y = a.loc[p["a"]], b.loc[p["b"]]
     out: Dict[str, Any] = {"linhas": n, "topo": top(a, b, p, "qualidade"), "sem_clube": [_clubless(a), _clubless(b)]}
     out["colunas"] = {c: shift(_num(x, c), _num(y, c)) for c, _ in COLUMNS}
+    again = repeated(a, b, p)
+    out["repetidas"] = {k: {str(t): int(m) for t, m in v["tipo"].value_counts().items()} for k, v in again.items()}
+    out["perdas"] = {str(t): int(m) for t, m in lost_ratings(a, b, p, again["depois"])["motivo"].value_counts().items()}
     q = pd.DataFrame({"x": _num(x, "qualidade").to_numpy(), "y": _num(y, "qualidade").to_numpy(), "papel": y["papel"].fillna("").astype(str).to_numpy()})
     from src.scout.overall import FAMILY
 
@@ -315,6 +378,14 @@ def to_md(s: Dict[str, Any]) -> str:
     line = lambda n, v: (f"| {n} | {_i(v['n'])} | {_x(v['mediana'])} | {_x(v['p10'])} e {_x(v['p90'])} | {_of(v['mudou']['1'], v['n'])} | "
                          f"{_of(v['mudou']['3'], v['n'])} | {_of(v['mudou']['5'], v['n'])} | {_i(v['ganhou'])} | {_i(v['perdeu'])} |")
     L += [line(names[k], v) for k, v in c["colunas"].items()] + [line(f"nota do Scout · {FAMILIES.get(f, f)}", v) for f, v in c["familias"].items()]
+    rep, gone = c["repetidas"], c["perdas"]
+    kinds = [k for k in (SPLIT, BOTH, NEITHER, AGES) if rep["antes"].get(k) or rep["depois"].get(k)]
+    if kinds:
+        L += ["", "Linhas repetidas, por tipo:", "", "| tipo | antes | depois |", "|---|---|---|"]
+        L += [f"| {k} | {_i(rep['antes'].get(k, 0))} | {_i(rep['depois'].get(k, 0))} |" for k in kinds]
+    if gone:
+        L += ["", f"Por que {_i(sum(gone.values()))} atletas com nota antes ficaram sem: " + "; ".join(f"{k}: {_i(gone[k])}" for k in (ELSEWHERE, NO_MINUTES, ZERO, NO_ROLE, UNRATED)
+                                                                                                     if gone.get(k)) + "."]
     w, why, t = c["minutos"], c["o_que_mudou"], c["selecao"]
     if why["descem"]["n"] or why["sobem"]["n"]:
         cell = lambda k, side: _of(why[side]["o_que"][k], why[side]["n"]) if why[side]["o_que"].get(k) else "—"
