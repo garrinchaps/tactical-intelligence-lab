@@ -19,7 +19,7 @@ on:
         default: "sim"
         type: string
       sondagem:
-        description: "Sondagem na base real (sim / 28t = temporada, posse e backtest das previsões / 34 = clube atual de nomes suspeitos / cobertura = o que cada fonte publica por jogador / notas = notas do Scout e dos Rankings com o código de app_ref × o deste ramo / nao; só contagens e métricas agregadas)"
+        description: "Sondagem na base real (sim / 28t = temporada, posse e backtest das previsões / 34 = clube atual de nomes suspeitos / cobertura = o que cada fonte publica por jogador / notas = notas do Scout e dos Rankings com o código de app_ref × o deste ramo / identidade = precisão da ligação cadastro × jogos / nao; só contagens e métricas agregadas)"
         default: "nao"
         type: string
       validacao:
@@ -99,6 +99,17 @@ jobs:
         with:
           name: antes_depois_notas
           path: app/antes_depois_notas.md
+          retention-days: 1
+      - name: Precisão da ligação entre o cadastro e os jogos (data de nascimento escondida e conferida depois)
+        if: inputs.sondagem == 'identidade'
+        working-directory: app
+        run: python ../tool/scripts/sondagem_identidade.py
+      - name: Guardar os casos da identidade
+        if: inputs.sondagem == 'identidade'
+        uses: actions/upload-artifact@v4
+        with:
+          name: identidade
+          path: app/identidade.md
           retention-days: 1
       - name: Sondagem da rodada 28t (temporada, janelas e backtest das previsões)
         if: inputs.sondagem == '28t'

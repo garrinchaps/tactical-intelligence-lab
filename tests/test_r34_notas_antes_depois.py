@@ -221,7 +221,7 @@ def test_cada_opcao_da_sondagem_tem_o_seu_passo_e_o_script_existe():
     root = Path(__file__).resolve().parents[1]
     text = (root / ".github/workflows/site-diagnostico.yml").read_text(encoding="utf-8")
     steps = set(re.findall(r"inputs\.sondagem == '(\w+)'", text))
-    assert steps == {"sim", "34", "cobertura", "28t", "notas"} and all(o in text.split("sondagem:")[1][:500] for o in steps)
+    assert steps == {"sim", "34", "cobertura", "28t", "notas", "identidade"} and all(o in text.split("sondagem:")[1][:600] for o in steps)
     scripts = re.findall(r"python \S*tool/(scripts/\w+\.py)", text)
     assert len(scripts) >= 9 and all((root / f).exists() for f in scripts)
 
