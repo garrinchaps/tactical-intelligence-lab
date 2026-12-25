@@ -723,7 +723,10 @@ def _box_games(names: tuple, club: str, version: str, country: str = "") -> pd.D
             nat = r.iloc[0:0]
         r = pd.concat([same, nat]).drop_duplicates("match_id") if not same.empty else r
     r = dedupe_same_match(r)                                                    # mesma partida em duas fontes
-    st_ = r["stats_json"].map(lambda x: json.loads(x) if x else {})
+    from src.scout.measured import seen_in, with_zeros
+
+    seen = seen_in(get_service().db, r["match_id"])      # rodada 34: medido na partida e ausente nele = 0; não medido = vazio
+    st_ = pd.Series([with_zeros(json.loads(x) if x else {}, m, seen) for x, m in zip(r["stats_json"], r["match_id"])], index=r.index, dtype=object)
     for k, _ in BOX_COLS:
         r[k] = pd.to_numeric(st_.map(lambda d: d.get(k)), errors="coerce")
     r["minutes"] = pd.to_numeric(r["minutes"], errors="coerce").combine_first(
@@ -752,6 +755,18 @@ def _box_games_view(bg: pd.DataFrame) -> None:
                "aparece vazio, não como zero.")
 
 
+def _per90_rows(bg: pd.DataFrame) -> pd.DataFrame:
+    """Cada indicador por 90 minutos dos jogos em que a partida o mediu."""
+    rows = []
+    for key, lab in BOX_COLS:
+        v = bg[key]
+        m = float(bg.loc[v.notna(), "minutes"].fillna(0).sum())
+        if v.notna().any() and m > 0:
+            rows.append({"Indicador": lab, "Por 90": round(float(v.sum()) / m * 90, 2), "Total": round(float(v.sum()), 2),
+                         "Jogos medidos": int(v.notna().sum())})
+    return pd.DataFrame(rows)
+
+
 def _box_per90_view(bg: pd.DataFrame) -> None:
     mins = float(bg["minutes"].fillna(0).sum())
     k = st.columns(4)
@@ -759,18 +774,9 @@ def _box_per90_view(bg: pd.DataFrame) -> None:
     k[1].metric("Minutos", f"{mins:.0f}")
     k[2].metric("Minutos por jogo", f"{mins / max(len(bg), 1):.0f}")
     k[3].metric("Gols / xG", f"{int(bg['totalGoals'].fillna(0).sum())} / {bg['xg'].fillna(0).sum():.2f}".replace(".", ","))
-    rows = []
-    for key, lab in BOX_COLS:
-        v = bg[key]
-        if v.notna().sum() == 0:
-            continue
-        m = float(bg.loc[v.notna(), "minutes"].fillna(0).sum())     # só os minutos dos jogos em que foi medido
-        if m <= 0:
-            continue
-        rows.append({"Indicador": lab, "Por 90": round(float(v.sum()) / m * 90, 2), "Total": round(float(v.sum()), 2),
-                     "Jogos medidos": int(v.notna().sum())})
-    if rows:
-        comparison_table(pd.DataFrame(rows))
+    rows = _per90_rows(bg)
+    if not rows.empty:
+        comparison_table(rows)
     st.caption("Por 90 minutos pelos números por jogador da FotMob/ESPN: cada indicador é dividido só pelos minutos dos "
                "jogos em que a fonte o mediu.")
 

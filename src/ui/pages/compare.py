@@ -780,6 +780,10 @@ def _fotmob_player(names: tuple, n_games: int, version: str, club: str = "") -> 
         d = d.head(int(n_games))
     if d.empty:
         return {}
+    from src.scout.measured import seen_in, with_zeros
+
+    seen = seen_in(get_service().db, d["match_id"])     # rodada 34: jogo medido em que ele não teve a ação conta como zero
+    d = d.assign(st=[with_zeros(s, m, seen) for s, m in zip(d["st"], d["match_id"])])
     tot: Dict[str, float] = {}
     mins_k: Dict[str, float] = {}                    # minutos SÓ dos jogos em que aquele número foi medido
     games_k: Dict[str, int] = {}
