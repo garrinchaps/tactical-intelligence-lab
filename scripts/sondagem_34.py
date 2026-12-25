@@ -11,44 +11,47 @@ import sys, warnings, logging
 sys.path.insert(0, "."); print("base de jogos definida:", bool(__import__("os").getenv("TACTICAL_DB_PATH")))
 warnings.simplefilter("ignore"); logging.disable(logging.WARNING)
 import pandas as pd
-from collections import Counter
+from collections import Counter, defaultdict
 from src.data_hub.db import DataHubDB
 from src.data_lake.ids import team_core
 from src.scout import engine as E, snapshot as S
-from src.squad import data as D
 got = {}
-real = E.identity_sanity
-def spy(u, clubs=None):
-    out = real(u, clubs); got.update(u=u.reset_index(drop=True).copy(), out=out.reset_index(drop=True).copy()); return out
-E.identity_sanity = spy
-S.build_universe(DataHubDB())
-u, out = got["u"], got["out"].iloc[: len(got["u"])]
-was = u["identidade_conflito"] if "identidade_conflito" in u else pd.Series(None, index=u.index)
-hit = out["identidade_conflito"].notna() & was.isna()
-ids = u["transfermarkt_id"].map(E._safe_str)
-print("## Conferência da ficha contra os jogos, na base real")
-print("linhas:", len(u), "· com cadastro e jogos no ano:", int((ids.ne("") & (pd.to_numeric(u["minutos_12m"], errors="coerce").fillna(0) > 0)).sum()), "· separadas:", int(hit.sum()), "· linhas criadas:", len(got["out"]) - len(u))
-t = D.table("tm_transferencias")
-t["transfermarkt_id"] = t["transfermarkt_id"].map(E._safe_str)
-t = t[t["transfermarkt_id"].isin(set(ids[hit]))]
-to = {k: [team_core(E._safe_str(x)) for x in g["para_clube"] if E._safe_str(x)] for k, g in t.groupby("transfermarkt_id")}
-born, fm = (pd.to_datetime(u[c], errors="coerce") for c in ("nascimento", "nascimento_fm"))
-rows = []
-for i in u.index[hit]:
-    r = u.loc[i]; club = team_core(E._safe_str(r["clube"]))
-    a, b = E._country_code(r.get("nacionalidade")), E._country_code(r.get("nacionalidade_fm")) or E._country_code(r.get("nacionalidade_observada"))
-    gap = abs((born[i] - fm[i]).days) if pd.notna(born[i]) and pd.notna(fm[i]) else None
-    rows.append(dict(motivo=out.at[i, "identidade_conflito"], pais=("país de nascença não conferível" if not a or not b else "mesma nacionalidade" if a == b else "nacionalidade diferente"),
-                     data=("data não conferível" if gap is None else "mesma data" if gap <= 3 else "outra data" if gap > 400 else "data em dúvida"),
-                     transf=("o registro de transferências mostra a ida ao clube de hoje" if any(E._club_like(x, club) or E._club_qkey(x) == E._club_qkey(club) for x in to.get(ids[i], [])) else
-                             "tem transferências, nenhuma para o clube de hoje" if to.get(ids[i]) else "sem transferências no registro"), nome=str(r["nome"])))
-x = pd.DataFrame(rows)
-if len(x):
-    for cols in (["motivo"], ["motivo", "transf"], ["motivo", "data"], ["motivo", "pais", "data", "transf"]):
-        print("\npor", " × ".join(cols)); print(x.groupby(cols).size().sort_values(ascending=False).to_string())
-    for name, m in (("nacionalidade diferente e transferência confirmada", x["pais"].eq("nacionalidade diferente") & x["transf"].str.startswith("o registro")),
-                    ("mesma nacionalidade, sem ida ao clube de hoje", x["pais"].eq("mesma nacionalidade") & x["transf"].str.startswith("tem"))):
-        print("\nexemplos,", name, ":", ", ".join(x.loc[m, "nome"].sort_values().head(6)))
+real = E.match_market_to_history
+def spy(p, h):
+    r = real(p, h); got.update(p=p.copy(), h=h.copy(), r=r); return r
+E.match_market_to_history = spy
+class Stop(Exception): pass
+at = S.attach_club_metadata
+def spy2(u, clubs):
+    out = at(u, clubs); got.update(u=u.copy(), out=out.copy(), clubs=clubs.copy()); raise Stop
+S.attach_club_metadata = spy2
+try: S.build_universe(DataHubDB())
+except Stop: pass
+p, h, r = got["p"], got["h"], got["r"].dropna()
+team = dict(zip(h["core"], h["ultimo_time"].map(E._safe_str))); last = dict(zip(h["core"], h["ultimo_jogo"].astype(str)))
+cut = (pd.Timestamp.today() - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
+x = pd.DataFrame([(E._safe_str(p.at[i, "clube_id"]), E._safe_str(p.at[i, "clube"]), team[k]) for i, k in r.items() if last.get(k, "") >= cut and team.get(k) and E._safe_str(p.at[i, "clube"])], columns=["id", "cad", "jogo"])
+x["jc"] = x["jogo"].map(team_core)
+like = lambda a, b: E._club_like(team_core(a), team_core(b)) or E._club_qkey(team_core(a)) == E._club_qkey(team_core(b))
+n = x.groupby(["id", "cad", "jc"]).agg(n=("jogo", "size"), jogo=("jogo", lambda v: v.mode().iloc[0])).reset_index()
+nc = x.groupby("id").size(); nt = x.groupby("jc").size()
+n["share_c"] = n["n"] / n["id"].map(nc); n["share_t"] = n["n"] / n["jc"].map(nt)
+n["like"] = [like(a, b) for a, b in zip(n["cad"], n["jogo"])]
+print("## O nome do clube no cadastro e nos jogos")
+print("clubes do cadastro com atleta ligado e jogando:", n["id"].nunique(), "· atletas:", len(x))
+ok = n[n["n"].ge(3) & n["share_c"].ge(.4) & n["share_t"].ge(.4)]
+print("mesmo clube pelos atletas (3+, 40% dos dois lados):", len(ok), "· reconhecidos pelo nome:", int(ok["like"].sum()), "· NÃO reconhecidos pelo nome:", int((~ok["like"]).sum()), "com", int(ok.loc[~ok["like"], "n"].sum()), "atletas")
+miss = ok[~ok["like"]].sort_values("n", ascending=False)
+print("\n".join(f"{a} = {b} ({k}; {c:.0%} dos inscritos, {t:.0%} dos que jogam lá)" for a, b, k, c, t in zip(miss["cad"], miss["jogo"], miss["n"], miss["share_c"], miss["share_t"])))
+far = n[n["n"].ge(3) & ~n["like"] & ~n.index.isin(ok.index)].sort_values("n", ascending=False).head(25)
+print("\nfora do limite (não juntar):"); print("\n".join(f"{a} / {b} ({k}; {c:.0%}, {t:.0%})" for a, b, k, c, t in zip(far["cad"], far["jogo"], far["n"], far["share_c"], far["share_t"])))
+u, out = got["u"], got["out"]
+obs = E._boolean_mask(u["clube_observado"]); hasid = u["clube_id"].map(E._safe_str).ne("")
+print("\natletas com clube observado e código no cadastro:", int((obs & hasid).sum()), "· sem liga do clube:", int((obs & hasid & out["clube_liga"].map(E._safe_str).eq("")).sum()), "· sem país:", int((obs & hasid & out["clube_pais"].map(E._safe_str).eq("")).sum()), "· sem valor do elenco:", int((obs & hasid & pd.to_numeric(out["clube_valor_total_eur"], errors="coerce").isna()).sum()))
+off = {(E._safe_str(a), team_core(b)) for a, b in zip(miss["id"], miss["jogo"])}
+bad = pd.Series([(E._safe_str(a), team_core(E._safe_str(b))) in off if E._safe_str(b) else False for a, b in zip(u["clube_id"], u["clube"])], index=u.index)
+print("desses, no MESMO clube com outro nome:", int((obs & bad).sum()), "· sem liga:", int((obs & bad & out["clube_liga"].map(E._safe_str).eq("")).sum()))
+print("ligas dos clubes não reconhecidos:", dict(Counter(got["clubs"].assign(i=got["clubs"]["transfermarkt_id"].map(E._safe_str)).query("i in @miss.id")["liga"]).most_common(20)) if "liga" in got["clubs"] else list(got["clubs"].columns))
 '''
 
 
