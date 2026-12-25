@@ -95,6 +95,18 @@ def test_um_candidato_vetado_nao_atrapalha_o_certo(tmp_path, registry):
     assert "wilson teles" in got.index and not {"betinho", "norberto betuncal"} <= set(got.index)
 
 
+def test_o_atleta_nao_e_comparado_com_ele_mesmo_quando_o_clube_tem_duas_grafias(tmp_path, registry):
+    """Na base real (51793400332), 16 dos 25 vetos eram do nome consigo mesmo: "Caue Santos" no Bragantino e no Red Bull Bragantino está, claro, na
+    própria relação. Aqui a ESPN escreve o clube de outro jeito num jogo só, e as duas grafias do clube não se unem."""
+    fot, esp = "Nahuel Bustos", "Nahuel Lautaro Bustos"
+    ms = []
+    for i, d in enumerate(DAYS):
+        ms.append(match(1 + 2 * i, "fotmob", *FM, day=d, rating=7.1, hx=[fot, *REST]))
+        ms.append(match(2 + 2 * i, "espn", "AZ" if i else "AZ Alkmaar", "PSV", day=d, season="2026", rich=True, hx=[esp, *REST]))
+    got = rankings(store(tmp_path, ms))
+    assert len({E.player_core(fot), E.player_core(esp)} & set(got.index)) == 1
+
+
 def test_o_mesmo_id_da_fotmob_continua_junto(tmp_path, registry):
     ms = [match(i + 1, "fotmob", *FM, day=d, rating=7.0, hx=["Alemao" if i < 2 else "Alexandre Zurawski", *REST]) for i, d in enumerate(DAYS[:4])]
     got = rankings(store(tmp_path, ms, ids={"Alemao": 5, "Alexandre Zurawski": 5}))

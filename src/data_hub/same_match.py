@@ -278,6 +278,8 @@ class Lists:
     def two(self, a: int, b: int, matches: Set[int]) -> bool:
         """Os núcleos `a` e `b` estão na mesma relação de uma destas partidas, ou no mesmo elenco do clube que as jogou? O elenco da ESPN repete
         atleta com dois ids: nele só nascimentos diferentes provam."""
+        if a == b:                                                                     # o mesmo nome em duas grafias do clube
+            return False
         mine = [i for i in self.sheets.get(a, set()) | self.sheets.get(b, set()) if self.match[i] in matches]
         if any(i in self.sheets.get(a, set()) and i in self.sheets.get(b, set()) for i in mine):
             return True
