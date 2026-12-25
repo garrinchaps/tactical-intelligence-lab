@@ -56,6 +56,21 @@ def comp_key(name: Any) -> str:
     return ALIASES.get(k, k)
 
 
+_CHAMPIONSHIP = {k: c for c, ks in {"en": ("", "english", "efl", "england", "inglaterra"), "us": ("usl",), None: ("scottish", "scotland", "escocia")}.items() for k in ks}
+
+
+def is_championship(name: Any) -> bool:
+    """Rodada 34 — a "Championship" é uma LIGA (segunda divisão da Inglaterra, da Escócia ou a USL). O nome contém "champions", e as listas de palavras de copa
+    a tomavam pela Champions League. "European Championship" e outras de seleção não entram aqui."""
+    k = comp_key(name)
+    return k.endswith("championship") and k[:-len("championship")].strip() in _CHAMPIONSHIP
+
+
+def championship_country(name: Any):
+    """Código do país dela ("en", "us"); a Escócia não tem código na tabela de países: lacuna."""
+    return _CHAMPIONSHIP.get(comp_key(name)[:-len("championship")].strip()) if is_championship(name) else None
+
+
 def season_key(season: Any) -> str:
     """'2026/2027', '2026-27', '2026/27' → '2026/27'; um ano só fica como está."""
     s = str(season or "").strip()

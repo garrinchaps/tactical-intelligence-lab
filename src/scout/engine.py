@@ -3815,7 +3815,9 @@ _CUP_RE = re.compile(r"copa|cup|champions|libertadores|sudamericana|sul.?america
 
 def is_cup_competition(name: Any) -> bool:
     """Copa, torneio internacional, amistoso ou base — nunca é a LIGA do clube."""
-    return bool(_CUP_RE.search(str(name or "")))
+    from src.data_hub.comp_names import is_championship
+
+    return bool(_CUP_RE.search(str(name or ""))) and not is_championship(name)
 
 
 _STATE_RE = re.compile(r"\b(mineiro|paulista|paulist[aã]o|carioca|ga[uú]cho|gauch[aã]o|baiano|pernambucano|cearense|"

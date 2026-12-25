@@ -22,6 +22,8 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 import pandas as pd
 
+from src.data_hub.comp_names import is_championship
+
 # (coluna f_/c_, maior é melhor?, ícone, nome, como dizer quando é FORTE, como dizer quando é FRACO)
 METRICS = [
     ("f_xg", True, "🎯", "Criação de chances", "cria muito perigo (xG alto)", "cria pouco perigo (xG baixo)"),
@@ -417,6 +419,7 @@ def main_competition(db, names: Sequence[str], days: int = 400) -> str:
         return ""
     cups = c["comp"].astype(str).str.lower().str.contains("copa|cup|pokal|coupe|coppa|taça|libertadores|champions|europa|"
                                                              "sudamericana|super|amistos|friendl")
+    cups &= ~c["comp"].map(is_championship)                        # rodada 34: "Championship" contém "champions"
     league = c[~cups]
     return str((league if not league.empty else c).iloc[0]["comp"])
 
