@@ -88,6 +88,8 @@ def _group_card(g: Dict[str, Any]) -> None:
         body += '<div style="color:#94A3B8;font-size:.82rem">improvisos: ' + ", ".join(
             html.escape(str(i["nome"])) for i in g["improvisados"]) + "</div>"
     why = "".join(f"<li>{html.escape(w)}</li>" for w in g["porques"][:4])
+    for a in (g.get("horizonte") or {}).get("alertas") or []:   # rodada 34: planejamento de 3 temporadas
+        why += f'<li style="color:#A78BFA">⏳ {html.escape(a["texto"])}</li>'
     for e in g.get("excesso") or []:                       # rodada 34: redundância na posição
         why += f'<li style="color:#F59E0B">♻️ {html.escape(str(e["nome"]))}: {html.escape(e["motivo"])}</li>'
     st.markdown(

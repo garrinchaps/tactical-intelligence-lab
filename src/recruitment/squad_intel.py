@@ -201,6 +201,7 @@ def xray(roster: pd.DataFrame, universe: Optional[pd.DataFrame] = None, all_note
                                    "qualidade": _n(row.get("qualidade")), "papel_no_elenco": "improvisado"})
         grp = classify(key, label, players, improvised, ref_q, key_dims, n_starters=st_map.get(key, 1))
         grp["excesso"] = surplus(players, st_map.get(key, 1))
+        grp["horizonte"] = succession(players, st_map.get(key, 1), ref_q)
         groups.append(grp)
     order = {"A": 0, "B": 1, "C": 2, "D": 3}
     groups.sort(key=lambda x: (order[x["situacao"]], -(x["urgencia"] or 0)))
@@ -405,4 +406,37 @@ def surplus(players: List[Dict[str, Any]], n_starters: int = 1) -> List[Dict[str
                     "motivo": f"{len(staying)} opções para {n_starters} vaga(s); {age:.0f} anos e {mins:.0f} min no "
                               "último ano — pode ser liberado ou emprestado"})
     return out
+
+
+DECLINE_AGE = 33             # regra declarada (editorial): a partir daqui o titular de linha é tratado como fim de ciclo
+SUCCESSOR_GAP = 4            # sucessor = fica, tem nota e está a até 4 pontos do titular (ou é jovem de potencial)
+
+
+def succession(players: List[Dict[str, Any]], n_starters: int = 1, ref_q: Optional[float] = None,
+               years: int = 3) -> Dict[str, Any]:
+    """Rodada 34 — planejamento de 3 temporadas por IDADE (regra declarada, não previsão): em que temporada cada
+    titular chega aos 33 e se há sucessor no elenco. Idade desconhecida = não entra."""
+    staying = [p for p in players if p.get("fica")]
+    starters = staying[:n_starters]
+    bench = staying[n_starters:]
+    alerts = []
+    for s in starters:
+        age, q = s.get("idade"), s.get("qualidade")
+        if age is None:
+            continue
+        when = max(0, int(DECLINE_AGE - age + 0.999))
+        if when > years:
+            continue
+        succ = [b for b in bench if b.get("idade") is not None and b["idade"] + when < DECLINE_AGE - 3
+                and ((q is not None and b.get("qualidade") is not None and b["qualidade"] >= q - SUCCESSOR_GAP)
+                     or (b.get("jovem") and b.get("potencial") is not None and q is not None
+                         and b["potencial"] >= q))]
+        alerts.append({"titular": s.get("nome"), "idade": age, "em_temporadas": when,
+                       "sucessor": succ[0].get("nome") if succ else None,
+                       "texto": (f"{s.get('nome')} ({age:.0f}) chega aos {DECLINE_AGE} "
+                                 + ("já nesta temporada" if when == 0 else f"em {when} temporada(s)")
+                                 + (f" — sucessor no elenco: {succ[0].get('nome')}" if succ else
+                                    " — sem sucessor no elenco: planejar a reposição"))})
+    return {"regra": f"titular de {DECLINE_AGE}+ = fim de ciclo; sucessor = até {SUCCESSOR_GAP} pontos abaixo dele ou "
+                     "jovem com potencial ≥ a nota dele", "alertas": alerts}
 
