@@ -252,6 +252,33 @@ def _group_mode(df: pd.DataFrame, keys: List[str], col: str) -> pd.Series:
     return pd.Series(cnt[col].to_numpy(), index=idx)
 
 
+RARE = ("err",)                  # a fonte só escreve quando acontece: numa partida inteira sem nenhum, ausente é zero
+DEFENSIVE = ["tkl", "int", "rec"]
+MIN_COVERED = .5                 # taxa (por 90, %) só quando medida em metade dos minutos do jogador; o total fica com a cobertura
+ESSENTIAL = {"GK": "prevented_p90"}     # goleiro sem gols evitados: defesas e passe dizem mais do time do que dele
+
+
+def coverage(g: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 34 — em quais atuações a fonte MEDE cada métrica (nelas, ausente = zero: a FotMob omite o zero).
+
+    A unidade é a PARTIDA, com goleiro e linha separados: se a fonte escreveu a métrica para alguém daquele grupo no jogo, ela
+    foi medida ali. Antes valia para a fonte inteira ("aparece em 20% das linhas"): os jogos da ESPN só com a súmula contavam
+    como 0 passes e 0 desarmes, e o que só goleiro ou só algumas ligas têm (defesas, gols evitados, passes que quebram linhas)
+    nunca entrava. Métrica rara (`RARE`): zero onde há ficha detalhada e a fonte registra aquele evento na competição."""
+    has = g[list(METRICS)].notna().to_numpy()
+    at = {m: j for j, m in enumerate(METRICS)}
+    match = pd.factorize(g["match_id"])[0]
+    keeper = has[:, at["saves"]] | g["role"].eq("GK").to_numpy()
+    seen = lambda col, groups: (np.bincount(groups, weights=has[:, col]) > 0)[groups]
+    side = match * 2 + keeper
+    out = np.column_stack([seen(j, side) for j in range(has.shape[1])])
+    src = g["src"].astype(str) if "src" in g else pd.Series("", index=g.index)
+    place = pd.factorize(src + "|" + g["comp"].astype(str))[0]
+    for m in RARE:
+        out[:, at[m]] = seen(at["pass"], match) & seen(at[m], place)
+    return pd.DataFrame(out & has.any(axis=1)[:, None], index=g.index, columns=list(METRICS))
+
+
 def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     if g.empty:
         return pd.DataFrame()
@@ -267,8 +294,9 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     g["share_att_g"] = np.where(team_att > 0, g["att"] / team_att, np.nan)
     g["team_rating"] = g.groupby(["match_id", "team_name"])["rating"].transform("mean")
     # ações defensivas ajustadas pela posse: quem defende pouco porque o time tem a bola não é punido
+    cov = coverage(g)
     poss_opp = (100 - g["team_poss"]).clip(lower=20)
-    defs = g[["tkl", "int", "rec"]].sum(axis=1, min_count=1)
+    defs = g[DEFENSIVE].fillna(0).sum(axis=1).where(cov[DEFENSIVE].all(axis=1))        # as três medidas, ou o jogo não conta
     g["def_raw"] = defs
     g["def_adj_g"] = np.where(g["team_poss"].notna(), defs * 50 / poss_opp, defs)
     key = ["core", "comp", "season", "team_name"]
@@ -299,42 +327,34 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     out["team_games"] = pd.Series(out.set_index(["comp", "season", "team_name"]).index.map(tg), index=out.index
                                   ).fillna(out["games"]).astype(int)
     out["min_share"] = (out["minutes"] / (out["team_games"] * 90).clip(lower=1)).clip(upper=1).round(3)
-    # números: a fonte publica a métrica para o jogador? então ausente no jogo = 0 (a FotMob omite zero)
-    has_any = g[list(METRICS)].notna().any(axis=1)
-    # rodada 27p: o denominador é POR MÉTRICA — só os minutos dos jogos cuja FONTE publica aquela métrica (a FotMob
-    # omite o zero, então ausente num jogo dela = 0; já um jogo da ESPN, que não mede desarmes, não entra na conta
-    # dos desarmes). Antes um único denominador misturava coberturas e derrubava o por 90 de quem tinha jogos ESPN.
-    src = g["src"] if "src" in g else pd.Series("", index=g.index)
-    pub = g[list(METRICS)].notna().groupby(src).mean() >= .2
+    # rodada 27p: o denominador é POR MÉTRICA — só os minutos dos jogos em que ela foi medida. Rodada 34: medida NA PARTIDA
+    # (`coverage`), não "pela fonte": ausente num jogo medido é zero; jogo sem a métrica não entra na conta.
     # Agrega as colunas derivadas em bloco: evita fragmentar g e out com dezenas de insercoes.
-    cov_columns = {
-        m: g["minutes"].where(src.map(pub[m]).fillna(False).astype(bool) & has_any, 0)
-        for m in METRICS
-    }
-    cov_frame = pd.DataFrame(cov_columns, index=g.index)
+    cov_frame = cov.mul(g["minutes"], axis=0)
     cov_sums = cov_frame.groupby([g[c] for c in key], sort=False).sum()
     cov_by = {m: cov_sums[m].to_numpy() for m in METRICS}
+    # rodada 34: um jogo medido em vinte não vira taxa da temporada — `_tot` e `_min_cob` dizem o que foi visto, a taxa é lacuna
+    enough = {m: (c > 0) & (c >= MIN_COVERED * out["minutes"].to_numpy()) for m, c in cov_by.items()}
 
     metric_columns = {}
     for m in METRICS:
-        published = G[m].count().values > 0
         tot = G[m].sum(min_count=1).fillna(0).values
         cov_m = cov_by[m]
-        metric_columns[f"{m}_tot"] = np.where(published, tot, np.nan)
-        metric_columns[f"{m}_p90"] = np.where(published & (cov_m > 0), tot * 90 / np.clip(cov_m, 1, None), np.nan)
+        metric_columns[f"{m}_tot"] = np.where(cov_m > 0, tot, np.nan)
+        metric_columns[f"{m}_p90"] = np.where(enough[m], tot * 90 / np.clip(cov_m, 1, None), np.nan)
         metric_columns[f"{m}_min_cob"] = cov_m
     out = pd.concat([out, pd.DataFrame(metric_columns, index=out.index)], axis=1)
     def ratio(a, b, minimum=5):
         ta, tb = out[f"{a}_tot"], out[f"{b}_tot"]
-        return (100 * ta / tb).where(tb >= minimum)
+        return (100 * ta / tb).where((tb >= minimum) & enough[b])
     out["pass_pct"], out["drb_pct"], out["aer_pct"] = ratio("pass", "pass_t"), ratio("drb", "drb_t"), ratio("aer", "aer_t")
     dsum = out["duel_w_tot"] + out["duel_l_tot"]
-    out["duel_pct"] = (100 * out["duel_w_tot"] / dsum).where(dsum >= 10)
+    out["duel_pct"] = (100 * out["duel_w_tot"] / dsum).where((dsum >= 10) & enough["duel_w"] & enough["duel_l"])
     dmin = g["minutes"].where(g["def_adj_g"].notna(), 0)
     g["_dw"] = g["def_adj_g"].fillna(0)
-    out["def_adj"] = (G["_dw"].sum().values * 90 / np.clip(g.assign(_dm=dmin).groupby(key, sort=False)["_dm"].sum().values,
-                                                          1, None))
-    out.loc[g.assign(_dm=dmin).groupby(key, sort=False)["_dm"].sum().values <= 0, "def_adj"] = np.nan
+    out["def_min_cob"] = g.assign(_dm=dmin).groupby(key, sort=False)["_dm"].sum().values
+    out["def_adj"] = (G["_dw"].sum().values * 90 / out["def_min_cob"].clip(lower=1)).where(
+        (out["def_min_cob"] > 0) & (out["def_min_cob"] >= MIN_COVERED * out["minutes"]))
     out["share_att"] = G["share_att_g"].mean().values
     rated = g[(g["minutes"] >= 20) & g["rating"].notna()]
     R = rated.groupby(key)
@@ -410,6 +430,7 @@ def evaluate(players: pd.DataFrame, ages: Optional[Dict[str, float]] = None,
     perf = pd.Series(0.0, index=d.index)
     wsum = pd.Series(0.0, index=d.index)
     nused = pd.Series(0, index=d.index)
+    essential = pd.Series(True, index=d.index)
     for fam, weights in WEIGHTS.items():
         idx = d.index[d["family"] == fam]
         if not len(idx):
@@ -421,10 +442,12 @@ def evaluate(players: pd.DataFrame, ages: Optional[Dict[str, float]] = None,
             higher = METRICS.get(base, (None, None, True))[2] if base in METRICS else True
             p = _pct_within(d.loc[idx], col, by, higher)
             ok = p.notna()
+            if ESSENTIAL.get(fam) == col:
+                essential.loc[p.index[~ok]] = False
             perf.loc[p.index[ok]] += p[ok] * w
             wsum.loc[p.index[ok]] += w
             nused.loc[p.index[ok]] += 1
-    raw = (perf / wsum).where(nused >= 3)
+    raw = (perf / wsum).where((nused >= 3) & essential)
     m = d["minutes"].fillna(0)
     d["metricas_usadas"] = nused
     d["desempenho_bruto"] = raw.round(1)
