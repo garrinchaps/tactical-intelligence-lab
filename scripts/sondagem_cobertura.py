@@ -166,13 +166,35 @@ def barred_md(db, a: pd.DataFrame) -> str:
     from src.data_lake.ids import player_core
     from src.scout import evaluation as EV
 
-    raw = a.assign(core=a["written"])
+    class Log(SM.Lists):
+        """As mesmas listas, anotando cada "são dois" e qual delas respondeu."""
+        said: dict = {}
+
+        def read(self, matches, codes):
+            self.names = {v: k for k, v in codes.items()}
+            return super().read(matches, codes)
+
+        def two(self, x, y, matches):
+            yes = super().two(x, y, matches)
+            if yes:
+                sheet = [i for i in self.sheets.get(x, set()) & self.sheets.get(y, set()) if self.match[i] in matches]
+                same = [k for k in self.squads.get(x, {}).keys() & self.squads.get(y, {}).keys()]
+                why = f"relação da partida {self.match[sheet[0]]} ({self.club[sheet[0]]})" if sheet else f"elenco {same}"
+                for i, j in ((x, y), (y, x)):
+                    self.said.setdefault(self.names[i], {})[self.names[j]] = why
+            return yes
+
+    raw, log = a.assign(core=a["written"]), Log(db)
+    log.said = {}
+    now = SM.athlete_names(raw, EV.registry_cores(), log)
     free = SM.athlete_names(raw, EV.registry_cores())
+    odd = int(now.ne(a["core"]).sum())
     x = a.assign(livre=free)[free.ne(a["core"])]
     x = x[x["written"].ne(x["livre"])]
-    pairs = x.groupby(["written", "livre"]).agg(n=("match_id", "size"), t=("team_name", lambda t: t.mode().iat[0])).reset_index()
+    pairs = x.groupby(["written", "livre"]).agg(n=("match_id", "size"), t=("team_name", lambda t: t.mode().iat[0]),
+                                                fica=("core", lambda t: " / ".join(sorted(set(t))))).reset_index()
     pairs = pairs.sort_values(["n", "written"], ascending=[False, True])
-    L = ["", f"Pares que as listas separaram: {len(pairs)}, em {int(pairs['n'].sum())} atuações.", ""]
+    L = ["", f"Pares que as listas separaram: {len(pairs)}, em {int(pairs['n'].sum())} atuações. Repetindo a conta aqui, {odd} atuações saem com outro nome.", ""]
     with db.connect() as conn:
         have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE name IN ('fotmob_rosters', 'espn_rosters')")}
         rosters = {t: pd.read_sql_query(f"SELECT team, name, birth FROM {t}", conn) for t in have}
@@ -193,6 +215,9 @@ def barred_md(db, a: pd.DataFrame) -> str:
                 "desconhecidos" if es[["birth_x", "birth_y"]].isna().any(axis=None) else "iguais" if es["birth_x"].eq(es["birth_y"]).all() else "diferentes")
             L.append(f"- {r.written} × {r.livre} ({r.t}, {r.n}): relações com os dois: {len(m)} (camisas diferentes {len(shirt) - same}, iguais {same}; um titular e "
                      f"outro no banco {int(m['st_x'].ne(m['st_y']).sum())}); elenco da FotMob: {'sim' if fm is not None and len(fm) else 'não'}; elenco da ESPN: {es_txt}")
+            direct = log.said.get(r.written, {}).get(r.livre)
+            L.append(f"  - ficou como: {r.fica}; o veto disse: " + (direct or "nada sobre este par; sobre os dois nomes: " + "; ".join(
+                f"{n} × {k}: {v}" for n in (r.written, r.livre) for k, v in list(log.said.get(n, {}).items())[:4])))
     return "\n".join(L)
 
 
