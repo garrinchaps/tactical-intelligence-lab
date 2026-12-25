@@ -28,11 +28,14 @@ def test_titular_vem_so_de_antes_da_data(tmp_path):
     """O titular é procurado no ESTADO do trimestre (só jogos < início do trimestre): jogos de depois não mudam nada."""
     st = pd.DataFrame({"core": ["a", "b", "c"], "family": ["ST", "ST", "CB"], "ultimo_time": ["Clube X"] * 3,
                        "minutos": [2000, 600, 3000], "modelo": [70.0, 80.0, 90.0]})
+    cm = st.rename(columns={"ultimo_time": "team_name", "minutos": "minutos_clube"})[
+        ["core", "team_name", "family", "minutos_clube"]]
+    cache = {"2024-07-01": st, ("clube", "2024-07-01"): cm}
     memo = {}
-    t = B._starter_before({"2024-07-01": st}, "2024-07-01", "Clube X", "ST", "novo", memo)
+    t = B._starter_before(cache, "2024-07-01", "Clube X", "ST", "novo", memo)
     assert t == {"modelo": 70.0, "minutos": 2000.0}       # quem MAIS jogou na função, não o de nota maior
-    assert B._starter_before({"2024-07-01": st}, "2024-07-01", "Clube X", "GK", "novo", memo) == {}
-    assert B._starter_before({"2024-07-01": st}, "2024-07-01", "Clube X", "ST", "a", memo)["modelo"] == 80.0
+    assert B._starter_before(cache, "2024-07-01", "Clube X", "GK", "novo", memo) == {}
+    assert B._starter_before(cache, "2024-07-01", "Clube X", "ST", "a", memo)["modelo"] == 80.0
     assert B._starter_before({}, "2024-07-01", "Clube X", "ST", "x", {}) == {}
 
 

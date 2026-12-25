@@ -179,6 +179,22 @@ def state_at(games: pd.DataFrame, matches: pd.DataFrame, cutoff: str, lookback: 
     return out.reset_index()[STATE_COLS]
 
 
+def club_minutes_at(games: pd.DataFrame, cutoff: str, lookback: int = LOOKBACK_DAYS) -> pd.DataFrame:
+    """Minutos de cada jogador POR CLUBE e POR FUNÇÃO na janela [cutoff − lookback, cutoff) — só jogos com data < cutoff.
+    Revisão do PR #52 (P1-1): o titular do clube novo tem de ser escolhido pelos minutos NAQUELE clube e naquela função,
+    nunca pelo total da janela (que somava os minutos do clube anterior)."""
+    from src.scout.evaluation import FAMILY_OF
+
+    cols = ["core", "team_name", "family", "minutos_clube"]
+    w = _window(games, _shift(cutoff, -lookback), cutoff)
+    if w is None or w.empty:
+        return pd.DataFrame(columns=cols)
+    fam = w["role"].map(FAMILY_OF).fillna("") if "role" in w else pd.Series("", index=w.index)
+    out = (w.assign(family=fam).groupby(["core", "team_name", "family"], as_index=False)["minutes"].sum()
+           .rename(columns={"minutes": "minutos_clube"}))
+    return out[cols]
+
+
 def outcome_after(games: pd.DataFrame, matches: pd.DataFrame, cutoff: str, horizon: int = HORIZON_DAYS) -> pd.DataFrame:
     """Desempenho em [cutoff, cutoff + horizonte): minutos, nota média e produção na função (percentil bruto)."""
     end = _shift(cutoff, horizon)
@@ -603,6 +619,8 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
         q = _quarter_start(t)
         if q not in state_cache:
             state_cache[q] = state_at(games, matches, q, cfg["janela"])
+        if ("clube", q) not in state_cache:
+            state_cache[("clube", q)] = club_minutes_at(games, q, cfg["janela"])
         st = state_cache[q].set_index("core")
         if tr.core not in st.index:
             excl["sem_estado_antes"] += 1
@@ -672,35 +690,48 @@ def transfers_backtest(games: pd.DataFrame, matches: pd.DataFrame, cfg: Dict[str
 STARTER_MIN = 450            # "titular" do clube novo na função = quem mais jogou nela antes, com pelo menos isto
 
 
-def _starter_before(state_cache: Dict[str, pd.DataFrame], q: str, club: str, family: Any, exclude: str,
+def _starter_before(state_cache: Dict[Any, pd.DataFrame], q: str, club: str, family: Any, exclude: str,
                     memo: Dict[Any, Any]) -> Dict[str, Any]:
-    """Titular do clube NOVO na mesma função ANTES da transferência (estado do trimestre, só jogos < q): quem mais jogou
-    pelo clube na função, com ≥ STARTER_MIN min. Devolve {} quando não há ninguém medido (clube/função sem cobertura)."""
+    """Titular do clube NOVO na mesma função ANTES da transferência: quem mais jogou PELO CLUBE NA FUNÇÃO na janela
+    (`club_minutes_at`, só jogos < q), com ≥ STARTER_MIN min, e cujo último clube antes do corte é esse (quem já tinha
+    saído não é o titular). Devolve {} quando não há ninguém medido (clube/função sem cobertura).
+    A nota comparada é a do estado do jogador na janela (`modelo`, uma por jogador, na função em que ele mais jogou).
+    Revisão do PR #52 (P1-1): antes ordenava pelos minutos TOTAIS da janela, somando outros clubes."""
     st = state_cache.get(q)
-    if st is None or st.empty or not isinstance(family, str):
+    cm = state_cache.get(("clube", q))
+    if st is None or st.empty or cm is None or cm.empty or not isinstance(family, str):
         return {}
     key = ("idx", q)
-    if key not in memo:                                   # por trimestre: núcleo do clube → linhas
+    if key not in memo:                                   # por corte: núcleo do clube → linhas da tabela por clube
         from src.data_lake.ids import team_core
 
-        tc = st["ultimo_time"].astype(str).map(team_core)
-        memo[key] = (tc, {c: list(ix) for c, ix in tc.groupby(tc).groups.items()})
-    tc, groups = memo[key]
+        tc = cm["team_name"].astype(str).map(team_core)
+        last = st.set_index("core")["ultimo_time"].astype(str).map(team_core)
+        memo[key] = ({c: list(ix) for c, ix in tc.groupby(tc).groups.items()}, last)
+    groups, last = memo[key]
     mk = ("clube", q, str(club))
     if mk not in memo:
         from src.data_lake.ids import team_core
         from src.scout.engine import _club_like
 
         cc = team_core(str(club or ""))
-        memo[mk] = [i for c, ix in groups.items() if c == cc or _club_like(c, cc) for i in ix]
-    rows = st.loc[memo[mk]] if memo[mk] else st.iloc[0:0]
+        memo[mk] = ([i for c, ix in groups.items() if c == cc or _club_like(c, cc) for i in ix], cc)
+    ix, cc = memo[mk]
+    rows = cm.loc[ix] if ix else cm.iloc[0:0]
     rows = rows[(rows["family"] == family) & (rows["core"] != exclude)]
-    rows = rows[pd.to_numeric(rows["minutos"], errors="coerce") >= STARTER_MIN]
+    rows = rows.groupby("core", as_index=False)["minutos_clube"].sum()      # grafias do mesmo clube somam
+    rows = rows[pd.to_numeric(rows["minutos_clube"], errors="coerce") >= STARTER_MIN]
     if rows.empty:
         return {}
-    top = rows.sort_values("minutos", ascending=False).iloc[0]
-    m = pd.to_numeric(pd.Series([top["modelo"]]), errors="coerce").iloc[0]
-    return {"modelo": None if pd.isna(m) else float(m), "minutos": float(top["minutos"])}
+    from src.scout.engine import _club_like
+
+    still = rows["core"].map(lambda c: c in last.index and (last[c] == cc or bool(_club_like(last[c], cc))))
+    rows = rows[still.astype(bool)]
+    if rows.empty:
+        return {}
+    top = rows.sort_values(["minutos_clube", "core"], ascending=[False, True]).iloc[0]
+    m = pd.to_numeric(pd.Series([st.set_index("core").loc[top["core"], "modelo"]]), errors="coerce").iloc[0]
+    return {"modelo": None if pd.isna(m) else float(m), "minutos": float(top["minutos_clube"])}
 
 
 def starter_rule(D: pd.DataFrame, n_boot: int = N_BOOT, seed: int = SEED, min_n: int = MIN_N,
