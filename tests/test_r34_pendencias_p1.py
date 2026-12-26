@@ -129,3 +129,13 @@ def test_nota_media_na_linha_do_jogador_sai_com_duas_casas():
 
     line = player_fm.key_line({"rating_media": 6.523868862893813, "rating_12m": 6.523868862893813, "minutos_12m": 2131.0, "valor_mercado_eur": 5e5})
     assert "6.52" in line.replace(",", ".") and "6.5238" not in line
+
+
+def test_o_medidor_dos_motores_le_o_mesmo_porte_do_clube_que_o_app():
+    """A bateria dizia "0% conhecido" porque olhava a coluna do cadastro, que vem vazia."""
+    from src.scout.engine import with_club_size
+    from src.validation import engine_compare as C
+
+    u = with_club_size(pd.DataFrame({"clube": ["Porte FC"] * 11, "valor_mercado_eur": [1e6] * 11, "clube_valor_total_eur": np.nan}))
+    col = next(c for c, label in C.VARIABLES if label == "valor do elenco de origem")
+    assert u[col].notna().all()

@@ -52,7 +52,7 @@ STAGES: Dict[str, Tuple[str, str]] = {                      # etapa → (causa, 
 VARIABLES = (("idade", "idade"), ("qualidade", "qualidade"), ("potencial", "potencial"),
              ("valor_mercado_eur", "valor de mercado"), ("minutos_12m", "minutos no ano"), ("rating_12m", "nota no ano"),
              ("fim_contrato", "fim de contrato"), ("nacionalidade", "nacionalidade"),
-             ("clube_valor_total_eur", "valor do elenco de origem"))
+             ("clube_valor_soma_eur", "valor do elenco de origem"))
 MIN_MINUTES, MIN_QUALITY, MIN_AFFINITY, MAX_SIZE = 450.0, float(TOP3_DEFAULTS["q"]), 45.0, 1.5
 YOUNGEST, OLDEST = (float(x) for x in TOP3_DEFAULTS["age"])
 COHORTS = {"até 23 anos (A, B, C e D)": (YOUNGEST, 24.0, "ABCD"), "18 a 30 anos (A, B e C)": (YOUNGEST, OLDEST, "ABC")}
@@ -330,7 +330,7 @@ def arena(u: pd.DataFrame, cell: Cell, lo: float, hi: float) -> Tuple[pd.DataFra
     nm = cell.comprador.get("nat_market") or {}
     nat = d["nacionalidade"].map(lambda n: (nm.get(E._first_nat(n)) or (50, ""))[0]).astype(float) \
         if "nacionalidade" in d else pd.Series(50.0, index=d.index)
-    size, mine = num(d, "clube_valor_total_eur"), cell.comprador.get("valor_elenco_eur")
+    size, mine = num(d, "clube_valor_total_eur").combine_first(num(d, "clube_valor_soma_eur")), cell.comprador.get("valor_elenco_eur")
     step("nacionalidade e porte aceitos",
          nat.ge(MIN_AFFINITY) & (size.isna() | (True if not mine else size.le(MAX_SIZE * float(mine)))))
     step("mercado possível (rival, fluxo, patamar, contrato, preço estimado)",
