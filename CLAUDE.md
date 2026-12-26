@@ -1871,7 +1871,7 @@ Rodada 31 (24/12/2026, 1.540 testes verdes, prova fixa 232/232) — "por que nã
 - Base real: Vitinho 78 × William 74 sem característica acima dos atuais → não passa (situação C); Dodô passa como sem
   custo; Coronel 70/Palacios 73 abaixo do 2º titular (76); Kaiki cabe em 153 clubes. Detalhe em TIL_SQUAD_INTELLIGENCE §9.
 
-Rodada 34 (24–25/12/2026, 2.330 testes verdes, prova fixa 232/232; ramo `claude/r34-excelencia`, PR #52 em rascunho,
+Rodada 34 (24–26/12/2026, 2.371 testes verdes, prova fixa 232/232; ramo `claude/r34-excelencia`, PR #52 em rascunho,
 SEM merge; relatório docs/RODADA_34_RELATORIO.md e, com os números que valem, docs/RODADA_34_TERCEIRA_CONFERENCIA.md;
 código testado em 72be1ac; 2ª revisão do ChatGPT PENDENTE — não dizer que o G10 está aprovado):
 - ✅ "Equipe de agentes" virou "etapas de conferência" (regras fixas em sequência, não IAs): contrato e tempo por etapa
@@ -1904,7 +1904,12 @@ código testado em 72be1ac; 2ª revisão do ChatGPT PENDENTE — não dizer que 
 - ✅ xG do clube: partidas de mesmo dia, rival, mando e placar em competições diferentes ficam separadas; "possível
   excedente"/"alerta de planejamento" no lugar de certezas sobre o elenco.
 - ✅ Missão forense (docs/RODADA_34_AUDITORIA_FORENSE.md): a regressão 27→568 repetidas / 89→659 notas perdidas vinha do `91a42d9` + regra antiga de `identity_sanity`; no código final 24 / 82, e a fotografia nova é recusada se a
-  identidade criar linhas demais. Pendente do dono: **os pesos da nota trocam sozinhos** entre montagens (reputação 60% → 40%, TIL-34-P1-07); abertas P1-01 a P1-07.
+  identidade criar linhas demais. Os pesos trocavam sozinhos (P1-07): resolvido na missão final.
+- ✅ **Missão final (26/12/2026; docs/MISSAO_FINAL_ENTREGA.md):** pesos da nota FIXOS por decisão do dono — 60% mercado, 10% desempenho, 20% notas dos
+  jogos, 10% nível — em `src/scout/note_method.py` (`VERSION`; mudar exige versão nova, motivo em `HISTORY` e teste). A calibragem só audita, NUNCA troca.
+  Falta de dado sai da conta (peso real por atleta em `ovr_peso_*`); painel "A nota por dentro" separa nota, campo e mercado. Fase boa não passa da
+  referência do dono. Porte do clube = `clube_valor_soma_eur` (fora da nota). Sugestões mostradas ficam em data/learning/scout_sugestoes.jsonl
+  (`suggestion_log`). `backup_local --conferir/--restaurar`. Fotografia v34 (`scout_v34`). Aberta só a P1-01 (piso de quem não tem valor) — decisão do dono.
 - Conferido (`sondagem=34`): Ferran Torres no PSG e Álex Jiménez na Fiorentina são transferências na base (ESPN/FotMob),
   não erro.
 

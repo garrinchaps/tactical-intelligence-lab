@@ -1,5 +1,9 @@
 # Rodada 34 — auditoria forense e recuperação de confiabilidade
 
+> **Atualização de 26/12/2026 (missão final).** P1-02, P1-03, P1-04, P1-06 e P1-07 foram resolvidas; a P1-05 virou aviso na tela. Só a **P1-01** espera decisão
+> sua. Os pesos agora são fixos (60/10/20/10). A situação atual, com as medições novas, está em [`MISSAO_FINAL_ENTREGA.md`](MISSAO_FINAL_ENTREGA.md). O texto abaixo
+> fica como estava no dia 25.
+
 25/12/2026. Resposta à missão "auditoria forense, recuperação de confiabilidade e evolução do Tactical Intelligence Lab". A ordem das seções é a que a missão pediu (A a I); o mapa técnico está na seção 2 do
 fim, e a conferência dos critérios de aceite na seção J.
 
