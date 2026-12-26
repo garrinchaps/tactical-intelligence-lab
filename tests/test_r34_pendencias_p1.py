@@ -139,3 +139,18 @@ def test_o_medidor_dos_motores_le_o_mesmo_porte_do_clube_que_o_app():
     u = with_club_size(pd.DataFrame({"clube": ["Porte FC"] * 11, "valor_mercado_eur": [1e6] * 11, "clube_valor_total_eur": np.nan}))
     col = next(c for c, label in C.VARIABLES if label == "valor do elenco de origem")
     assert u[col].notna().all()
+
+
+def test_a_fotografia_anterior_tambem_ganha_o_porte_do_clube(tmp_path, monkeypatch):
+    """Enquanto a fotografia nova não fica pronta o app usa a anterior; por esse caminho o porte ficava vazio (0% na base real)."""
+    from src.scout import snapshot as SN
+
+    u = pd.DataFrame({"nome": [f"Atleta {i}" for i in range(12)], "clube": "Porte FC", "valor_mercado_eur": 1e6, "idade": 25.0,
+                      "papel": "CB", "qualidade": 70.0, "potencial": 72.0, "minutos_12m": 2000.0})
+    old = tmp_path / "velha.pkl"
+    pd.to_pickle({"universe": u}, old)
+    monkeypatch.setattr(SN, "SNAP_PATH", tmp_path / "nova.pkl")
+    monkeypatch.setattr(SN, "_in_ui", lambda: True)
+    monkeypatch.setattr(SN, "newest_old", lambda: old)
+    got = SN.load()
+    assert got["parcial"] and got["universe"]["clube_valor_soma_eur"].eq(12e6).all()

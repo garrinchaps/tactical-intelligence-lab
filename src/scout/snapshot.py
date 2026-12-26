@@ -294,6 +294,17 @@ def _today_cores(u: pd.DataFrame) -> pd.DataFrame:
 
 
 def load() -> Optional[Dict[str, Any]]:
+    """A fotografia do Scout, nova ou anterior, sempre com o porte do clube (as regras de patamar dependem dele)."""
+    data = _load()
+    u = data.get("universe") if isinstance(data, dict) else None
+    if isinstance(u, pd.DataFrame) and "clube_valor_soma_eur" not in u:
+        from src.scout.engine import with_club_size
+
+        data["universe"] = with_club_size(u)
+    return data
+
+
+def _load() -> Optional[Dict[str, Any]]:
     if not SNAP_PATH.exists():
         # A mudança do motor exige recalcular as notas da fotografia anterior. A migração é feita uma única vez,
         # salva em SNAP_PATH e evita que a interface continue servindo OVR antigo indefinidamente.
@@ -372,10 +383,8 @@ def load() -> Optional[Dict[str, Any]]:
                 if col in u:
                     m = {x: canonical_league(x) for x in u[col].dropna().unique()}
                     u[col] = u[col].map(lambda x, m=m: m.get(x, x))
-            from src.scout.engine import own_contract, with_club_size
+            from src.scout.engine import own_contract
 
-            if "clube_valor_soma_eur" not in u:
-                u = with_club_size(u)
             data["universe"] = own_contract(u)         # rodada 34: fotografia feita antes da regra (sem a lista de empréstimos)
     except Exception:
         pass
