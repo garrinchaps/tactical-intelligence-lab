@@ -142,6 +142,18 @@ class HFRepo:
         r = self._check(self.http.get(url, params={"recursive": "1"}, headers=self._auth()), "listar arquivos")
         return [x for x in r.json() if x.get("type") == "file"]
 
+    def revisions(self, pages: int = 3) -> List[str]:
+        """Os envios guardados no histórico do repositório, do mais novo ao mais antigo."""
+        out: List[str] = []
+        for k in range(pages):
+            r = self._check(self.http.get(f"{ENDPOINT}/api/{self._plural}/{self.repo}/commits/main", params={"p": k}, headers=self._auth()),
+                            "ler o histórico")
+            got = [x["id"] for x in r.json() or [] if x.get("id")]
+            out += got
+            if not got:
+                break
+        return out
+
     def read_text(self, path: str) -> str:
         r = self._check(self.http.get(self.resolve_url(path), headers=self._auth()), f"ler {path}")
         return r.text

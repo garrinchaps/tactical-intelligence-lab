@@ -26,6 +26,7 @@ import pandas as pd
 
 from src.data_hub.db import DataHubDB
 from src.data_hub.registry import DataLevel
+from src.data_lake.ids import letters
 
 LEVEL_RANK = {DataLevel.EVENTS: 3, DataLevel.BOXSCORE: 2, DataLevel.RESULT: 1,
               DataLevel.SIMULATED: 0, DataLevel.UPLOAD: 0}
@@ -67,7 +68,7 @@ STOPWORDS = {"de", "da", "do", "das", "dos", "o", "a", "os", "as", "jogo", "part
 
 
 def norm(text: Any) -> str:
-    t = unicodedata.normalize("NFKD", str(text or ""))
+    t = unicodedata.normalize("NFKD", letters(text))
     t = "".join(c for c in t if not unicodedata.combining(c)).lower()
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\- ]", " ", t)).strip()
 

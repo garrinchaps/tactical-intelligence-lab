@@ -5,6 +5,7 @@ ao adversário, plano de jogo pelos últimos 1/3/5/10/20 jogos e cadastro de atl
 
 from __future__ import annotations
 
+import html
 from src.data_hub.gender import comp_sql
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
@@ -18,6 +19,7 @@ from src.ui.perf import timed as _perf_timed
 
 from src.ui.components import render_chart
 
+from src.data_lake.ids import letters
 from src.squad import data as D
 from src.squad.formations import FORMATIONS, ROLE_PT, fit, natural_role
 from src.squad.planner import (apply_transfers, best_xi, lab_rating, matchup_plan, plan_bonus, probable_xi, season_usage,
@@ -48,7 +50,7 @@ def _team_options_cached(q: str, limit: int, version: str) -> List[str]:
     if not cl.empty:
         names |= set(cl["nome"].astype(str))
     if not q.strip():
-        top = t.sort_values("jogos", ascending=False)["nome"].head(limit).tolist() if not t.empty else []
+        top = t.sort_values("jogos", ascending=False, kind="stable")["nome"].head(limit).tolist() if not t.empty else []
         return top
     sc = fast_scores(q, list(names))
     ranked = [n for n, v in sorted(sc.items(), key=lambda kv: -kv[1]) if v >= 0.6]
@@ -73,7 +75,7 @@ def clean_team_options(q: str, ranked: List[str], games: dict, country: Optional
     country = country or {}
 
     def norm(x):
-        return "".join(c for c in _ud.normalize("NFKD", str(x).lower()) if not _ud.combining(c))
+        return "".join(c for c in _ud.normalize("NFKD", letters(x).lower()) if not _ud.combining(c))
     qn = norm(q).strip()
     want_w = bool(_re.search(r"femin|women|\(w\)|sub|u2|u1", qn))
     q_tokens = [w for w in _re.split(r"[^a-z0-9]+", qn) if len(w) >= 3]
@@ -358,7 +360,7 @@ def _left_after(apps: pd.DataFrame, club_id) -> List[Any]:
 
     if apps is None or apps.empty:
         return []
-    a = apps.assign(d=pd.to_datetime(apps["data"], errors="coerce")).sort_values("d").groupby("transfermarkt_id").tail(1)
+    a = apps.assign(d=pd.to_datetime(apps["data"], errors="coerce")).sort_values("d", kind="stable").groupby("transfermarkt_id").tail(1)
     return a.loc[a["clube_id"].map(_tid) != _tid(club_id), "transfermarkt_id"].tolist()
 
 
@@ -1036,29 +1038,11 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
     MV.render_win_block(st, team, rival, xm, xr, fm, fr, flags, mu, txt,
                         buttons=lambda i, x: _brain_buttons("confrontos", x.get("dimensao", "duelo"), f"{w}_mu_{i}", x))
     _structural_reading(team, rival, str(fm or ""), str(fr or ""))     # rodada 27m: desenho × desenho
-    tabs = st.tabs(["🧭 Onde atacar", "👥 Escalações e porquês", "🔍 Leitura do rival", "🩹 Onde sofremos",
-                    "✏️ Editar o campinho"] + (["📰 Notícias"] if pv.get("noticias") else []) + ["🧠 Modelo de jogo do rival",
-                                                                                                    "📋 Relatório do olheiro"],
+    # rodada 34: as três leituras do rival (fragilidades/quem decide, modelo de jogo, relatório do olheiro) viram UMA aba
+    # com seletor — mesmo conteúdo, só a parte escolhida é montada
+    tabs = st.tabs(["🧭 Onde atacar", "👥 Escalações e porquês", "🔍 Rival", "🩹 Onde sofremos",
+                    "✏️ Editar o campinho"] + (["📰 Notícias"] if pv.get("noticias") else []),
                    key=f"{w}_tabs", on_change="rerun")
-    with tabs[-1]:                                     # rodada 23: relatório do olheiro do rival estilo FM
-        if tabs[-1].open is not False:          # rodada 27e: só a aba aberta é montada
-            from src.ui import team_report_view
-
-            team_report_view.render(rival, rv["names"], version, key=f"{w}_tr", my_team=team, my_names=me["names"])
-    with tabs[-2]:                                     # rodada 22: identidade tática do rival + plano por fase
-        if tabs[-2].open is not False:          # rodada 27e: só a aba aberta é montada
-            from src.ui import identity_view
-            from src.analytics import tactical_identity as TI
-
-            identity_view.render(rival, rv["names"], version, key=f"{w}_rival")
-            try:
-                plan = TI.opposition_plan(identity_view._data(tuple(rv["names"]), version, 20))
-            except Exception:
-                plan = []
-            if plan:
-                st.markdown(f"##### ♟️ Plano contra o modelo de jogo de {rival}")
-                for x in plan:
-                    st.markdown(f"- **{x['fase']}** — {x['acao']} *(base: {x['base']})*")
     with tabs[0]:
         if tabs[0].open is not False:          # rodada 27e: só a aba aberta é montada
             from src.ui import vuln_view
@@ -1095,47 +1079,67 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
             _load_panel(a["jogadores"], b["jogadores"], team, rival, xm, xr, ref=a.get("carga_referencia"))
     with tabs[2]:
         if tabs[2].open is not False:          # rodada 27e: só a aba aberta é montada
-            k1, k2 = st.columns(2)
-            with k1:
-                st.markdown("**Fragilidades por setor (dados dos últimos jogos)**")
-                for wk in weak[:6] or []:
-                    st.markdown(f'<div class="fm-card" style="border-left:4px solid #F59E0B;border-radius:14px;padding:.55rem .9rem;'
-                                f'margin-bottom:.45rem">⚠️ {wk["texto"]}</div>', unsafe_allow_html=True)
-                if not weak:
-                    st.caption("Nenhuma fragilidade clara por setor nos jogos recentes (sem desfalques, posições estáveis).")
-            with k2:
-                st.markdown("**Quem decide do lado deles**")
-                for t in M.threats(b):
-                    st.markdown(f'<div class="fm-card" style="border-left:4px solid #EF4444;border-radius:14px;padding:.55rem .9rem;'
-                                f'margin-bottom:.45rem">🎯 <b>{t["nome"]}</b> ({t["papel"] or "?"}{", lado " + t["lado"] if t["lado"] else ""}): '
-                                f'{"sem registro de" if t["gols"] is None else t["gols"]} gols e '
-                                f'{"sem registro de" if t["assistencias"] is None else t["assistencias"]} assistências '
-                                f'nos últimos {len(b["jogos"])} jogos</div>',
-                                unsafe_allow_html=True)
-            try:                                           # rodada 5: estilo habitual e problemas que se repetem (pré-jogo)
-                from src.ui.pages.patterns import _history
+            view = st.segmented_control("O que ver do rival", RIVAL_VIEWS, default=RIVAL_VIEWS[0],
+                                        key=f"{w}_rival_view") or RIVAL_VIEWS[0]
+            if view == RIVAL_VIEWS[0]:
+                k1, k2 = st.columns(2)
+                with k1:
+                    st.markdown("**Fragilidades por setor (dados dos últimos jogos)**")
+                    for wk in weak[:6] or []:
+                        st.markdown(f'<div class="fm-card" style="border-left:4px solid #F59E0B;border-radius:14px;padding:.55rem .9rem;'
+                                    f'margin-bottom:.45rem">⚠️ {html.escape(wk["texto"])}</div>', unsafe_allow_html=True)
+                    if not weak:
+                        st.caption("Nenhuma fragilidade clara por setor nos jogos recentes (sem desfalques, posições estáveis).")
+                with k2:
+                    st.markdown("**Quem decide do lado deles**")
+                    for t in M.threats(b):
+                        st.markdown(f'<div class="fm-card" style="border-left:4px solid #EF4444;border-radius:14px;padding:.55rem .9rem;'
+                                    f'margin-bottom:.45rem">🎯 <b>{t["nome"]}</b> ({t["papel"] or "?"}{", lado " + t["lado"] if t["lado"] else ""}): '
+                                    f'{_count(t["gols"], "gol", "gols")} e '
+                                    f'{_count(t["assistencias"], "assistência", "assistências")} '
+                                    f'{_last_games(len(b["jogos"]))}</div>',
+                                    unsafe_allow_html=True)
+                try:                                           # rodada 5: estilo habitual e problemas que se repetem (pré-jogo)
+                    from src.ui.pages.patterns import _history
 
-                hx = _history(rival, int(f["match_id"]) if f is not None else 0, version)
-                idn, vu = hx.get("identidade") or {}, hx.get("vulneraveis") or {}
-                if idn.get("tracos") or vu.get("padroes") or vu.get("sinais"):
-                    st.markdown(f"**🧬 Como {rival} costuma jogar e onde costuma sofrer** (últimos {idn.get('jogos', 0)} jogos com estatísticas)")
-                    for t_ in idn.get("tracos") or []:
-                        st.markdown(f"- {rival} {t_['traco']} — {t_['metrica']} {t_['media']} (normal {t_['referencia']}), em "
-                                    f"{t_['frequencia_pct']}% dos jogos")
-                    for p_ in vu.get("padroes") or []:
-                        st.markdown(f"- 🩹 **Padrão:** {p_['problema']} ({p_['jogos_acima']} de {p_['jogos']} jogos) — explore isso")
-                    for p_ in vu.get("sinais") or []:
-                        st.markdown(f"- ⚠️ Sinal: {p_['problema']} ({p_['jogos_acima']} de {p_['jogos']} jogos)")
-            except Exception:
-                pass
-            _opponent_profile(rival, rv["names"], version, b, f)      # rodada 29: as 5 perguntas do perfil do rival
-            lu = b["escalacoes"]
-            if lu is not None and not lu.empty:
-                with st.expander(f"Últimos jogos de {rival} usados na leitura"):
-                    g = lu.drop_duplicates("match_id")[["data", "adversario", "home_score", "away_score", "competition_name", "formation"]]
-                    comparison_table(g.rename(columns={"data": "Data", "adversario": "Adversário", "home_score": "Mandante",
-                                                       "away_score": "Visitante", "competition_name": "Competição",
-                                                       "formation": "Formação"}))
+                    hx = _history(rival, int(f["match_id"]) if f is not None else 0, version)
+                    idn, vu = hx.get("identidade") or {}, hx.get("vulneraveis") or {}
+                    if idn.get("tracos") or vu.get("padroes") or vu.get("sinais"):
+                        st.markdown(f"**🧬 Como {rival} costuma jogar e onde costuma sofrer** (últimos {idn.get('jogos', 0)} jogos com estatísticas)")
+                        for t_ in idn.get("tracos") or []:
+                            st.markdown(f"- {rival} {t_['traco']} — {t_['metrica']} {t_['media']} (normal {t_['referencia']}), em "
+                                        f"{t_['frequencia_pct']}% dos jogos")
+                        for p_ in vu.get("padroes") or []:
+                            st.markdown(f"- 🩹 **Padrão:** {p_['problema']} ({p_['jogos_acima']} de {p_['jogos']} jogos) — explore isso")
+                        for p_ in vu.get("sinais") or []:
+                            st.markdown(f"- ⚠️ Sinal: {p_['problema']} ({p_['jogos_acima']} de {p_['jogos']} jogos)")
+                except Exception:
+                    pass
+                _opponent_profile(rival, rv["names"], version, b, f)      # rodada 29: as 5 perguntas do perfil do rival
+                lu = b["escalacoes"]
+                if lu is not None and not lu.empty:
+                    with st.expander(f"Últimos jogos de {rival} usados na leitura"):
+                        g = lu.drop_duplicates("match_id")[["data", "adversario", "home_score", "away_score", "competition_name", "formation"]]
+                        comparison_table(g.rename(columns={"data": "Data", "adversario": "Adversário", "home_score": "Mandante",
+                                                           "away_score": "Visitante", "competition_name": "Competição",
+                                                           "formation": "Formação"}))
+            elif view == RIVAL_VIEWS[1]:
+                from src.ui import identity_view
+                from src.analytics import tactical_identity as TI
+
+                identity_view.render(rival, rv["names"], version, key=f"{w}_rival")
+                try:
+                    plan = TI.opposition_plan(identity_view._data(tuple(rv["names"]), version, 20))
+                except Exception:
+                    plan = []
+                if plan:
+                    st.markdown(f"##### ♟️ Plano contra o modelo de jogo de {rival}")
+                    for x in plan:
+                        st.markdown(f"- **{x['fase']}** — {x['acao']} *(base: {x['base']})*")
+            else:
+                from src.ui import team_report_view
+
+                team_report_view.render(rival, rv["names"], version, key=f"{w}_tr", my_team=team, my_names=me["names"])
     with tabs[3]:
         if tabs[3].open is not False:          # rodada 27e: só a aba aberta é montada
             from src.ui import vuln_view
@@ -1169,6 +1173,20 @@ def _next_match_tab(team: str, version: str, n: int, kind: str = "prox") -> None
                 st.caption("Notícia, não dado confirmado.")
                 for nw in pv["noticias"]:
                     st.markdown(f"**{nw['titulo']}** · {nw['data']}  \n{nw['resumo']}")
+
+
+def _count(n, one: str, many: str) -> str:
+    """Rodada 34: "1 gol", "2 gols", "sem registro de gols" (era "1 gols")."""
+    if n is None:
+        return f"sem registro de {many}"
+    return f"{n} {one if n == 1 else many}"
+
+
+def _last_games(n: int) -> str:
+    return "no último jogo" if n == 1 else f"nos últimos {n} jogos"
+
+
+RIVAL_VIEWS = ["🔍 Fragilidades e quem decide", "🧠 Modelo de jogo e plano", "📋 Relatório do olheiro"]
 
 
 def _tv(*teams) -> str:

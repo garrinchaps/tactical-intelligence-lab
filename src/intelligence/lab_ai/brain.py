@@ -431,8 +431,8 @@ def _side_shots(g: Game, attacker: str) -> Optional[Dict[str, Any]]:
     central = (x >= 102) & (y.between(30, 50))
     xg = pd.to_numeric(a.get("xg"), errors="coerce")
     sit = a.get("situation").astype(str).map(lambda v: R.SIT.get(v, v)) if "situation" in a else None
-    out = {"n": len(a), "dentro": int(inside.sum()), "centro": int(central.sum()), "xg": float(xg.sum()) if xg is not None else None,
-           "xg_dentro": float(xg[inside].sum()) if xg is not None else None}
+    out = {"n": len(a), "dentro": int(inside.sum()), "centro": int(central.sum()), "xg": float(xg.sum()) if R.measures_xg(g) else None,
+           "xg_dentro": float(xg[inside].sum()) if R.measures_xg(g) else None}
     if sit is not None:
         out["situacoes"] = sit.value_counts().head(3).to_dict()
     return out
@@ -1427,7 +1427,7 @@ def h_adjust(g: Game, q: str, team: str, memory) -> Optional[str]:
         has_sh = mine.get("chutes") is not None and theirs.get("chutes") is not None   # rodada 27x: sem mapa, sem dica
         if has_sh and ((theirs.get("xg") or 0) > (mine.get("xg") or 0) + .3 or theirs["chutes"] > mine["chutes"] + 2):
             tips.append(f"proteger a entrada da área e encurtar o espaço entre meio e defesa: {g.pt(o)} chutou "
-                        f"{fmt(theirs.get('chutes'), 0)} vezes (xG {fmt(theirs.get('xg'))}) {label} (a altura exata do bloco "
+                        f"{fmt(theirs.get('chutes'), 0)} vezes{R.xgp(theirs.get('xg'))} {label} (a altura exata do bloco "
                         f"não é medida)")
         if has_sh and mine["chutes"] <= 2:
             tips.append(f"criar mais: só {fmt(mine.get('chutes'), 0)} chute(s) {label} — um meia a mais na área e "
@@ -1444,8 +1444,8 @@ def h_adjust(g: Game, q: str, team: str, memory) -> Optional[str]:
             mc, tc = mine.get("chutes", 0) or 0, theirs.get("chutes", 0) or 0
             mx, tx = mine.get("xg", 0) or 0, theirs.get("xg", 0) or 0
             if mc >= tc + 3 or mx >= tx + .3:
-                tips.append(f"manter a proposta que funcionou {label} ({fmt(mc, 0)} chutes, xG {fmt(mx)} × {fmt(tc, 0)} e "
-                            f"{fmt(tx)}) e só ajustar a execução — atenção ao contra-ataque se o rival subir")
+                both = f"{fmt(mc, 0)} chutes, xG {fmt(mx)} × {fmt(tc, 0)} e {fmt(tx)}" if mine.get("xg") is not None else f"{fmt(mc, 0)} × {fmt(tc, 0)} chutes"
+                tips.append(f"manter a proposta que funcionou {label} ({both}) e só ajustar a execução — atenção ao contra-ataque se o rival subir")
             elif has_sh:
                 tips.append("manter o plano — os números do trecho foram parecidos para os dois")
             else:                                        # rodada 27x: sem mapa de chutes não há como dizer "parecidos"

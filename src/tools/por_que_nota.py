@@ -45,6 +45,15 @@ def explain_row(r: Dict[str, Any]) -> List[str]:
         out.append(f"    · {lab}: {_v(r.get(k))}")
     if r.get("fonte_qualidade"):
         out.append(f"  Como foi feita: {r.get('fonte_qualidade')}")
+    from src.scout import note_method as M
+
+    e = M.explain(r)
+    if e["sem_nota"]:
+        out.append(f"  Sem nota porque: {e['sem_nota']}")
+    elif any(p["peso"] is not None for p in e["partes"]):
+        out.append(f"  Metodologia {e['versao']} — peso de cada parte nesta nota: " + " · ".join(f"{p['parte']} {_v(p['peso'])}%" for p in e["partes"]))
+        out.append(f"  Qualidade esportiva medida: {_v(e['qualidade_esportiva'])} · índice de mercado: {_v(e['indice_mercado'])}")
+    out += [f"  ⚠️ {w}" for w in e["avisos"]]
     if r.get("ovr_motor"):
         out.append(f"  Motor usado: {r.get('ovr_motor')} · confiança da nota: {_v(r.get('confianca_nota'))}")
     if r.get("potencial_porque"):
@@ -63,6 +72,10 @@ def explain_row(r: Dict[str, Any]) -> List[str]:
     warn = []
     if r.get("historico_ambiguo"):
         warn.append("histórico com homônimo (nome repetido em outro clube)")
+    if str(r.get("identidade_conflito") or "") not in ("", "nan"):
+        warn.append(str(r["identidade_conflito"]))
+    if str(r.get("identidade_a_confirmar")) == "True":
+        warn.append("cadastro de outro país, ligado só pelo nome: sem data de nascimento nem nacionalidade nos jogos para confirmar")
     if r.get("sem_cadastro_mercado"):
         warn.append("sem cadastro no Transfermarkt — idade/valor podem faltar")
     if str(r.get("idade_estimada") or "").startswith("pela categoria"):

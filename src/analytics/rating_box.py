@@ -200,15 +200,13 @@ def match_ratings(db, match_id: int, ref: Optional[pd.DataFrame] = None) -> pd.D
     pool = ref if ref is not None else reference()
     pool = pd.concat([pool, ind], ignore_index=True) if not pool.empty else ind
     out = []
-    from src.analytics.opponent_strength import opponent_strength_for_match
+    from src.analytics.opponent_strength import opponent_strength_for_matches
 
-    strength_by_team = {}
+    # rodada 34: os dois times juntos — o nome escrito de outro jeito só se situa pelo que sobra
+    strengths = opponent_strength_for_matches(db, [(int(match_id), str(t or "")) for t in ind["equipe"].unique()])
     for r in ind.to_dict("records"):
         r = {k: (None if isinstance(v, float) and v != v else v) for k, v in r.items()}   # NaN = sem dado (não é zero)
-        team = str(r.get("equipe") or "")
-        if team not in strength_by_team:
-            strength_by_team[team] = opponent_strength_for_match(db, int(match_id), team)
-        strength = strength_by_team[team]
+        strength = strengths[(int(match_id), str(r.get("equipe") or ""))]
         ev = evaluate(r, pool, {"opponent_adjustment": strength.get("ajuste", 0.0),
                                 "opponent_strength": strength})
         out.append({"jogador": r["jogador"], "equipe": r["equipe"], "funcao": r["funcao"], "minutos": r["minutos"],

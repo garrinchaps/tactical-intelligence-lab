@@ -13,6 +13,7 @@ OBJECTIVES = {"agora": "Resolver agora (render já)", "desenvolvimento": "Desenv
               "revenda": "Revenda (valorizar e vender)"}
 DEALS = {"compra": "Compra", "emprestimo": "Empréstimo", "fim_contrato": "Fim de contrato (sem taxa)"}
 RISKS = {"baixo": "Baixo", "medio": "Médio", "alto": "Alto"}
+FORM_AGE = (16, 34)                    # idades com que o formulário abre
 ROLES_IN_SQUAD = {"titular": "Titular", "reserva": "Reserva / rotação"}
 
 # Teto de risco aceitável (0–1) por opção — risco = falta de evidência + viabilidade baixa (ver dimensions.risk).

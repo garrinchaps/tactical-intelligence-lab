@@ -16,6 +16,8 @@ import streamlit as st
 from src.ui.perf import timed as _perf_timed
 
 from src.scout import engine as E
+from src.scout import suggestion_log
+from src.scout.ordering import rank_by
 from src.ui.context import heavy_cache as _heavy_cache
 from src.squad import data as D
 from src.ui.components import styled_dataframe, comparison_table, empty_state, page_header
@@ -45,7 +47,7 @@ def _market_data(version: str):
     old = S.newest_old()
     if old is not None:
         try:
-            prev = pd.read_pickle(old)
+            prev = S.with_size(pd.read_pickle(old))
             if isinstance(prev, dict) and isinstance(prev.get("universe"), pd.DataFrame):
                 prev["parcial"] = True
                 return prev
@@ -59,52 +61,12 @@ def _market_data(version: str):
     return None
 
 
-def _market_data_legacy(version: str):
-    from src.ui.context import get_service
+def _known_clubs() -> pd.DataFrame:
+    """A tabela de clubes da fotografia (com o nome dos jogos); sem fotografia, a do cadastro."""
+    from src.scout import snapshot as S
 
-    players, clubs = D.table("tm_jogadores"), D.table("tm_clubes")
-    last = (pd.to_numeric(players["ultima_temporada"], errors="coerce")
-            if "ultima_temporada" in players else pd.Series(dtype=float))
-
-    # Mantém o universo de mercado já utilizado pela interface, inclusive jogadores com
-    # clube_id e temporadas antigas. O carregamento estatístico pesado recebe apenas
-    # atletas com temporada recente; os demais ativos são descobertos pelo histórico local
-    # (450 minutos e 4 jogos nos últimos 180 dias) dentro de load_player_history.
-    history_players = players
-    if not players.empty and last.notna().any():
-        history_players = players.loc[last >= last.max() - 2].copy()
-        players = players[(last >= last.max() - 2) |
-                          players.get("clube_id", pd.Series("", index=players.index)).astype(str).str.strip().ne("")]
-
-    history = E.load_player_history(
-        get_service().db, days=1825,
-        player_names=history_players.get("nome", pd.Series(dtype=str))
-    )
-    valuations = D.table("tm_valores", ["transfermarkt_id", "data", "valor_mercado_eur"])
-    universe = E.add_quality_scores(E.build_market_universe(players, history, valuations))
-    # Notas externas (ex.: Simonetti) corroboram a qualidade sem substituir métricas observadas.
-    universe = E.merge_external_ratings(universe, D.external_ratings())
-    if not clubs.empty:
-        from src.data_lake.ids import team_core
-        club_rows = clubs.copy()
-        if {"transfermarkt_id", "valor_total_eur"} <= set(club_rows.columns):
-            cv_id = club_rows.drop_duplicates("transfermarkt_id").set_index(
-                club_rows["transfermarkt_id"].astype(str))["valor_total_eur"].to_dict()
-            universe["clube_valor_total_eur"] = universe["clube_id"].astype(str).map(cv_id)
-        if "nome" in club_rows:
-            club_rows["_club_core"] = club_rows["nome"].map(team_core)
-            if "valor_total_eur" in club_rows:
-                cv_name = club_rows.drop_duplicates("_club_core").set_index("_club_core")["valor_total_eur"].to_dict()
-                by_name = universe["clube"].map(team_core).map(cv_name)
-                universe["clube_valor_total_eur"] = by_name.combine_first(
-                    universe.get("clube_valor_total_eur", pd.Series(index=universe.index, dtype=float)))
-            for source, target in (("liga", "clube_liga"), ("pais", "clube_pais")):
-                if source in club_rows:
-                    mapping = club_rows.drop_duplicates("_club_core").set_index("_club_core")[source].to_dict()
-                    universe[target] = universe["clube"].map(team_core).map(mapping)
-    stamp = pd.to_datetime(players.get("ingestao_utc"), errors="coerce").max() if "ingestao_utc" in players else None
-    return {"universe": universe, "clubs": clubs, "status": "carregado",
-            "atualizacao": str(stamp) if stamp is not None and pd.notna(stamp) else "sem carimbo"}
+    clubs = (S.cached_data() or {}).get("clubs")
+    return clubs if clubs is not None and not clubs.empty else D.table("tm_clubes")
 
 
 @_perf_timed("scout._rank_candidates")
@@ -140,8 +102,7 @@ def _window_cards(roster, decisions, loans=None):
     # rodada 19: o mesmo atleta vindo de duas fontes aparecia 2× (e quebrava a chave "scout_dec_gabriel_oliveira");
     # homônimos de idades diferentes continuam separados
     _age = pd.to_numeric(r.get("idade"), errors="coerce").round(0)
-    r = r.assign(_age=_age).sort_values("_q", ascending=False, na_position="last") \
-         .drop_duplicates(["nome", "_age"]).drop(columns="_age")
+    r = rank_by(r.assign(_age=_age), "_q").drop_duplicates(["nome", "_age"]).drop(columns="_age")
     used_keys: Dict[str, int] = {}
     known = set().union(*[s_ for _, s_ in SECTORS])
     # sem posição exata: usa o setor informado pela FotMob (goleiros/defensores/meias/atacantes) só para agrupar
@@ -161,7 +122,7 @@ def _window_cards(roster, decisions, loans=None):
         for tab, (label, roles) in zip(tabs_, groups):
             with tab:
                 part = r[r["papel"].isin(roles)] if roles else r[~r["papel"].isin(known)]
-                part = part.sort_values("_q", ascending=False, na_position="last")
+                part = rank_by(part, "_q")
                 if part.empty:
                     st.caption("Ninguém neste setor.")
                     continue
@@ -245,20 +206,24 @@ def _loans(team, version):
     return out + [x for x in _manual_loans(team) if (x["name"], x["direction"]) not in known]
 
 
+def _aliases(team):
+    try:
+        from src.ui.pages.clubs import same_team_names
+
+        return same_team_names(team) or [team]
+    except Exception:
+        return [team]
+
+
 def _not_ours(df, team, version, roster=None):
-    """Rodada 20: nunca sugere ao clube quem ele mesmo emprestou (nem quem já é do elenco)."""
+    """Rodada 20: nunca sugere ao clube quem ele mesmo emprestou (nem quem já é do elenco). Rodada 34: pela identidade
+    (`scout.ownership`) — só pelo nome, o goleiro "Otavio Costa" era oferecido ao próprio Cruzeiro (o elenco diz "Otávio") e o Danilo
+    do Botafogo sumia da lista do Flamengo por causa do outro Danilo."""
     if df is None or df.empty:
         return df
-    from src.data_lake.ids import player_core as _pc
+    from src.scout import ownership as OWN
 
-    own = {_pc(x.get("name")) for x in _loans(team, version) if x.get("direction") == "out"}
-    if roster is not None and not roster.empty and "nome" in roster:
-        own |= set(roster["nome"].astype(str).map(_pc))
-    own.discard("")
-    if not own:
-        return df
-    core = df["_core"].astype(str) if "_core" in df else df["nome"].astype(str).map(_pc)
-    return df[~core.isin(own)]
+    return df[~OWN.mine(df, [team, *_aliases(team)], roster, _loans(team, version))]
 
 
 MANUAL_LOANS_DDL = ("CREATE TABLE IF NOT EXISTS scout_manual_loans (club TEXT, name TEXT, direction TEXT, other_club TEXT, "
@@ -407,13 +372,14 @@ def _completeness_banner(state: dict) -> None:
 
 def _overall_explainer(state: dict | None = None):
     """Rodada 20: como a nota 0–100 é feita + conferência com os craques de referência."""
+    from src.scout import note_method as M
     from src.scout import overall as O
 
     rep = O.load_report()
     complete = (state or {}).get("completo", True)
     head = "" if not rep else (f" — {rep['resumo']}" if complete else " — universo incompleto (sem conclusão sobre a escala)")
     with st.expander("ℹ️ Como a nota (overall 0–100) é feita" + head, expanded=False):
-        w = (rep or {}).get("pesos") or O.DEFAULT_WEIGHTS
+        w = O.DEFAULT_WEIGHTS
         st.markdown("\n".join([
             f"- **Reputação ajustada pela idade ({w.get('wR', 0):.0%})** — valor de mercado (ou 80% do pico de 3 anos), "
             "corrigido pela idade; vale bem menos para quem jogou pouco no ano.",
@@ -425,8 +391,11 @@ def _overall_explainer(state: dict | None = None):
             "chega ao topo, por melhor que seja o nome.",
             "- **Escala pela colocação no mundo**: só ~10 jogadores passam de 90, ~40 de 87, ~80 de 85, ~400 de 80; "
             "mediana ≈ 62. As posições são padronizadas (competem em pé de igualdade) e têm teto (lateral ≤ 90, goleiro ≤ 91).",
-            "- **Calibração**: os pesos são escolhidos para pôr os craques de referência no alto e respeitar os TETOS que "
-            "você apontou (ex.: Maddison, Isak, Gnabry, Ekitiké ≤ 85; Lacroix ≤ 87), sem perder a ligação com o desempenho.",
+            f"- **Pesos fixos** (metodologia {M.VERSION}): o aplicativo não troca os pesos sozinho. Quando falta uma parte, "
+            "ela sai da conta e as outras dividem os 100% — nunca vira zero.",
+            "- **É uma nota que mistura campo e mercado.** Para ver só o que foi medido em campo, use a *qualidade esportiva "
+            "medida*, no dossiê e na página do jogador.",
+            "- **Referências suas**: tetos e notas indicadas por você (ex.: Maddison, Isak ≤ 85) prendem a nota desses nomes.",
             "- **Correção aprendida (rodada 22)**: ~130 jogadores com nota-alvo de REFERÊNCIA (aproximação de consenso, "
             "editável em `REFERENCE_TARGETS`) ensinam onde a régua erra de forma sistemática — idade, liga, minutos, "
             "posição. A correção vale para TODOS (não é ajuste nome a nome) e é testada fora da amostra (aprende numa "
@@ -721,11 +690,12 @@ def _fill_from_club_games(r, universe, team):
     if cs is None or cs.empty:
         return r
     by_core = cs.set_index("_core")
-    core = r["_core"].copy()
+    core = r["_core"].map(E.written_names(cs)).fillna(r["_core"])          # rodada 34: o elenco pode usar a outra grafia do atleta
     miss = ~core.isin(by_core.index)
     if miss.any():
         canon = canonical_names(r.loc[miss, "nome"].astype(str).tolist(), cs["nome_jogos"].astype(str).tolist())
-        core.loc[miss] = [player_core(canon.get(n, n)) for n in r.loc[miss, "nome"].astype(str)]
+        named = dict(zip(cs["nome_jogos"], cs["_core"]))
+        core.loc[miss] = [named.get(canon.get(n, n), player_core(canon.get(n, n))) for n in r.loc[miss, "nome"].astype(str)]
     hit = core.isin(by_core.index)
     if not hit.any():
         return r
@@ -770,7 +740,7 @@ def _diagnosis(team, version, roster_records):
     from src.ui.context import get_service
     from src.ui.pages.clubs import same_team_names
 
-    club = E.market_club(D.table("tm_clubes"), team)
+    club = E.market_club(_known_clubs(), team)
     transfers = D.table("tm_transferencias", None, "para_clube_id", [club["transfermarkt_id"]]) \
         if club and club.get("transfermarkt_id") is not None else pd.DataFrame()
     return E.diagnose_club(get_service().db, same_team_names(team), pd.DataFrame(roster_records),
@@ -791,7 +761,7 @@ def _club_squad(team, version, universe):
     except Exception:
         from src.ui.context import get_service
         from src.ui.pages.clubs import same_team_names
-        club = E.market_club(D.table("tm_clubes"), team)
+        club = E.market_club(_known_clubs(), team)
         roster = E.current_roster(get_service().db, club, same_team_names(team), D.table("tm_jogadores"), universe)
         return {"squad": _merge_roster(roster, universe, team, f"{version}|roster-name-resolution-v3"), "club": club, "fonte": "Transfermarkt + escalações"}
 
@@ -989,6 +959,46 @@ def _add_player(player, plan_key):
     st.session_state[plan_key] = current
 
 
+def buyer_context(team: str, aliases, club: Optional[Dict[str, Any]], roster: pd.DataFrame, transfers: pd.DataFrame,
+                  universe: pd.DataFrame, version, style: Optional[Dict[str, Any]], db, season: int) -> Dict[str, Any]:
+    """Quem compra, como TODAS as abas do Scout o veem: verba, estilo e modelo de jogo, estrangeiros no elenco, mercado
+    de nacionalidades e nome do clube. Rodada 34: uma função só — a bateria dos motores montava um comprador sem estilo,
+    sem nacionalidades e sem o nome (sem rivalidade), e media outra coisa que não a tela."""
+    from src.data_lake.ids import team_core
+
+    country = str((club or {}).get("pais") or "")
+    financial = E.buyer_financial_profile(db, club, roster, transfers, season=season)
+    financial["estilo"] = dict(style or {})
+    try:                                   # rodada 22: o MODELO DE JOGO (identidade tática) entra no encaixe tático
+        from src.ui import identity_view
+
+        _idn = identity_view._data(tuple(aliases), db.team_version(aliases), 20)
+        words = set((_idn.get("estatisticas") or {}).get("estilo") or [])
+        extra = (["posse e construção"] if "propõe o jogo (gosta da bola)" in words else []) + \
+                (["transição e ataque vertical"] if ("reativo (abre mão da bola)" in words or "jogo direto" in words) else []) + \
+                (["amplitude e cruzamentos"] if "ataque pelos lados com cruzamento" in words else [])
+        if extra:
+            financial["estilo"]["tracos"] = list(dict.fromkeys(list(financial["estilo"].get("tracos") or []) + extra))
+        financial["modelo_de_jogo"] = _idn.get("contratacao") or []
+    except Exception:
+        pass
+    financial["club_aliases"] = aliases
+    foreign_count = 0
+    if not roster.empty and country and "nacionalidade" in roster:
+        likely = roster.copy()
+        likely["_selection_score"] = (
+            pd.to_numeric(likely.get("qualidade"), errors="coerce").fillna(45) * .65 +
+            pd.to_numeric(likely.get("minutos_12m", pd.Series(0, index=likely.index)), errors="coerce").fillna(0).clip(0, 2500) / 2500 * 35
+        )
+        likely = rank_by(likely, "_selection_score").head(23)
+        foreign_count = int(sum(1 for n in likely["nacionalidade"].dropna().astype(str)
+                                if E.is_foreign_player(n, country) is True))
+    financial["estrangeiros_atual"] = foreign_count
+    financial["clube"] = team                                   # r28i: fricção por rivalidade (SCOUT-AFFINITY-001)
+    financial["nat_market"] = _nat_market(version, country, team_core(team), universe, roster)   # rodada 11
+    return financial
+
+
 def _ai_filter_form(key: str, nations: List[str], aff: Dict[str, Any], role_choices: Optional[List[str]] = None,
                     need_roles: Optional[List[str]] = None, defaults: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Rodada 22: os MESMOS filtros nas duas listas da IA (Top 5 e Três melhores): idade, qualidade, valor, nacionalidade
@@ -1084,13 +1094,13 @@ def _profile_groups(ranked: pd.DataFrame, roster: pd.DataFrame, budget: float, p
         if enrich is not None and not extra.empty:
             # rodada 27j: viabilidade e compatibilidade também para quem veio do mercado inteiro (antes "Sem estimativa
             # · 0%" e estrela fora do patamar — Bowen, Kim Min-jae — entrando no Cruzeiro). Só os 300 melhores da posição.
-            extra = extra.loc[pd.to_numeric(extra["qualidade"], errors="coerce").sort_values(ascending=False).index[:300]]
+            extra = rank_by(extra, "qualidade").head(300)
             extra = enrich(extra)
-        extra = extra[~extra["nome"].isin(d["nome"])]
         extra.index = [10_000_000 + int(i) if isinstance(i, (int, np.integer)) else 10_000_000 + k
                        for k, i in enumerate(extra.index)]
         d = pd.concat([d, extra], sort=False)
         d = d[~d.index.duplicated(keep="first")]
+        d = d[E._first_of_each_person(d)]                 # rodada 34: uma vez cada PESSOA (antes por nome: o homônimo sumia)
     role = d.get("papel_alvo", d.get("papel")).astype(str)
     tq = _starter_quality(roster)
     starter = role.map(tq).astype(float)
@@ -1107,10 +1117,10 @@ def _profile_groups(ranked: pd.DataFrame, roster: pd.DataFrame, budget: float, p
         """3 nomes: primeiro quem cumpre o perfil inteiro; faltando, completa com os mais próximos (mesma faixa de
         idade e dentro da verba) — nunca a lista vazia quando o mercado tem gente na faixa."""
         a_ = d[mask_strict & ~d.index.isin(taken)]
-        a_ = a_.loc[score[a_.index].sort_values(ascending=False).index].head(3)
+        a_ = rank_by(a_.assign(_s=score[a_.index]), "_s").head(3).drop(columns="_s")
         if len(a_) < 3:
             b_ = d[mask_loose & ~d.index.isin(taken) & ~d.index.isin(a_.index)]
-            b_ = b_.loc[score[b_.index].sort_values(ascending=False).index].head(3 - len(a_))
+            b_ = rank_by(b_.assign(_s=score[b_.index]), "_s").head(3 - len(a_)).drop(columns="_s")
             a_ = pd.concat([a_, b_.assign(_perfil_aproximado=True)])
         return a_
 
@@ -1146,6 +1156,45 @@ def _apply_ai_filters(df: pd.DataFrame, f: Dict[str, Any]) -> pd.DataFrame:
         out = out[[not (isinstance(r, dict) and r.get("teto_patamar") is not None and r["teto_patamar"] <= 20)
                    for r in out["realismo"]]]
     return out
+
+
+def _nucleo_set(team, pool, roster, aliases, financial, db) -> None:
+    """Rodada 34 (experimental): monta o núcleo canônico do clube uma vez por sessão e clube. Desligado por padrão."""
+    from src.recruitment import core as _C
+
+    if not _C.enabled():
+        st.session_state.pop("_scout_nucleo", None)
+        return
+    key = (team, len(pool) if pool is not None else 0, len(roster) if roster is not None else 0)
+    cur = st.session_state.get("_scout_nucleo")
+    if cur is not None and cur[0] == key:
+        return
+    try:
+        from src.ui.pages import squad_xray_view as _XV
+
+        n = _C.Nucleo(team, pool, roster, aliases=aliases, buyer=financial, notes=_XV._notes(db),
+                      evaluations=_XV._evaluations(), used_roles=E.roles_used(db, aliases))
+        st.session_state["_scout_nucleo"] = (key, n)
+    except Exception as exc:  # noqa: BLE001 — experimental: nunca derruba o Scout
+        st.session_state["_scout_nucleo"] = (key, None)
+        st.caption(f"Régua comum do elenco indisponível ({type(exc).__name__}).")
+
+
+def _nucleo() -> Any:
+    cur = st.session_state.get("_scout_nucleo")
+    return cur[1] if cur else None
+
+
+def _nucleo_verdict(player: Dict[str, Any]) -> str:
+    n = _nucleo()
+    if n is None:
+        return ""
+    from src.recruitment import core as _C
+
+    role = player.get("papel_alvo") or player.get("papel")
+    if isinstance(role, float):
+        role = None
+    return "Régua do elenco (experimental): " + _C.badge(n.verdict(str(player.get("nome")), role))
 
 
 def _player_card(player, roster, team, idx, plan_key, rejected_key):
@@ -1198,6 +1247,9 @@ def _player_card(player, roster, team, idx, plan_key, rejected_key):
         f'<div class="scout-value">{_money(player.get("valor_mercado_eur"))}<small>valor de referência</small></div></div>'
     )
     st.markdown(player_html, unsafe_allow_html=True)
+    nv = _nucleo_verdict(player)                       # rodada 34: régua comum do elenco (só com TIL_SCOUT_NUCLEO=1)
+    if nv:
+        st.caption(nv)
     _card_actions(player, plan_key, team, name, idx, rejected_key)
     _vote_box(team, name, idx, player.get("votos_scout"),
               _display_text(player.get("papel_alvo"), _display_text(player.get("papel"), "sugestao")))
@@ -1444,35 +1496,8 @@ def render(_ctx=None):
     country, competition = str((club or {}).get("pais") or ""), str((club or {}).get("liga") or "")
     next_season = st.selectbox("Temporada do planejamento",
         [date.today().year + 1, date.today().year], index=0, key="scout_target_season")
-    financial = E.buyer_financial_profile(service.db, club, roster, transfers, season=next_season)
-    financial["estilo"] = dict(diagnosis.get("estilo") or {})
-    try:                                   # rodada 22: o MODELO DE JOGO (identidade tática) entra no encaixe tático
-        from src.ui import identity_view
-
-        _idn = identity_view._data(tuple(aliases), service.db.team_version(aliases), 20)
-        words = set((_idn.get("estatisticas") or {}).get("estilo") or [])
-        extra = (["posse e construção"] if "propõe o jogo (gosta da bola)" in words else []) + \
-                (["transição e ataque vertical"] if ("reativo (abre mão da bola)" in words or "jogo direto" in words) else []) + \
-                (["amplitude e cruzamentos"] if "ataque pelos lados com cruzamento" in words else [])
-        if extra:
-            financial["estilo"]["tracos"] = list(dict.fromkeys(list(financial["estilo"].get("tracos") or []) + extra))
-        financial["modelo_de_jogo"] = _idn.get("contratacao") or []
-    except Exception:
-        pass
-    financial["club_aliases"] = aliases
-    foreign_count = 0
-    if not roster.empty and country and "nacionalidade" in roster:
-        likely = roster.copy()
-        likely["_selection_score"] = (
-            pd.to_numeric(likely.get("qualidade"), errors="coerce").fillna(45) * .65 +
-            pd.to_numeric(likely.get("minutos_12m", pd.Series(0, index=likely.index)), errors="coerce").fillna(0).clip(0, 2500) / 2500 * 35
-        )
-        likely = likely.sort_values("_selection_score", ascending=False).head(23)
-        foreign_count = int(sum(1 for n in likely["nacionalidade"].dropna().astype(str)
-                                if E.is_foreign_player(n, country) is True))
-    financial["estrangeiros_atual"] = foreign_count
-    financial["clube"] = team                                   # r28i: fricção por rivalidade (SCOUT-AFFINITY-001)
-    financial["nat_market"] = _nat_market(version, country, team_core(team), universe, roster)   # rodada 11
+    financial = buyer_context(team, aliases, club, roster, transfers, universe, version, diagnosis.get("estilo"),
+                              service.db, next_season)
     rejected_key = "scout_rejected_" + _slug(team_core(team))
     st.session_state.setdefault(rejected_key, [])
     feedback = E.rejection_preferences(service.db, team)
@@ -1524,7 +1549,9 @@ def render(_ctx=None):
 
     # rodada 13: abas com estado (key) — "Adicionar ao plano" não joga mais o usuário de volta para a 1ª aba, e a
     # barra do plano mostra na hora quem já entrou, com atalho para o Planejamento
-    tab_names = ["Top 5 sugeridos", "🎯 Recrutamento", "Diagnóstico", "Busca manual", "Joias U23", "Planejamento"]
+    # rodada 30: o Scout abre no RAIO-X do elenco (o que o clube realmente precisa) e ganha a aba de mercado/contratos
+    tab_names = ["🩻 Raio-X e reforços", "Top 5 sugeridos", "🎯 Recrutamento", "Diagnóstico", "Busca manual",
+                 "Joias U23", "Planejamento", "📰 Mercado e contratos"]
     plan_now = st.session_state.get(plan_key) or []
     if plan_now:
         pa, pb = st.columns([5, 1.3])
@@ -1533,9 +1560,31 @@ def render(_ctx=None):
                     + html.escape(", ".join(str(p.get("nome")) for p in plan_now)) + '</div>', unsafe_allow_html=True)
         pb.button("Ver planejamento →", key="scout_go_plan", width="stretch",
                   on_click=lambda: st.session_state.__setitem__("scout_tabs", "Planejamento"))
-    tabs = st.tabs(tab_names, key="scout_tabs", default="Top 5 sugeridos", on_change="rerun")
+    tabs = st.tabs(tab_names, key="scout_tabs", default="🩻 Raio-X e reforços", on_change="rerun")
+    _nucleo_set(team, pool, roster, aliases, {**financial, "liga": competition}, service.db)
     with tabs[0]:
-        if tabs[0].open is not False:          # rodada 21: só a aba aberta é montada
+        if tabs[0].open is not False:          # rodada 30: raio-X + reforços conferidos pela equipe de agentes
+            from src.ui.pages import squad_xray_view as XV
+
+            try:
+                XV.render(team, pool, roster, aliases, E.roles_used(service.db, aliases),
+                          {**financial, "liga": competition}, service.db)
+            except Exception as exc:  # noqa: BLE001 — a aba não derruba o Scout
+                from src.ui.components import error_state
+
+                error_state("Raio-X do elenco", exc)
+    with tabs[7]:
+        if tabs[7].open is not False:
+            from src.ui.pages import squad_xray_view as XV
+
+            try:
+                XV.market_tab(team, roster, service.db, transfers)
+            except Exception as exc:  # noqa: BLE001
+                from src.ui.components import error_state
+
+                error_state("Mercado e contratos", exc)
+    with tabs[1]:
+        if tabs[1].open is not False:          # rodada 21: só a aba aberta é montada
             ranked = _compute_ranked()
             st.markdown("#### Sugestões por perfil")
             if feedback.get("amostra"):
@@ -1566,11 +1615,7 @@ def render(_ctx=None):
                     bc2.caption("Verba desconhecida: a base não tem compras nem valor de mercado do elenco deste "
                                 "clube. Com 0, as sugestões NÃO são cortadas pelo preço — ponha a verba real se souber.")
                 try:
-                    _pool5 = _apply_ai_filters(pool, f5)
-                    if team and "clube" in _pool5:
-                        from src.data_lake.ids import team_core as _tcp
-
-                        _pool5 = _pool5[_pool5["clube"].map(lambda c: _tcp(str(c))) != _tcp(team)]
+                    _pool5 = _not_ours(_apply_ai_filters(pool, f5), team, version, roster)
                 except Exception:
                     _pool5 = None
                 def _enrich(df_, _fin=financial, _c=country, _comp=competition, _stars=bool(f5.get("stars"))):
@@ -1607,12 +1652,14 @@ def render(_ctx=None):
                         if bool(row.get("_perfil_aproximado") is True):
                             st.caption("≈ mais próximo do perfil")
                         _player_card(row.to_dict(), roster, team, int(idx), plan_key, rejected_key)
+                    suggestion_log.record("perfil", team, df, posicao=title)
                 st.markdown("##### 🎯 Outras opções da IA")
                 rest = within_budget(top5[~top5.index.isin(shown)], budget_m * 1e6, 1.2)
                 if budget_m > 0 and len(rest) < len(top5[~top5.index.isin(shown)]):
                     st.caption(f"Acima de 120% da verba (€ {budget_m * 1.2:.1f} mi) ficaram de fora. Aumente a verba para ver.")
                 for idx, row in rest.head(3).iterrows():
                     _player_card(row.to_dict(), roster, team, int(idx), plan_key, rejected_key)
+                suggestion_log.record("top5", team, rest.head(3))
                 if top5.empty:
                     st.info("Nenhum atleta atende aos filtros atuais. Amplie a faixa ou use a busca manual.")
                 n_stars = len(_apply_ai_filters(ranked, {**f5, "stars": True})) - len(top5)
@@ -1625,7 +1672,7 @@ def render(_ctx=None):
                 roles = need_roles + [r for r in E.ROLE_LABELS if r not in need_roles]
                 # rodada 11/22: tudo num formulário, com os MESMOS filtros do Top 5 + a posição
                 f3 = _ai_filter_form("scout_top3", nations, aff, role_choices=roles, need_roles=need_roles,
-                                     defaults={"age": (18, 30), "q": 55, "fee": 30.0})
+                                     defaults=E.TOP3_DEFAULTS)
                 role, age_band, quality_floor, maximum_fee, nation = f3["role"], f3["age"], f3["q"], f3["fee"], f3["nation"]
                 if False:
                     base_rank = ranked
@@ -1650,20 +1697,21 @@ def render(_ctx=None):
                     _player_card(row.to_dict(), roster, team, int(idx)+100, plan_key, rejected_key)
                 if filt3.empty:
                     st.info("Nenhum atleta atende aos filtros atuais. Amplie a faixa ou use a busca manual.")
-    with tabs[1]:
-        if tabs[1].open is not False:          # rodada 29: motor de contratações (parte da necessidade do clube)
+    with tabs[2]:
+        if tabs[2].open is not False:          # rodada 29: motor de contratações (parte da necessidade do clube)
             from src.ui.pages import recruitment_view as RV
 
             try:
                 RV.render(team, version, pool, roster, {**financial, "liga": competition}, country, competition,
                           votes=E.player_votes(service.db, team),
-                          used_roles=E.roles_used(service.db, aliases))
+                          used_roles=E.roles_used(service.db, aliases),
+                          nossos=lambda d: _not_ours(d, team, version, roster))
             except Exception as exc:  # noqa: BLE001 — a aba não derruba o Scout
                 from src.ui.components import error_state
 
                 error_state("Recrutamento", exc)
-    with tabs[2]:
-        if tabs[2].open is not False:          # rodada 21: só a aba aberta é montada
+    with tabs[3]:
+        if tabs[3].open is not False:          # rodada 21: só a aba aberta é montada
             quality = squad_quality(roster)
             age = pd.to_numeric(roster.get("idade"), errors="coerce").mean() if not roster.empty else np.nan
             k = st.columns(5)
@@ -1737,7 +1785,7 @@ def render(_ctx=None):
                     display["Valor de mercado"] = display["Valor de mercado"].map(_money)
                 from src.ui.components import clickable_table      # rodada 27k: clique no nome abre o perfil
 
-                clickable_table(display.sort_values("Qualidade", ascending=False, na_position="last"),
+                clickable_table(display.sort_values("Qualidade", ascending=False, na_position="last", kind="stable"),
                                 key=f"scout_roster_tbl_{team}", name_col="Jogador", club=str(team or ""),
                                 age_col="Idade")
                 selected = st.selectbox("Abrir jogador do elenco", ["—"] + roster["nome"].astype(str).tolist(),
@@ -1749,7 +1797,7 @@ def render(_ctx=None):
                               age=int(selected_age) if pd.notna(selected_age) else None)
             else:
                 st.warning("O elenco atual não pôde ser confirmado. As sugestões serão limitadas à cobertura do catálogo.")
-            st.caption(f"Regra de estrangeiros: estimativa feita sobre até 23 atletas mais prováveis por qualidade/minutagem ({foreign_count} nacionalidade(s) estrangeira(s) identificada(s)); não equivale à lista oficial de relacionados.")
+            st.caption(f"Regra de estrangeiros: estimativa feita sobre até 23 atletas mais prováveis por qualidade/minutagem ({financial['estrangeiros_atual']} nacionalidade(s) estrangeira(s) identificada(s)); não equivale à lista oficial de relacionados.")
             if financial.get("faixa_proxy_eur"):
                 lo, hi = financial["faixa_proxy_eur"]
                 st.markdown("#### Capacidade financeira estimada")
@@ -1757,8 +1805,8 @@ def render(_ctx=None):
                 st.caption(financial["natureza"] + f" · {financial.get('transferencias_pagas_amostra',0)} taxas pagas na amostra.")
             else:
                 st.info("Não há histórico financeiro suficiente para estimar capacidade de investimento.")
-    with tabs[3]:
-        if tabs[3].open is not False:          # rodada 21: só a aba aberta é montada
+    with tabs[4]:
+        if tabs[4].open is not False:          # rodada 21: só a aba aberta é montada
             st.markdown("#### Filtros de jogador")
             if pool.empty:
                 empty_state("Universo de jogadores indisponível", "Sincronize o catálogo Transfermarkt.", "👥")
@@ -1834,7 +1882,7 @@ def render(_ctx=None):
                 values=pd.to_numeric(filt["valor_mercado_eur"],errors="coerce")
                 # rodada 24: sem valor publicado não some da busca (lacuna ≠ zero), só quando o mínimo pede valor
                 filt=filt[(values.isna() & (vmin<=0)) | values.between(vmin*1e6,vmax*1e6)]
-                filt=filt.sort_values("qualidade",ascending=False,na_position="last")
+                filt=rank_by(filt,"qualidade")           # r34: os 100 mostrados não dependem da máquina
                 st.caption(f"{len(filt):,} atletas dentro dos filtros.".replace(",","."))
                 if "potencial" not in filt and "potencial_teto" in filt:
                     filt = filt.assign(potencial=filt["potencial_teto"])
@@ -1904,20 +1952,15 @@ def render(_ctx=None):
                             pass
                         st.rerun()
 
-    with tabs[4]:
-        if tabs[4].open is not False:          # rodada 21: só a aba aberta é montada
+    with tabs[5]:
+        if tabs[5].open is not False:          # rodada 21: só a aba aberta é montada
             st.markdown("#### Joias subvalorizadas e potencial")
             # rodada 11: só jovens que ESTE clube consegue contratar (preço dentro do alcance, nacionalidade viável e clube
             # de origem de porte igual ou menor). Craques de elite (Yamal, Karl…) não são "joia subvalorizada" para o Cruzeiro.
-            budget = float(financial.get("orcamento_proxy_eur") or 0) or None
-            own_value = float(financial.get("valor_elenco_eur") or 0) or None
-            # rodada 20: capacidade = maior compra dos últimos 5 anos ou topo da faixa estimada; padrão = 75% dela
-            fx = financial.get("faixa_proxy_eur") or [None, None]
-            capacity = max([x for x in (financial.get("maior_taxa_5_anos_eur"), fx[1], (budget or 0) * 1.5) if x] or [8e6])
-            default_cap = round(max(capacity * .75, 2e6) / 1e6, 1)
+            capacity, default_cap = E.gem_capacity(financial)
             g1, g2 = st.columns([2, 1])
             cap_m = g1.slider("Valor máximo das joias (€ mi)", 0.5, float(max(60.0, round(capacity / 1e6 * 2, 0))),
-                              float(default_cap), 0.5, key=f"scout_gem_cap_{_slug(team)}",
+                              float(default_cap / 1e6), 0.5, key=f"scout_gem_cap_{_slug(team)}",
                               help=f"Capacidade estimada do clube: {_money(capacity)} (maior compra recente / faixa de "
                                    "investimento). O padrão fica em 75% dela; aumente para incluir nomes mais conhecidos.")
             keep_unknown = g2.toggle("Incluir quem não tem valor publicado", value=True, key="scout_gem_unknown",
@@ -1926,23 +1969,9 @@ def render(_ctx=None):
             st.caption(f"Até 23 anos, com produção observada, valor de mercado até {_money(cap)} (capacidade estimada do "
                        f"clube: {_money(capacity)}), nacionalidade comum na liga e clube de origem de porte igual ou menor. "
                        "Teto = qualidade atual + crescimento esperado pela idade e nível — projeção, não certeza.")
-            gems=_not_ours(pool.copy(), team, version, roster)
-            if not gems.empty and ("potencial" in gems or "potencial_teto" in gems):
-                # rodada 27i: o MESMO potencial do resto do app (antes o teto antigo ordenava e filtrava as joias)
-                gems["potencial_teto"] = _num_col(gems, "potencial").combine_first(
-                    _num_col(gems, "potencial_teto"))
-                ages=np.floor(pd.to_numeric(gems["idade"],errors="coerce"))
-                mv=pd.to_numeric(gems["valor_mercado_eur"],errors="coerce")
-                nm=financial.get("nat_market") or {}
-                affs=gems["nacionalidade"].map(lambda n: (nm.get(E._first_nat(n)) or (50,""))[0])
-                cv=pd.to_numeric(gems.get("clube_valor_total_eur",pd.Series(np.nan,index=gems.index)),errors="coerce")
-                ok=(ages.le(23) & pd.to_numeric(gems["potencial_teto"],errors="coerce").notna()
-                    & ((mv.isna() & keep_unknown) | mv.le(cap))
-                    & (affs >= 45) & (cv.isna() | (own_value is None) | (cv <= (own_value or 0) * 1.5)))
-                gems=gems[ok].assign(_aff=affs[ok])
-                gems=gems.assign(_rank=pd.to_numeric(gems["potencial_teto"],errors="coerce")*.6
-                                 + pd.to_numeric(gems["qualidade"],errors="coerce").fillna(40)*.25 + gems["_aff"]*.15)
-                gems=gems.sort_values(["_rank","confianca_pct"],ascending=False).head(60)
+            # rodada 34: a regra mora em `engine.young_gems` (a bateria dos motores usava uma cópia que já era outra)
+            gems = E.young_gems(_not_ours(pool, team, version, roster), financial, cap, keep_unknown)
+            suggestion_log.record("joias", team, gems)
             if gems.empty:
                 empty_state("Nenhuma joia com amostra mínima", "Só aparecem jovens com dados estatísticos suficientes.", "💎")
             else:
@@ -1955,6 +1984,8 @@ def render(_ctx=None):
                 table=table[keep].copy()
                 if "Posição" in table: table["Posição"]=table["Posição"].map(E.ROLE_LABELS).fillna(table["Posição"])
                 if "Valor (€)" in table: table["Valor (€)"]=table["Valor (€)"].map(_money)
+                if _nucleo() is not None:          # rodada 34 (experimental): a mesma régua do Raio-X
+                    table["Régua do elenco"]=[_nucleo_verdict(r).split(": ",1)[-1] for r in gems.to_dict("records")]
                 styled_dataframe(table,width="stretch",hide_index=True)
                 name=st.selectbox("Escolher joia",gems["nome"].astype(str).tolist(),key="scout_gem_pick")
                 if st.button("Adicionar joia ao plano",key="scout_gem_add"):
@@ -1964,8 +1995,8 @@ def render(_ctx=None):
                     p["compatibilidade"]=E.tactical_compatibility(p,diagnosis.get("estilo") or {})
                     p["sinergia"]=E.chemistry(p,roster)
                     _add_player(p,plan_key); st.rerun()
-    with tabs[5]:
-        if tabs[5].open is not False:          # rodada 21: só a aba aberta é montada
+    with tabs[6]:
+        if tabs[6].open is not False:          # rodada 21: só a aba aberta é montada
             st.markdown("#### Janela de transferências")
             if not roster.empty:
                 st.caption("Marque quem fica, sai ou deve ser emprestado — por setor. Vendas usam deságio estimado.")

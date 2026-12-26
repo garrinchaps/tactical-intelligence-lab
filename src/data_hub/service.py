@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 
 import pandas as pd
 
+from src.data_hub import xg
 from src.data_hub.db import DataHubDB
 from src.data_hub.registry import (
     BADGES, LEVEL_DESCRIPTIONS, SOURCES, DataLevel, badge_for, source_from_internal_id,
@@ -145,17 +146,22 @@ class MatchDataService:
                     provider = self.statsbomb if source == "statsbomb" else self.wyscout
                 events = provider.load_events(mid)
             meta = self.db.get_match(mid) or meta
-            return MatchBundle(mid, meta, DataLevel.EVENTS, source, events=events)
+            known = xg.fill_unmeasured(events)
+            meta, notes = xg.noted(meta, source, events, known)
+            return MatchBundle(mid, meta, DataLevel.EVENTS, source, events=known, notes=notes)
 
         if source == "espn" and level == DataLevel.EVENTS and self.db.has_events(mid):
             # rodada 28h: lances da API core da ESPN (Opta) com coordenadas — rede de passes, xT e perigo; as
             # estatísticas e números por jogador oficiais vêm junto (boxscore)
             box = self.db.load_boxscore(mid)
-            return MatchBundle(mid, meta, DataLevel.EVENTS, source,
-                               events=fill_positions_from_lineups(self.db.load_events(mid), (box or {}).get("lineups")),
+            events = fill_positions_from_lineups(self.db.load_events(mid), (box or {}).get("lineups"))
+            known = xg.fill_unmeasured(events)
+            meta, notes = xg.noted(meta, source, events, known)
+            return MatchBundle(mid, meta, DataLevel.EVENTS, source, events=known,
                                boxscore=box,
                                notes=["Lances da ESPN (dados Opta). A ESPN não diz se cada passe chegou: o acerto do "
-                                      "passe é deduzido pela ação seguinte do time (no total, fica perto do oficial)."])
+                                      "passe é deduzido pela ação seguinte do time (no total, fica perto do oficial)."]
+                               + notes)
 
         if source == "simulated":
             from src.ingestion.statsbomb_loader import StatsBombDataLoader

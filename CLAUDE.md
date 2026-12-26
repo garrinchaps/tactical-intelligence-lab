@@ -18,7 +18,7 @@ desconhecido não vira zero. Toda estimativa diz que é estimativa e como foi fe
 - Windows 11 Pro · i7-4770 · GTX 1070 8 GB · 16 GB RAM.
 - Pasta: `C:\Users\MATHEUS\TACTICAL_INTELLIGENCE_LAB`, venv em `.\venv` (`.\venv\Scripts\Activate.ps1`).
 - Branch: desde a rodada 27y o código atual está na `main` (o PC usa `git checkout main` + `git pull`).
-- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.505 testes verdes na rodada 29, ramo `claude/r29-integracao`; React: `npm test` em apps/web, 42 testes).
+- Python 3.15 · Streamlit 1.67 · pyarrow instalado · `python -m pytest -q` (1.540 testes verdes na rodada 31, ramo `claude/gifted-knuth-q93cbz`; React: `npm test` em apps/web, 42 testes).
 - App: `streamlit run app.py`.
 - **Proibido usar `pyyaml` e `bs4`.** Use só: biblioteca padrão, httpx, pandas, numpy, duckdb, pyarrow, pytest
   (e o que já está em `requirements.txt`: scipy, plotly, mplsoccer etc.). Não adicione dependência sem necessidade.
@@ -1836,6 +1836,82 @@ especialistas em worktrees + auditor adversarial + integração; PR #50 juntado 
   TIL_MODEL_VALIDATION, TIL_DATA_SOURCE_REGISTRY, TIL_AUTONOMY_AND_MONITORING, TIL_SECURITY_AND_PRIVACY,
   TIL_COMMERCIAL_STRATEGY; relatórios em docs/r29/.
 - Do dono: ligar a vitrine (Secrets `TIL_VITRINE="1"`) e tornar o app público no share.streamlit.io.
+
+Rodada 30 (24/12/2026, 1.526 testes verdes, prova fixa 232/232) — menu de volta e elenco que conhece o clube
+(relatório em docs/TIL_SQUAD_INTELLIGENCE.md):
+- ✅ Menu do topo simples de novo: Escalação · Scout · Chat · Buscar · Comparar (`app.MENU_ORDER/MENU_LABELS`; o menu
+  "por produtos" da rodada 29 saiu do topo; `src/ui/products.py` fica para a vitrine).
+- ✅ Raio-X do elenco (`src/recruitment/squad_intel.py`, Scout › 🩻 Raio-X e reforços, aba padrão): situação A estrutural /
+  B melhoria / C oportunidade / D sem necessidade por posição, com papéis (titular, reserva, 3ª opção, jovem), quem pode
+  sair, contrato, queda nos jogos grandes (evaluations.parquet), característica-chave ausente e o que o reforço precisa ser.
+- ✅ Registro de mercado com status (`src/recruitment/market_intel.py`, tabela `til_market_notes`, aba 📰 Mercado e
+  contratos): oficial/confirmado/cadastro/observado/reportado/informado/rumor, histórico, finanças do clube (restrita/
+  normal/forte). Notas da conversa entram como "informado por você" (Corinthians, Palmeiras, Fagner, William, Kauã
+  Moraes, Jonathan Jesus, Vitinho, Arana, Joaquim, Dodô) — não conferidas em fonte, editáveis.
+- ✅ Reforços por faixa (`src/recruitment/opportunities.py`): sem custo / barato / jovem / pronto / acima da verba; nunca pior
+  que o atual (salvo jovem de potencial), característica "melhor" só com números dos dois lados, rival direto e ídolo de
+  rival fora com o motivo, "já jogou no clube" marcado.
+- ✅ Equipe de agentes (`src/intelligence/agents/`): Coordenador, Elenco, Mercado, Scout, Tático, Desempenho, Fiscalizador,
+  Auditor num quadro de mensagens com evidência, vetos e divergências visíveis, impressão digital e registro em
+  data/learning/agent_traces.jsonl; no Chat ("que lateral o Cruzeiro deveria contratar?", "por que?", "mais barato?") e
+  na aba Raio-X. Validação na base real: `site-diagnostico.yml` com `raio_x=sim` (`scripts/raio_x_clubes.py`).
+- ✅ Relatório do olheiro (`src/scout/player_report.py`, página do jogador): liga, nacionalidade+idade, mundo e evolução;
+  rótulo só com prova (P90 liga/país, P75 mundo, "elite mundial" só P95 em liga de nível ≥ 0,70).
+- Limites: sem fonte aberta de transferências em tempo real, salário ou vontade do atleta; "Calma Moraes" lido como Kauã Moraes.
+
+Rodada 31 (24/12/2026, 1.540 testes verdes, prova fixa 232/232) — "por que não o X?", scout reverso, 2 vagas de zagueiro:
+- ✅ Chat: "e o Vitinho?"/"por que não o X?" aplica a MESMA régua da lista a um nome (`opportunities.explain`) e diz a 1ª
+  regra que barra (ídolo/rival primeiro, posição, nota, idade, preço, mercado, nível com o número que faltou, veto do
+  Fiscalizador pelo nome completo) ou a faixa em que ele entraria; homônimos pela posição e pelas notas, mesma pessoa
+  em duas fontes vira uma, ambíguo lista as opções (`find_named`).
+- ✅ Scout reverso (`src/recruitment/reverse.py`): "onde o X encaixaria?" no Chat e "🧭 Onde ele seria reforço" na
+  página do jogador — ganho na posição, patamar do elenco, rival, fluxo do mercado, dinheiro estimado pela folha de valores.
+- ✅ Zagueiro com 2 vagas (`squad_intel.STARTERS`): régua = titular mais fraco que fica. Jovem já no nível do titular =
+  pronto/rótulo próprio; perfil diferente (+2 e melhor em 2+ características) = pronto.
+- Base real: Vitinho 78 × William 74 sem característica acima dos atuais → não passa (situação C); Dodô passa como sem
+  custo; Coronel 70/Palacios 73 abaixo do 2º titular (76); Kaiki cabe em 153 clubes. Detalhe em TIL_SQUAD_INTELLIGENCE §9.
+
+Rodada 34 (24–26/12/2026, 2.371 testes verdes, prova fixa 232/232; ramo `claude/r34-excelencia`, PR #52 em rascunho,
+SEM merge; relatório docs/RODADA_34_RELATORIO.md e, com os números que valem, docs/RODADA_34_TERCEIRA_CONFERENCIA.md;
+código testado em 72be1ac; 2ª revisão do ChatGPT PENDENTE — não dizer que o G10 está aprovado):
+- ✅ "Equipe de agentes" virou "etapas de conferência" (regras fixas em sequência, não IAs): contrato e tempo por etapa
+  (`team.STEPS`); achou 2 falhas caladas (Auditor com ganho desconhecido; varredura sem `potencial` → 0 nomes).
+- ✅ Abas do Understat só com dado guardado (`src/ui/understat_tabs.py`); aba "📈 Temporada (xG)" do clube volta com o
+  xG da ESPN/Opta e FotMob guardada (`club_xg_base`); `match_picker.py` removido.
+- ✅ Âncora das notas 23–47× mais rápida com resultado idêntico; Raio-X 1ª pergunta 49 → 35 s em processo frio (16 s
+  são o download), outros clubes ~5 s.
+- ✅ Chat: "e para a lateral esquerda?/e até 3 milhões?" refaz o último pedido trocando só o filtro (`query.refine`);
+  "e se eu mudar para 4-2-3-1?" refaz o raio-X no desenho (`squad_intel.formation_plan`, `xray(starters=)`,
+  `team.formation_answer`); "mais de X anos" passa a valer.
+- ✅ Raio-X: ♻️ redundância (`squad_intel.surplus`) e ⏳ planejamento de 3 temporadas (`succession`, titular aos 33).
+- ✅ Pré-jogo: as 3 leituras do rival viram a aba "🔍 Rival" com seletor (8 → 5 abas).
+- ✅ Os 4 motores do Scout (`motores=sim`, `scripts/motores_scout.py`, base CHEIA e comprador completo; as baterias até
+  c772001 usavam a base reduzida e não valem): na tela 0–43 nomes em comum em ~300; com os MESMOS jogadores e filtros
+  (`src/validation/engine_compare.py`) 19–53% do top 5, 3–12× o sorteio; o que sobra é critério, não erro. Núcleo canônico
+  `src/recruitment/core.py` EXPERIMENTAL, só com `TIL_SCOUT_NUCLEO=1` — **continua desligado: a régua dele não supera
+  "jogou mais minutos que o titular"** (contratações reais do Transfermarkt, corte na data exata, controles, 5.000 sorteios).
+- ✅ Validação (`validacao=sim`, `src/validation/`): `backtest.py`, `contexts.py` (qual previsor acerta mais por função,
+  idade, liga, valor, com Holm), `gates.py` (porta de entrada de cada motor em contratações reais), `minutes_check.py`
+  (minutos conferidos com as aparições do Transfermarkt), `ratings_compare.py` (`sondagem=notas`: notas antes × depois).
+- ✅ Uma partida, um clube e um atleta por vez (`src/data_hub/same_match.py`, `match_sides.py`): a mesma partida em duas
+  fontes conta 1×, reconhecida pelos atletas; nome único do clube, da temporada e do atleta ("Andy" × "Andrew Robertson"),
+  com veto se os dois nomes estão na mesma relação ou no mesmo elenco (`Lists`). NUNCA ligar atleta ao time pela grafia do clube.
+- ✅ Notas mudam quando este ramo entrar: posição da ESPN lida (`engine.espn_positions`), cobertura por PARTIDA
+  (`scout/measured.py`; ausente ≠ zero), por 90 só nos minutos medidos, segunda divisão com nível próprio
+  (`evaluation.second_division`), homônimos sem minutos em dobro. Tamanho medido na terceira conferência, item 7.
+- ✅ Empates com ordem declarada (`src/scout/ordering.py::rank_by`): sem isso a lista mudava de computador para computador.
+  Jogador do próprio clube nunca é sugerido (`src/scout/ownership.py`).
+- ✅ xG do clube: partidas de mesmo dia, rival, mando e placar em competições diferentes ficam separadas; "possível
+  excedente"/"alerta de planejamento" no lugar de certezas sobre o elenco.
+- ✅ Missão forense (docs/RODADA_34_AUDITORIA_FORENSE.md): a regressão 27→568 repetidas / 89→659 notas perdidas vinha do `91a42d9` + regra antiga de `identity_sanity`; no código final 24 / 82, e a fotografia nova é recusada se a
+  identidade criar linhas demais. Os pesos trocavam sozinhos (P1-07): resolvido na missão final.
+- ✅ **Missão final (26/12/2026; docs/MISSAO_FINAL_ENTREGA.md):** pesos da nota FIXOS por decisão do dono — 60% mercado, 10% desempenho, 20% notas dos
+  jogos, 10% nível — em `src/scout/note_method.py` (`VERSION`; mudar exige versão nova, motivo em `HISTORY` e teste). A calibragem só audita, NUNCA troca.
+  Falta de dado sai da conta (peso real por atleta em `ovr_peso_*`); painel "A nota por dentro" separa nota, campo e mercado. Fase boa não passa da
+  referência do dono. Porte do clube = `clube_valor_soma_eur` (fora da nota). Sugestões mostradas ficam em data/learning/scout_sugestoes.jsonl
+  (`suggestion_log`). `backup_local --conferir/--restaurar`. Fotografia v34 (`scout_v34`). Aberta só a P1-01 (piso de quem não tem valor) — decisão do dono.
+- Conferido (`sondagem=34`): Ferran Torres no PSG e Álex Jiménez na Fiorentina são transferências na base (ESPN/FotMob),
+  não erro.
 
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).

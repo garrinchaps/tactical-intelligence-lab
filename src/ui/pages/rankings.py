@@ -313,7 +313,7 @@ def _profile(row, ev) -> None:
     same = ev[(ev["family"] == row["family"]) & (ev["funcao"] == row["funcao"])].dropna(subset=["geral_entre_ligas"])
     if len(same) > 1:
         st.markdown("**Comparação com a mesma função (todas as competições, régua ‘geral entre ligas’)**")
-        top = same.sort_values("geral_entre_ligas", ascending=False).head(8)
+        top = same.sort_values("geral_entre_ligas", ascending=False, kind="stable").head(8)
         styled_dataframe(top[["player_name", "team_name", "comp", "minutes", "desempenho_90", "geral_entre_ligas"]].rename(
             columns={"player_name": "Jogador", "team_name": "Time", "comp": "Competição", "minutes": "Minutos",
                      "desempenho_90": "Desempenho/90", "geral_entre_ligas": "Geral entre ligas"}),

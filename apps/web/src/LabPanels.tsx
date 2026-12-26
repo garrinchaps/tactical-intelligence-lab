@@ -36,7 +36,11 @@ export function reconcileMatch(selected: number | null, available: Match[]): { i
 
 export function LabAssistant({ matches }: { matches: Match[] }) {
   const analyzable = useMemo(() => matches.filter((m) => m.data_level === "EVENTS" || m.data_level === "BOXSCORE"), [matches]);
-  const [matchId, setMatchId] = useState<number | null>(null);
+  const [matchId, setMatchIdState] = useState<number | null>(null);
+  // A escolha mais recente, lida pelo efeito abaixo. O efeito roda depois da pintura e guarda o valor da renderização em
+  // que nasceu: sem isto, uma troca feita nesse intervalo era desfeita pela 1ª partida da lista.
+  const chosen = useRef<number | null>(null);
+  const setMatchId = (id: number | null) => { chosen.current = id; setMatchIdState(id); };
   const [notice, setNotice] = useState("");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<LabAnswer | null>(null);
@@ -47,22 +51,23 @@ export function LabAssistant({ matches }: { matches: Match[] }) {
   useEffect(() => () => controller.current?.abort(), []);
 
   useEffect(() => {
-    const r = reconcileMatch(matchId, analyzable);
-    if (r.id !== matchId) {
-      if (matchId !== null && r.reset) {
+    const now = chosen.current;
+    const r = reconcileMatch(now, analyzable);
+    if (r.id !== now) {
+      if (now !== null && r.reset) {
         setNotice(`A partida escolhida saiu da lista com o filtro atual; voltei para ${matchLabel(r.reset)}.`);
         controller.current?.abort();
         setAnswer(null);
         setReport(null);
         setBusy(false);
-      } else if (r.id === null && matchId !== null) {
+      } else if (r.id === null && now !== null) {
         setNotice("A partida escolhida saiu da lista com o filtro atual.");
         setAnswer(null);
         setReport(null);
       }
       setMatchId(r.id);
     }
-  }, [analyzable, matchId]);
+  }, [analyzable]);
 
   // enquanto o efeito acima não preencheu matchId, vale a 1ª partida analisável (clique cedo não se perde)
   const current = matchId ?? reconcileMatch(null, analyzable).id;

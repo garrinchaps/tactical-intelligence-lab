@@ -664,13 +664,15 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
                                "competition_name, match_date FROM matches WHERE match_id = ?", (int(match_id),))
         finally:
             conn.close()
-        from src.data_hub import license_policy as lic
+        from src.data_hub import license_policy as lic, xg
 
         if not rows or not lic.is_public(rows[0].get("data_source")):   # fonte barrada = mesma resposta de inexistente
             raise HTTPException(status_code=404, detail="Partida não encontrada.")
         meta = rows[0]
         db = _ReadOnlyDB(path)
         df = db.load_events(match_id) if meta.get("data_level") == "EVENTS" else None
+        known = xg.fill_unmeasured(df)
+        meta, df = xg.noted(meta, meta.get("data_source"), df, known)[0], known
         box = db.load_boxscore(match_id)
         return meta, (df if df is not None and not df.empty else None), box, db
 
@@ -678,6 +680,7 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     def lab_ask(payload: LabAskRequest) -> dict[str, Any]:
         """IA do laboratório: responde pelo MESMO cérebro do Assistente do app (rodada 27x; antes era o motor antigo).
         Sem resposta do cérebro, cai no motor anterior. Não registra nada pela API."""
+        from src.data_hub import xg
         from src.intelligence.lab_ai import brain
         from src.intelligence.lab_ai import engine as lab
         from src.intelligence.lab_ai.clean import clean
@@ -703,12 +706,12 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         if b and b.get("markdown"):
             # TIL-AI-094: o cérebro ainda não devolve a lista de fatos que leu — null + "nao_instrumentado", nunca
             # um 0 que pareça "leu zero fatos"
-            return {"match": meta, **_checked(clean(b["markdown"], payload.question)),
+            return {"match": meta, **_checked(xg.label(clean(b["markdown"], payload.question), meta)),
                     "engine": "lab_brain:" + str(b.get("intent") or ""), "n_facts": None, "facts": None,
                     "facts_status": "nao_instrumentado", "intent": b.get("intent"), "confianca": b.get("confianca")}
         r = lab.answer(payload.question, meta, df, box, payload.focus, db=db)
         facts = [{k: f[k] for k in ("key", "team", "player", "score")} for f in r["facts"]]
-        return {"match": meta, **_checked(r["markdown"]), "engine": r["engine"], "n_facts": len(facts),
+        return {"match": meta, **_checked(xg.label(r["markdown"], meta)), "engine": r["engine"], "n_facts": len(facts),
                 "facts": facts, "facts_status": "instrumentado"}
 
     @app.get("/api/v1/matches/{match_id}/report", dependencies=[Depends(_limit)])

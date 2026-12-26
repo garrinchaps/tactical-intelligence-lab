@@ -19,7 +19,7 @@ on:
         default: "sim"
         type: string
       sondagem:
-        description: "Sondagem na base real (sim / 28t = temporada, posse e backtest das previsões / nao; só contagens e métricas agregadas)"
+        description: "Sondagem na base real (sim / 28t = temporada, posse e backtest das previsões / 34 = clube atual de nomes suspeitos / cobertura = o que cada fonte publica por jogador / notas = notas do Scout e dos Rankings com o código de app_ref × o deste ramo / identidade = precisão da ligação cadastro × jogos / nao; só contagens e métricas agregadas)"
         default: "nao"
         type: string
       validacao:
@@ -30,6 +30,18 @@ on:
         description: "Gera o arquivo público da vitrine (só contagens + fontes abertas) como artefato (sim/nao)"
         default: "nao"
         type: string
+      raio_x:
+        description: "Raio-X do elenco + etapas de conferência em clubes reais (sim/nao; resumo só com contagens, detalhe em artefato de 1 dia)"
+        default: "nao"
+      motores:
+        description: "R34: os 4 motores do Scout lado a lado (sim = base cheia, site = base reduzida, nao; resumo sem nomes, detalhe em artefato de 1 dia)"
+        default: "nao"
+        type: string
+
+      base:
+        description: "Versão da base a usar, ex. 20261224T183922Z (vazio = a mais nova). Só a base cheia; para comparar na mesma amostra"
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -37,11 +49,12 @@ permissions:
 jobs:
   medir:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 80
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       TIL_SITE_REPO: ${{ vars.TIL_SITE_REPO || 'garrinchaps/tactical-intelligence-db' }}
       PYTHONUNBUFFERED: "1"
+      TIL_BASE_VERSAO: ${{ inputs.base }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,6 +79,38 @@ jobs:
         if: inputs.sondagem == 'sim'
         working-directory: app
         run: python ../tool/scripts/sondagem_dados.py
+      - name: Sondagem da rodada 34 (de onde vem o clube atual de nomes suspeitos do Scout)
+        if: inputs.sondagem == '34'
+        working-directory: app
+        run: python ../tool/scripts/sondagem_34.py
+      - name: Sondagem da cobertura por jogador (métricas e posições de cada fonte)
+        if: inputs.sondagem == 'cobertura'
+        working-directory: app
+        timeout-minutes: 30
+        run: python ../tool/scripts/sondagem_cobertura.py
+      - name: Notas antes × depois (código de app_ref × o deste ramo, na mesma base)
+        if: inputs.sondagem == 'notas'
+        working-directory: app
+        timeout-minutes: 70     # duas montagens do mercado (≈ 10 min cada) e os 4 motores nos dois mercados
+        run: python ../tool/scripts/antes_depois_notas.py
+      - name: Guardar o detalhe do antes × depois
+        if: inputs.sondagem == 'notas'
+        uses: actions/upload-artifact@v4
+        with:
+          name: antes_depois_notas
+          path: app/antes_depois_notas.md
+          retention-days: 1
+      - name: Precisão da ligação entre o cadastro e os jogos (data de nascimento escondida e conferida depois)
+        if: inputs.sondagem == 'identidade'
+        working-directory: app
+        run: python ../tool/scripts/sondagem_identidade.py
+      - name: Guardar os casos da identidade
+        if: inputs.sondagem == 'identidade'
+        uses: actions/upload-artifact@v4
+        with:
+          name: identidade
+          path: app/identidade.md
+          retention-days: 1
       - name: Sondagem da rodada 28t (temporada, janelas e backtest das previsões)
         if: inputs.sondagem == '28t'
         working-directory: app
@@ -73,7 +118,7 @@ jobs:
       - name: Validação fora da amostra das notas (rodada 29)
         if: inputs.validacao == 'sim'
         working-directory: app
-        timeout-minutes: 40
+        timeout-minutes: 55     # rodada 34: corte exato em todas as contratações (≈ 365 datas em 3 processos)
         run: python ../tool/scripts/validacao_backtest.py
       - name: Arquivo público da vitrine (rodada 29)
         if: inputs.vitrine == 'sim'
@@ -87,6 +132,32 @@ jobs:
           name: vitrine_publica
           path: app/vitrine_publica.json
           retention-days: 7
+      - name: Raio-X do elenco e equipe de agentes (rodada 30)
+        if: inputs.raio_x == 'sim'
+        working-directory: app
+        timeout-minutes: 30
+        run: python ../tool/scripts/raio_x_clubes.py
+      - name: Guardar o detalhe do raio-X
+        if: inputs.raio_x == 'sim'
+        uses: actions/upload-artifact@v4
+        with:
+          name: raio_x
+          path: app/raio_x.md
+          retention-days: 1
+      - name: Quatro motores do Scout lado a lado (rodada 34)
+        if: inputs.motores == 'sim' || inputs.motores == 'site'
+        working-directory: app
+        timeout-minutes: 40
+        env:
+          TIL_MOTORES_BASE: ${{ inputs.motores == 'site' && 'site' || 'cheia' }}
+        run: python ../tool/scripts/motores_scout.py
+      - name: Guardar o detalhe dos motores
+        if: inputs.motores == 'sim' || inputs.motores == 'site'
+        uses: actions/upload-artifact@v4
+        with:
+          name: motores_scout
+          path: app/motores_scout.md
+          retention-days: 1
       - name: Memória de cada passo da preparação
         if: inputs.passos == 'sim'
         working-directory: app

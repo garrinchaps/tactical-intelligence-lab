@@ -7,7 +7,7 @@ Votos 👍/👎 aparecem como nota humana separada (origem: você) e não mudam 
 from __future__ import annotations
 
 import html
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 import pandas as pd
 import streamlit as st
@@ -15,7 +15,7 @@ import streamlit as st
 from src.recruitment import alternatives as Al
 from src.recruitment import decide as Dc
 from src.recruitment import needs as Nd
-from src.recruitment.profile import DEALS, OBJECTIVES, RISKS, ROLES_IN_SQUAD, TRAITS, SearchProfile, from_need
+from src.recruitment.profile import DEALS, FORM_AGE, OBJECTIVES, RISKS, ROLES_IN_SQUAD, TRAITS, SearchProfile, from_need
 from src.scout import roles as R
 from src.scout.engine import ROLE_LABELS
 from src.ui.components import comparison_table, empty_state
@@ -105,8 +105,8 @@ def _profile_form(needs: list, team: str, budget: Optional[float], key: str) -> 
         role_sq = c.selectbox("Para ser", list(ROLES_IN_SQUAD), index=list(ROLES_IN_SQUAD).index(base.papel_no_elenco),
                               format_func=ROLES_IN_SQUAD.get)
         d, e, f = st.columns(3)
-        amin = d.number_input("Idade mínima", 15, 45, int(base.idade_min or 16))
-        amax = e.number_input("Idade máxima", 15, 45, int(base.idade_max or 34))
+        amin = d.number_input("Idade mínima", 15, 45, int(base.idade_min or FORM_AGE[0]))
+        amax = e.number_input("Idade máxima", 15, 45, int(base.idade_max or FORM_AGE[1]))
         verba = f.number_input("Verba de transferência (€ mi, 0 = desconhecida)", 0.0, 500.0,
                                float((base.orcamento_eur or 0) / 1e6), step=.5)
         g, h, i = st.columns(3)
@@ -208,7 +208,7 @@ def _dossier(row: Dict[str, Any], rk: pd.DataFrame) -> None:
 
 def render(team: str, version: str, universe: pd.DataFrame, roster: pd.DataFrame, buyer: Dict[str, Any],
            country: str, competition: str = "", votes: Optional[Dict[str, Any]] = None,
-           used_roles: Optional[set] = None) -> None:
+           used_roles: Optional[set] = None, nossos: Optional[Callable[[pd.DataFrame], pd.DataFrame]] = None) -> None:
     key = "".join(ch for ch in str(team).lower() if ch.isalnum())[:40]
     if roster is None or roster.empty:
         st.info("Sem elenco identificado do clube: o diagnóstico precisa do elenco (escalações/elenco inscrito).")
@@ -222,10 +222,13 @@ def render(team: str, version: str, universe: pd.DataFrame, roster: pd.DataFrame
         return
     with st.spinner("Medindo qualidade, encaixe na função, potencial e viabilidade..."):
         res = Dc.evaluate(universe, prof, buyer=buyer, buyer_country=country, roster=roster, votes=votes,
-                          competition=competition, buyer_league=str((buyer or {}).get("liga") or competition))
+                          competition=competition, buyer_league=str((buyer or {}).get("liga") or competition), nossos=nossos)
     if res["erros"]:
         st.warning("Perfil incompleto: " + "; ".join(res["erros"]))
         return
+    from src.scout import suggestion_log
+
+    suggestion_log.record("recrutamento", team, res["ranking"], posicao=str(getattr(prof, "posicao", "") or ""))
     row = _ranking_block(res, key)
     if row:
         _dossier(row, res["ranking"])

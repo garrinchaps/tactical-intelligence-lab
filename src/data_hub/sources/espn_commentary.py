@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.data_lake.ids import letters
+
 SOURCE = "espn_narracao"
 
 # centro aproximado de cada zona narrada (StatsBomb 120×80, ataque para a direita; y pequeno = esquerda do atacante)
@@ -120,7 +122,7 @@ def parse_shot(text: str) -> Optional[Dict[str, Any]]:
 def _tokens(name: str) -> set:
     import unicodedata
 
-    t = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode().lower()
+    t = unicodedata.normalize("NFKD", letters(name)).encode("ascii", "ignore").decode().lower()
     return {w for w in re.split(r"[^a-z0-9]+", t) if len(w) >= 3 and w not in ("club", "clube", "futebol", "esporte")}
 
 
@@ -230,7 +232,7 @@ def parse(commentary: List[Dict[str, Any]], teams: Tuple[str, str] = ("", "")) -
 def _fold(name: str) -> str:
     import unicodedata
 
-    t = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode().lower()
+    t = unicodedata.normalize("NFKD", letters(name)).encode("ascii", "ignore").decode().lower()
     return " ".join(re.sub(r"[^a-z0-9 ]", " ", t).split())
 
 

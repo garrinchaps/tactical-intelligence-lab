@@ -5,7 +5,7 @@ Usa dados observados do lake/SQLite; estimativas financeiras e projeções táti
 
 from __future__ import annotations
 
-from src.data_hub.gender import comp_sql
+from src.data_hub.gender import comp_country, comp_sql
 import hashlib
 import json
 from collections import Counter
@@ -13,6 +13,7 @@ import math
 import re
 import sqlite3
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -20,6 +21,8 @@ import numpy as np
 import pandas as pd
 
 from src.data_lake.ids import player_core, team_core
+from src.scout.measured import measured, per90, together
+from src.scout.ordering import rank_by
 from src.squad.formations import FORMATIONS, fit, natural_role
 
 ROLE_LABELS = {
@@ -96,9 +99,28 @@ def _raw_keys(raw_key) -> tuple:
     return tuple(raw_key) if isinstance(raw_key, (tuple, list)) else (raw_key,)
 
 
-def derived_rates(out):
+# taxa → (certos, tentados, mínimo de tentativas); o duelo não tem "disputados": são os ganhos + os perdidos
+RATES = {"pass_rate_pct": ("passes_acc", "passes_tot", 40), "duel_rate_pct": ("duel_won", "duel_lost", 15),
+         "aerial_pct": ("aerials_won", "aerials_tot", 8), "dribble_pct": ("dribbles", "dribbles_tot", 6),
+         "cross_pct": ("crosses_acc", "crosses_tot", 8), "long_ball_pct": ("long_balls", "long_balls_tot", 10),
+         "shot_acc_pct": ("shots_on_target", "shots", 8)}
+
+
+def _same_games(rows: pd.DataFrame, group: np.ndarray, index: pd.Index, weight=1.0) -> Dict[str, tuple]:
+    """Rodada 34: certos e tentados de cada taxa somados só nas atuações em que a fonte mediu os dois (`measured.together`)."""
+    out = {}
+    for rate, (a, b, _) in RATES.items():
+        if a in rows and b in rows:
+            x, y = together(pd.to_numeric(rows[a], errors="coerce") * weight, pd.to_numeric(rows[b], errors="coerce") * weight)
+            t = pd.DataFrame({"a": x, "b": x + y if rate == "duel_rate_pct" else y}).groupby(group).sum(min_count=1).reindex(range(len(index)))
+            out[rate] = (pd.Series(t["a"].to_numpy(), index=index), pd.Series(t["b"].to_numpy(), index=index))
+    return out
+
+
+def derived_rates(out, same: Optional[Dict[str, tuple]] = None):
     """% de acerto a partir das SOMAS (passe, duelo, aéreo, drible, cruzamento, bola longa, chute no alvo). Funciona
-    com dict (um atleta) ou DataFrame (vários). Amostra mínima por taxa; abaixo dela fica vazio (não é zero)."""
+    com dict (um atleta) ou DataFrame (vários). Amostra mínima por taxa; abaixo dela fica vazio (não é zero).
+    `same`: os certos e tentados das mesmas atuações (`_same_games`), quando quem chama tem as linhas."""
     def rate(ok, tot, mn):
         a, b = out.get(ok), out.get(tot)
         if isinstance(out, dict):
@@ -124,6 +146,8 @@ def derived_rates(out):
              "aerial_pct": rate("aerials_won", "aerials_tot", 8), "dribble_pct": rate("dribbles", "dribbles_tot", 6),
              "cross_pct": rate("crosses_acc", "crosses_tot", 8), "long_ball_pct": rate("long_balls", "long_balls_tot", 10),
              "shot_acc_pct": rate("shots_on_target", "shots", 8)}
+    for k, (a, b) in (same or {}).items():
+        rates[k] = (100 * a / b.where(b >= RATES[k][2])).round(1)
     for k, v in rates.items():
         out[k] = v
     if isinstance(out, dict):
@@ -133,7 +157,7 @@ def derived_rates(out):
         if out.get("duels_won_pct") is None:
             out["duels_won_pct"] = rates["duel_rate_pct"]
     else:
-        out.drop(columns=["_duel_tot"], inplace=True)
+        del out["_duel_tot"]                                 # no próprio quadro: quem chama usa o mesmo objeto
         out["pass_accuracy_pct"] = (pd.to_numeric(out["pass_accuracy_pct"], errors="coerce") if "pass_accuracy_pct" in out
                                     else pd.Series(np.nan, index=out.index)).combine_first(rates["pass_rate_pct"])
         out["duels_won_pct"] = (pd.to_numeric(out["duels_won_pct"], errors="coerce") if "duels_won_pct" in out
@@ -276,74 +300,6 @@ def _money(value: Any) -> Optional[float]:
     return n * (1e9 if unit == "bn" else 1e6 if unit == "m" else 1e3 if unit == "k" else 1.0)
 
 
-def _player_season_totals(rows: pd.DataFrame) -> Dict[str, Any]:
-    """Resume uma amostra sem reabrir o mesmo JSON para cada indicador."""
-    out: Dict[str, Any] = {}
-    mins = pd.to_numeric(rows.get("minutes"), errors="coerce").fillna(0)
-    total_minutes = float(mins.sum())
-    out["minutos"] = int(total_minutes)
-    out["jogos"] = int(rows["match_id"].nunique()) if "match_id" in rows else len(rows)
-    rating_column = "rating_ajustada" if "rating_ajustada" in rows else "rating"
-    ratings = pd.to_numeric(rows.get(rating_column), errors="coerce")
-    valid = ratings.notna() & (mins > 0)
-    out["rating_media"] = round(float(np.average(ratings[valid], weights=mins[valid])), 2) if valid.any() else None
-    out["ultimo_jogo"] = _safe_str(rows["match_date"].max()) if "match_date" in rows else ""
-    date_values = rows["match_date"].dropna().astype(str) if "match_date" in rows else pd.Series(dtype=str)
-    from src.squad.planner import national_team_key
-
-    club_only = rows[~rows["team_name"].map(lambda t: bool(national_team_key(str(t or ""))))] if "team_name" in rows else rows
-    if not club_only.empty:                              # seleção não é clube
-        rows_c = club_only
-        date_values = rows_c["match_date"].dropna().astype(str) if "match_date" in rows_c else pd.Series(dtype=str)
-    else:
-        rows_c = rows
-    latest = rows_c.loc[date_values.idxmax()] if not date_values.empty else (rows_c.iloc[-1] if len(rows_c) else {})
-    out["ultimo_time"] = _safe_str(latest.get("team_name", "")) if isinstance(latest, pd.Series) else ""
-    out["ultima_competicao"] = _safe_str(latest.get("competition_name", "")) if isinstance(latest, pd.Series) else ""
-
-    # load_player_history injeta _parsed_stats por jogador. Isso evita fazer json.loads repetidamente
-    # em cada métrica, temporada e janela de 12 meses. Chamadas externas continuam aceitando stats_json.
-    if "_parsed_stats" in rows:
-        parsed_stats = [x if isinstance(x, dict) else {} for x in rows["_parsed_stats"].tolist()]
-    else:
-        parsed_stats = [_json_obj(x) for x in rows.get("stats_json", pd.Series(dtype=object)).tolist()]
-
-    for out_key, raw_key in COUNT_KEYS.items():
-        keys = _raw_keys(raw_key)
-        vals = [next((_num(item.get(k)) for k in keys if _num(item.get(k)) is not None), None) for item in parsed_stats]
-        vals = [value for value in vals if value is not None]
-        out[out_key] = float(sum(vals)) if vals else None
-    if out["minutos"] > 0:
-        for k in P90_KEYS:
-            v = out.get(k)
-            out[k + "_p90"] = round(v * 90 / total_minutes, 3) if v is not None else None
-    out["pass_accuracy_pct"] = None
-    out["duels_won_pct"] = None
-    for stat_key in ("accurate_passes_pct", "pass_accuracy", "pass_accuracy_pct"):
-        vals = [_num(item.get(stat_key)) for item in parsed_stats]
-        vals = [v for v in vals if v is not None]
-        if vals:
-            out["pass_accuracy_pct"] = round(float(np.mean(vals)), 2)
-            break
-    for stat_key in ("duels_won_pct", "duelsWonPercentage"):
-        vals = [_num(item.get(stat_key)) for item in parsed_stats]
-        vals = [v for v in vals if v is not None]
-        if vals:
-            out["duels_won_pct"] = round(float(np.mean(vals)), 2)
-            break
-    derived_rates(out)
-    # O histórico pode chegar sem ordenação global (evita ordenar centenas de milhares de linhas no SQL).
-    # A forma deve sempre refletir os cinco jogos mais recentes, independentemente da ordem de entrada.
-    if "match_date" in rows:
-        form_rows = pd.DataFrame({"match_date": rows["match_date"].astype(str), "rating": ratings})
-        form_rows = form_rows.sort_values("match_date", ascending=True, kind="stable")
-        form_values = pd.to_numeric(form_rows["rating"], errors="coerce").dropna().tail(5)
-    else:
-        form_values = ratings.dropna().tail(5)
-    out["forma_5"] = [round(float(x), 2) for x in form_values.tolist()]
-    return out
-
-
 def _history_numeric(values: pd.Series) -> pd.Series:
     """Conversão numérica vetorizada equivalente ao _num usado nas estatísticas JSON."""
     numeric = pd.to_numeric(values, errors="coerce")
@@ -356,8 +312,16 @@ def _history_numeric(values: pd.Series) -> pd.Series:
     return numeric
 
 
-def _history_group_totals(rows: pd.DataFrame, group_keys: List[str]) -> pd.DataFrame:
-    """Agrega métricas de vários atletas/temporadas em operações vetorizadas do Pandas."""
+def _measured_minutes(rows: pd.DataFrame, minutes: pd.Series, group: np.ndarray, index: pd.Index, names: Iterable[str]) -> pd.DataFrame:
+    """Minutos de cada grupo nas atuações em que cada número foi medido (`minutes` já com o peso do tempo, quando houver)."""
+    m = minutes.to_numpy(dtype=float)
+    return pd.DataFrame({k: np.bincount(group, weights=m * rows[k].notna().to_numpy(), minlength=len(index)) for k in names}, index=index)
+
+
+def _history_group_totals(rows: pd.DataFrame, group_keys: List[str],
+                          spellings: Optional[Dict[str, List[str]]] = None) -> pd.DataFrame:
+    """Agrega métricas de vários atletas/temporadas em operações vetorizadas do Pandas.
+    `spellings`: todas as grafias de cada clube (o cadastro pode usar a que não ficou como nome)."""
     if rows.empty:
         return pd.DataFrame()
 
@@ -384,10 +348,11 @@ def _history_group_totals(rows: pd.DataFrame, group_keys: List[str]) -> pd.DataF
     for name in metric_names:
         out[name] = metric_sums[name]
 
+    # rodada 34: divide pelos minutos dos jogos em que o número foi MEDIDO, não por todos (`_metrics` deixa vazio onde não foi)
+    group = grouped.ngroup().to_numpy()
+    of_metric = _measured_minutes(rows, rows["_minutes_num"], group, out.index, P90_KEYS)
     for name in P90_KEYS:
-        out[name + "_p90"] = (
-            out[name] * 90 / out["minutos"].replace(0, np.nan)
-        ).round(3)
+        out[name + "_p90"] = per90(out[name], of_metric[name], out["minutos"]).round(3)
 
     pass_means = grouped[["_pass_accurate_passes_pct", "_pass_pass_accuracy",
                           "_pass_pass_accuracy_pct"]].mean()
@@ -401,7 +366,7 @@ def _history_group_totals(rows: pd.DataFrame, group_keys: List[str]) -> pd.DataF
         duel_means["_duels_duelsWonPercentage"]
     )
     out["duels_won_pct"] = duels.round(2)
-    derived_rates(out)
+    derived_rates(out, _same_games(rows, group, out.index))
 
     # Uma única ordenação atende forma dos últimos cinco jogos e seleção do registro mais recente.
     chronological = rows.sort_values("match_date", ascending=True, kind="stable")
@@ -436,16 +401,49 @@ def _history_group_totals(rows: pd.DataFrame, group_keys: List[str]) -> pd.DataF
     # ANTERIOR — Zé Lucas no Sport já jogando pelo Cruzeiro ficava sem valor de mercado)
     try:
         if not club_rows.empty:
-            cmap = {t: team_core(str(t)) for t in club_rows["team_name"].dropna().unique()}
+            cores = lambda t: tuple(sorted({team_core(str(n)) for n in (spellings or {}).get(t) or [t]}))
+            cmap = {t: cores(t) for t in club_rows["team_name"].dropna().unique()}
             tmp = club_rows[group_keys].copy()
-            tmp["_tc"] = club_rows["team_name"].map(cmap).fillna("")
-            tmp = tmp[tmp["_tc"] != ""].drop_duplicates()
+            tmp["_tc"] = club_rows["team_name"].map(cmap)
+            tmp = tmp.dropna(subset=["_tc"]).drop_duplicates().explode("_tc")
+            tmp = tmp[tmp["_tc"].fillna("") != ""].drop_duplicates()
             th = tmp.groupby(group_keys, dropna=False, sort=False, observed=True)["_tc"].agg(
                 lambda x: "|".join(sorted(set(x))))
             out["times_hist"] = th.reindex(out.index).fillna("")
     except Exception:
         pass
     return out
+
+
+RARE = {"errors": "passes_acc"}      # a fonte só escreve quando acontece; passes contados = partida com ficha detalhada
+
+
+def _metrics(raw: pd.DataFrame) -> pd.DataFrame:
+    """Os números do JSON em colunas (cada JSON é lido uma vez). Rodada 34: 0 onde a fonte mediu e o atleta não teve (a FotMob não
+    escreve o zero), vazio onde ela não mediu — é o que decide por quais minutos o por 90 divide."""
+    fields = list(dict.fromkeys([k for v in COUNT_KEYS.values() for k in _raw_keys(v)] +
+                                ["accurate_passes_pct", "pass_accuracy", "pass_accuracy_pct", "duels_won_pct", "duelsWonPercentage"]))
+    stat = pd.DataFrame.from_records(raw["stats_json"].map(_json_obj).tolist(), columns=fields, index=raw.index)
+    cols: Dict[str, pd.Series] = {}
+    for out_key, raw_key in COUNT_KEYS.items():
+        col = pd.Series(np.nan, index=raw.index)
+        for k in _raw_keys(raw_key):
+            col = col.combine_first(_history_numeric(stat[k]))
+        cols[out_key] = col
+    for prefix, names in (("_pass_", ("accurate_passes_pct", "pass_accuracy", "pass_accuracy_pct")),
+                          ("_duels_", ("duels_won_pct", "duelsWonPercentage"))):
+        cols.update({prefix + k: _history_numeric(stat[k]) for k in names})
+    del stat
+    has = pd.DataFrame({k: cols[k].notna() for k in COUNT_KEYS})
+    place = raw["data_source"].astype(str) + "|" + raw["competition_name"].astype(str)
+    seen = measured(has, raw["match_id"], has["saves"] | raw["position"].map(_is_keeper), place, RARE)
+    cols.update({k: cols[k].mask(~has[k] & seen[k], 0.0) for k in COUNT_KEYS})
+    return pd.concat([raw.drop(columns=[c for c in cols if c in raw]), pd.DataFrame(cols, index=raw.index)], axis=1)
+
+
+@lru_cache(maxsize=512)
+def _is_keeper(position: Any) -> bool:
+    return _role(position) == "GK"
 
 
 def fill_positions_from_lineups(db, raw: pd.DataFrame) -> pd.DataFrame:
@@ -484,6 +482,103 @@ def fill_positions_from_lineups(db, raw: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def espn_positions(db, raw: pd.DataFrame) -> pd.DataFrame:
+    """Os códigos da ESPN (CM-L, CF-R, CD, SW, "F" = a vaga 9…) viram a função, com o leitor dos Rankings e da Escalação. Rodada 28r: sem
+    isso, quem só tinha esses códigos SUMIA do Scout. Rodada 34: "LM" e "RM" pelo DESENHO do time (o volante do 4-2-3-1 entrava como meia
+    aberto) e antes de juntar as fontes: depois, o código escrito numa linha da FotMob já não dizia de quem era."""
+    if raw is None or raw.empty or "position" not in raw:
+        return raw
+    from src.data_hub.match_sides import match_sides
+    from src.squad.positions import exact_roles, team_shapes_sql
+
+    pos = raw["position"].fillna("").astype(str).str.strip().str.upper()
+    x = raw[raw["match_id"].between(500_000_000, 1_999_999_999) & pos.ne("")]
+    if x.empty:
+        return raw
+    shape = pd.DataFrame(index=x.index, columns=["formation", "wide"], dtype=object)
+    flank = x[pos.loc[x.index].isin(["LM", "RM"])]
+    if not flank.empty:
+        sides = lambda d, ends: match_sides(d["match_id"], d["team_name"], *(d["match_id"].map(ends[c]) for c in ("home_team_name", "away_team_name")))
+        ends = flank.drop_duplicates("match_id").set_index("match_id")
+        with db.connect() as conn:
+            conn.execute("CREATE TEMP TABLE IF NOT EXISTS _shape_ids (match_id INTEGER PRIMARY KEY)")
+            conn.execute("DELETE FROM _shape_ids")
+            conn.executemany("INSERT INTO _shape_ids VALUES (?)", [(int(i),) for i in ends.index])
+            t = pd.read_sql_query(team_shapes_sql("SELECT match_id FROM _shape_ids"), conn)
+            conn.execute("DROP TABLE IF EXISTS _shape_ids")
+        key = lambda d: pd.MultiIndex.from_arrays([d["match_id"], sides(d, ends)])
+        t = t.set_index(key(t))
+        t = t[~t.index.duplicated() & (t.index.get_level_values(1) != "")]
+        shape.loc[flank.index] = t[["formation", "wide"]].reindex(key(flank)).to_numpy()
+    role = exact_roles(x["position"], pd.Series("espn", index=x.index), shape["formation"], shape["wide"])
+    return raw.assign(position=raw["position"].where(~raw.index.isin(role.index[role.ne("")]), role.reindex(raw.index)))
+
+
+def _one_match_once(raw: pd.DataFrame, db=None):
+    """Rodada 34: a mesma partida publicada por duas fontes conta uma vez, reconhecida pelos ATLETAS (`data_hub.same_match`, a regra dos
+    Rankings). Antes era pelo nome do clube: com nomes diferentes o atleta virava duas pessoas, e com nomes iguais ficava a linha com
+    mais números escritos (a da ESPN) e a nota da FotMob sumia.
+
+    Devolve as linhas que ficam, com o nome do clube e o rótulo da temporada mais usados, um nome por atleta em `_core` (as outras grafias
+    dele em `_grafias`) e `_side` (o lado do jogo), e todas as grafias de cada clube. Sem `stats_json`, a fonte da partida é a que dá nota
+    a mais atletas."""
+    from src.data_hub import same_match as SM
+    from src.data_hub.match_sides import match_sides
+    from src.scout.evaluation import registry_cores
+
+    raw = raw.sort_values(["match_id", "team_name", "player_name"], kind="stable").reset_index(drop=True)        # a consulta não tem ordem
+    raw["_side"] = match_sides(raw["match_id"], raw["team_name"], raw["home_team_name"], raw["away_team_name"])
+    d = pd.DataFrame({"match_id": raw["match_id"], "core": raw["_core"], "day": raw["match_date"].astype(str).str[:10],
+                      "home_score": raw["home_score"], "away_score": raw["away_score"], "comp": raw["competition_name"],
+                      "season": raw["season_name"], "team_name": raw["team_name"], "player_name": raw["player_name"],
+                      "minutes": pd.to_numeric(raw["minutes"], errors="coerce"), "rating": pd.to_numeric(raw["rating"], errors="coerce"),
+                      "position": raw["position"], "_fid": _fotmob_ids(raw)})
+    team = raw["_side"].where(raw["_side"].ne(""), "=" + raw["team_name"].astype(str))
+    d["game"], d["squad"] = SM.groups(d.assign(team=team, name=raw["team_name"]))
+    d["team_name"], d["season"] = SM.club_names(d), SM.season_names(d).where(raw["season_name"].notna())
+    pairs = pd.DataFrame({"name": d["team_name"], "raw": raw["team_name"]}).dropna().drop_duplicates()
+    spellings = pairs.groupby("name")["raw"].agg(sorted).to_dict()
+    own, d["core"] = d["core"], SM.athlete_names(d, registry_cores(), SM.Lists(db) if db is not None else None)                       # cada fonte escreve o atleta de um jeito
+    pick = _national(d["team_name"]) & d["_fid"].isna() & d["core"].eq(own)                 # na seleção, a grafia que ele tem no clube
+    new = pd.DataFrame({"own": own, "core": d["core"]})[own.ne(d["core"])].drop_duplicates()
+    new = new[~new["own"].duplicated(keep=False) & ~new["own"].isin(d.loc[d["_fid"].notna(), "core"])].set_index("own")["core"]
+    d["core"] = d["core"].where(~pick, own.map(new.to_dict()).astype(object).fillna(d["core"]))
+    other = pd.DataFrame({"team_name": d["team_name"], "core": d["core"], "own": own})[own.ne(d["core"])].drop_duplicates()
+    other = other.groupby(["team_name", "core"])["own"].agg(lambda c: "|".join(sorted(c)))
+    d["_grafias"] = other.reindex(pd.MultiIndex.from_frame(d[["team_name", "core"]])).fillna("").to_numpy() if len(other) else ""
+    twin = SM.twins(d)
+    if twin.any() and "stats_json" not in raw:
+        d = SM.one_source(d, d["rating"].notna().groupby(d["match_id"]).sum(), ("rating", "position", "_fid"))
+        raw = raw.loc[d.index]
+    elif twin.any():                                        # quantos dos números que o Scout lê cada fonte mede em cada partida
+        seen: Dict[Any, set] = {}
+        for mid, text, rated in zip(d.loc[twin, "match_id"], raw.loc[twin, "stats_json"], d.loc[twin, "rating"].notna()):
+            have = seen.setdefault(mid, set())
+            have.update(k for k, v in _json_obj(text).items() if v is not None)
+            if rated:
+                have.add("rating")
+        measured = pd.Series({m: sum(any(k in have for k in _raw_keys(v)) for v in (*COUNT_KEYS.values(), "rating"))
+                              for m, have in seen.items()})
+        d = SM.one_source(d, measured, ("rating", "position", "_fid"))                      # o id só a FotMob traz
+        raw = raw.loc[d.index]
+    return raw.assign(team_name=d["team_name"], season_name=d["season"], rating=d["rating"], position=d["position"], _fid=d["_fid"],
+                      _core=d["core"], _grafias=d["_grafias"]), spellings
+
+
+def written_names(d: pd.DataFrame, by: Sequence[str] = ()) -> Dict[Any, str]:
+    """{outra grafia (e as colunas `by`): o nome que ficou} de quem as fontes escrevem de mais de um jeito (`_grafias`). Fica de fora a
+    grafia que também é o nome de outro atleta, ou que serve a dois."""
+    x = d[["_core", "_grafias", *by]].drop_duplicates()
+    x = x[x["_grafias"].fillna("").ne("")]
+    x = x.assign(other=x["_grafias"].str.split("|")).explode("other")
+    key = lambda t, c: list(zip(t[c], *(t[b] for b in by))) if by else t[c].tolist()
+    mine, out, twice = set(key(d, "_core")), {}, set()
+    for k, name in zip(key(x, "other"), x["_core"]):
+        if out.setdefault(k, name) != name:
+            twice.add(k)
+    return {k: v for k, v in out.items() if k not in mine and k not in twice}
+
+
 ACTIVE_DAYS = 365          # rodada 24: janela para "atleta ativo" (entra no universo mesmo sem cadastro de mercado)
 ACTIVE_MIN_MINUTES = 90    # basta um jogo inteiro no último ano
 
@@ -499,13 +594,15 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     """
     report = progress if callable(progress) else (lambda _message: None)
     since = (date.today() - timedelta(days=int(days))).isoformat()
-    # rodada 10: só competições masculinas (o mercado do Transfermarkt é masculino; nomes iguais não se misturam)
+    # rodada 10: só competições masculinas (o mercado do Transfermarkt é masculino; nomes iguais não se misturam) — rodada 34: nos DOIS caminhos
+    men = comp_sql([], "m")
     query = f"""
         SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, p.stats_json,
-               m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name
+               m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name, m.home_score, m.away_score,
+               COALESCE(m.data_source, '') AS data_source
         FROM match_player_stats p
         JOIN matches m ON m.match_id = p.match_id
-        WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}
+        WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{men}
           AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')
     """
     try:
@@ -541,25 +638,25 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
                     ("idx_pstats_match_player_minutes",),
                 ).fetchone() is not None
                 if has_covering_index:
-                    active_query = """
+                    active_query = f"""
                         SELECT p.player_name, p.match_id, SUM(p.minutes) AS minutes
                         FROM matches AS m
                         CROSS JOIN match_player_stats AS p INDEXED BY idx_pstats_match_player_minutes
                         WHERE p.match_id = m.match_id
                           AND m.match_date >= ?
                           AND p.minutes > 0
-                          AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')
+                          AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload'){men}
                         GROUP BY p.player_name, p.match_id
                     """
                 else:
-                    active_query = """
+                    active_query = f"""
                         SELECT p.player_name, p.match_id, SUM(COALESCE(p.minutes, 0)) AS minutes
                         FROM matches AS m
                         CROSS JOIN match_player_stats AS p INDEXED BY idx_pstats_match
                         WHERE p.match_id = m.match_id
                           AND m.match_date >= ?
                           AND COALESCE(p.minutes, 0) > 0
-                          AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')
+                          AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload'){men}
                         GROUP BY p.player_name, p.match_id
                     """
                 active_rows = pd.read_sql_query(active_query, conn, params=[active_since])
@@ -595,16 +692,17 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
                     "INSERT OR IGNORE INTO scout_relevant_players (player_name) VALUES (?)",
                     [(name,) for name in selected_names],
                 )
-                selected_query = """
+                selected_query = f"""
                     SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, p.stats_json,
-                           m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name
+                           m.match_date, m.season_name, m.competition_name, m.home_team_name, m.away_team_name, m.home_score,
+                           m.away_score, COALESCE(m.data_source, '') AS data_source
                     FROM scout_relevant_players AS r
                     CROSS JOIN match_player_stats AS p INDEXED BY idx_pstats_player
                     JOIN matches AS m ON m.match_id = p.match_id
                     WHERE p.player_name = r.player_name
                       AND m.match_date >= ?
                       AND COALESCE(p.minutes, 0) > 0
-                      AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')
+                      AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload'){men}
                 """
                 report("Carregando partidas dos atletas selecionados...")
                 raw = pd.read_sql_query(selected_query, conn, params=[since])
@@ -624,12 +722,13 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
         pass
     if raw.empty:
         return raw
-    raw = fill_positions_from_lineups(db, raw)
+    raw = espn_positions(db, fill_positions_from_lineups(db, raw))
     report("Normalizando nomes e partidas do histórico...")
     # Normaliza cada nome/clube uma única vez, não uma vez por aparição do jogador.
     player_names = raw["player_name"].dropna().drop_duplicates().tolist()
     player_map = {name: player_core(name) for name in player_names}
     raw["_core"] = raw["player_name"].map(player_map)
+    raw, spellings = _one_match_once(raw, db)
 
     club_values = pd.concat(
         [raw["team_name"], raw["home_team_name"], raw["away_team_name"]],
@@ -637,7 +736,10 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     ).dropna().drop_duplicates().tolist()
     club_map = {name: team_core(name) for name in club_values}
     raw["_club_core"] = raw["team_name"].map(club_map)
+    written = raw["_core"].astype(str) + "|" + raw["_grafias"]
     raw = assign_person_ids(raw)
+    written = pd.DataFrame({"p": raw["_pid"], "c": raw["_core"], "w": written}).drop_duplicates()
+    aliases = {p: "|".join(sorted({x for w in g["w"] for x in w.split("|")} - {"", *g["c"]})) for p, g in written.groupby("p", sort=False)}
 
     # A chave do confronto depende só dos metadados da partida; calculá-la no nível de match_id
     # elimina um apply(axis=1) sobre centenas de milhares de aparições.
@@ -658,39 +760,15 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
         raw.loc[duplicate_mask, "_richness"] = raw.loc[duplicate_mask, "stats_json"].map(
             lambda value: len(_json_obj(value))
         )
+        same = [raw.loc[duplicate_mask, c] for c in ("_pid", "_fixture", "_club_core")]
+        best = pd.to_numeric(raw.loc[duplicate_mask, "rating"], errors="coerce").groupby(same).transform("max")
+        raw["rating"] = pd.to_numeric(raw["rating"], errors="coerce").fillna(best)          # rodada 34: a nota não some com a linha
     raw = raw.sort_values(["_richness", "minutes"], ascending=False).drop_duplicates(
         ["_pid", "_fixture", "_club_core"], keep="first"
     )
 
-    # Decodifica cada JSON uma única vez e transforma as métricas em colunas numéricas.
-    # As somas por carreira, temporada e 12 meses passam a ser feitas pelo groupby vetorizado.
-    stat_fields = list(dict.fromkeys(
-        [k for v in COUNT_KEYS.values() for k in _raw_keys(v)] +
-        ["accurate_passes_pct", "pass_accuracy", "pass_accuracy_pct",
-         "duels_won_pct", "duelsWonPercentage"]
-    ))
     report(f"Decodificando métricas JSON de {len(raw):,} registros...")
-    stat_frame = pd.DataFrame.from_records(
-        raw["stats_json"].map(_json_obj).tolist(), columns=stat_fields, index=raw.index
-    )
-    report("Convertendo métricas JSON para colunas numéricas...")
-    for out_key, raw_key in COUNT_KEYS.items():
-        col = pd.Series(np.nan, index=raw.index)
-        for k in _raw_keys(raw_key):
-            if k in stat_frame:
-                col = col.combine_first(_history_numeric(stat_frame[k]))
-        raw[out_key] = col
-
-    for field in ("accurate_passes_pct", "pass_accuracy", "pass_accuracy_pct"):
-        raw[f"_pass_{field}"] = (
-            _history_numeric(stat_frame[field]) if field in stat_frame else np.nan
-        )
-    for field in ("duels_won_pct", "duelsWonPercentage"):
-        raw[f"_duels_{field}"] = (
-            _history_numeric(stat_frame[field]) if field in stat_frame else np.nan
-        )
-    del stat_frame
-
+    raw = _metrics(raw)
     raw["_minutes_num"] = pd.to_numeric(raw["minutes"], errors="coerce").fillna(0)
     raw["_rating_source"] = pd.to_numeric(raw["rating"], errors="coerce")
 
@@ -699,10 +777,10 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     try:
         from src.analytics.opponent_strength import opponent_strength_for_matches
 
-        match_teams = raw[["match_id", "team_name"]].drop_duplicates()
-        strength_map = opponent_strength_for_matches(db, match_teams.itertuples(index=False, name=None))
-        keys = [(int(mid), str(team or "")) for mid, team in
-                raw[["match_id", "team_name"]].itertuples(index=False, name=None)]
+        # rodada 34: o time pelo LADO em que jogou, com o nome que a partida usa (o do atleta pode ser outra grafia)
+        played = raw["home_team_name"].where(raw["_side"].eq("h"), raw["away_team_name"].where(raw["_side"].eq("a"), ""))
+        keys = [(int(mid), str(team or "")) for mid, team in zip(raw["match_id"], played)]
+        strength_map = opponent_strength_for_matches(db, keys)
         raw["_opponent_adjustment"] = [strength_map.get(k, {}).get("ajuste", 0.0) for k in keys]
         raw["_opponent_level"] = [strength_map.get(k, {}).get("nivel") for k in keys]
     except Exception as exc:
@@ -723,37 +801,29 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     raw["_opponent_adjustment_weight"] = pd.to_numeric(raw["_opponent_adjustment"], errors="coerce").fillna(0) * raw["_opponent_minutes"]
 
     report("Calculando totais da carreira por jogador...")
-    career = _history_group_totals(raw, ["_pid"])
+    career = _history_group_totals(raw, ["_pid"], spellings)
     # rodada 25: números por 90 com PESO NO TEMPO — último ano vale 1, de 1 a 2 anos 0,6, de 2 a 5 anos 0,25 (por
     # minuto). Lesão longa não apaga o jogador (os anos anteriores ainda contam) e a temporada atual manda.
     try:
         age_days = (pd.Timestamp.today().normalize() - pd.to_datetime(raw["match_date"], errors="coerce")).dt.days
         tw = np.where(age_days <= 365, 1.0, np.where(age_days <= 730, .6, .25))
-        mins_w = (raw["_minutes_num"] * tw).groupby(raw["_pid"]).sum()
-        career["minutos_ponderados"] = mins_w.reindex(career.index).round(0)
-        rate_pairs = {"pass_rate_pct": ("passes_acc", "passes_tot"), "duel_rate_pct": ("duel_won", "_dt"),
-                      "aerial_pct": ("aerials_won", "aerials_tot"), "dribble_pct": ("dribbles", "dribbles_tot"),
-                      "cross_pct": ("crosses_acc", "crosses_tot"), "long_ball_pct": ("long_balls", "long_balls_tot"),
-                      "shot_acc_pct": ("shots_on_target", "shots")}
+        weighted = raw["_minutes_num"] * tw
+        mins_w = weighted.groupby(raw["_pid"]).sum().reindex(career.index)
+        career["minutos_ponderados"] = mins_w.round(0)
+        person = career.index.get_indexer(raw["_pid"])
         tmp = pd.DataFrame({"_pid": raw["_pid"]})
-        tmp["_dt"] = (raw["duel_won"].fillna(0) + raw["duel_lost"].fillna(0)) * tw
-        for k in set(P90_KEYS) | {"passes_acc", "passes_tot", "duel_won", "aerials_tot", "dribbles_tot", "crosses_tot",
-                                  "long_balls_tot"}:
+        for k in set(P90_KEYS) | {"passes_acc", "duel_won"}:
             if k in raw:
                 tmp[k] = pd.to_numeric(raw[k], errors="coerce") * tw
-        sums = tmp.groupby("_pid").sum(min_count=1)
+        sums = tmp.groupby("_pid").sum(min_count=1).reindex(career.index)
+        rates = [k for k in (*P90_KEYS, "passes_acc", "duel_won") if k in sums]
+        of_metric = _measured_minutes(raw, weighted, person, career.index, rates)
         # rodada 28p: colunas montadas num bloco só (uma a uma deixavam o DataFrame fragmentado — aviso de desempenho)
         new_cols: Dict[str, pd.Series] = {}
-        for k in P90_KEYS:
-            if k in sums:
-                new_cols[f"{k}_p90w"] = (sums[k] * 90 / mins_w.replace(0, np.nan)).reindex(career.index).round(3)
-        if "passes_acc" in sums:
-            new_cols["passes_acc_p90w"] = (sums["passes_acc"] * 90 / mins_w.replace(0, np.nan)).reindex(career.index).round(2)
-        if "duel_won" in sums:
-            new_cols["duel_won_p90w"] = (sums["duel_won"] * 90 / mins_w.replace(0, np.nan)).reindex(career.index).round(2)
-        for out_k, (a, b) in rate_pairs.items():
-            if a in sums and b in sums:
-                new_cols[f"{out_k}_w"] = (100 * sums[a] / sums[b].where(sums[b] >= 6)).reindex(career.index).round(1)
+        for k in rates:
+            new_cols[f"{k}_p90w"] = per90(sums[k], of_metric[k], mins_w).round(3 if k in P90_KEYS else 2)
+        for out_k, (a, b) in _same_games(raw, person, career.index, tw).items():
+            new_cols[f"{out_k}_w"] = (100 * a / b.where(b >= 6)).round(1)
         if new_cols:
             career = pd.concat([career.drop(columns=[c for c in new_cols if c in career.columns]),
                                 pd.DataFrame(new_cols, index=career.index)], axis=1)
@@ -787,6 +857,7 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
 
     ordered = raw.sort_values("match_date", ascending=False, kind="stable")
     latest = ordered.drop_duplicates("_pid", keep="first").set_index("_pid")
+    named = ordered[ordered["player_name"].map(player_map).eq(ordered["_core"])].drop_duplicates("_pid").set_index("_pid")["player_name"]
     recent_games = ordered.groupby("_pid", sort=False, group_keys=False).head(15)
     games_by_core = {
         # rodada 26: sem o stats_json de cada jogo (nenhuma tela usa e deixava a fotografia do Scout gigante)
@@ -798,15 +869,6 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     # rodada 19: registro sem posição (FotMob só marca o goleiro nos números por jogador) não vota na posição
     _pos = raw["position"].fillna("").astype(str).str.strip()
     _pos = _pos[~_pos.isin(["", "SUB", "Sub", "sub", "?"])]
-    # rodada 28r: códigos da ESPN (CM-L, CF-R, CD, SW, e "F" = a vaga 9) viram o papel certo antes da votação — antes
-    # ficavam sem papel e quem só tinha esses códigos SUMIA do Scout (Alan Patrick, Arthur Cabral, Carlos Vinícius…)
-    if len(_pos) and "match_id" in raw:
-        from src.squad.positions import classify
-
-        _src = raw.loc[_pos.index, "match_id"].map(
-            lambda m: "espn" if pd.notna(m) and 500_000_000 <= int(m) < 2_000_000_000 else "")
-        _pos = pd.Series([(classify(p, s)[0] if s == "espn" and classify(p, s)[1] else p)
-                          for p, s in zip(_pos, _src)], index=_pos.index)
     positions = (_pos.groupby(raw.loc[_pos.index, "_pid"], sort=False).agg(lambda v: v.mode().iloc[0])
                  if len(_pos) else pd.Series(dtype=str))
 
@@ -816,7 +878,8 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
     career_by_core = career.to_dict("index") if not career.empty else {}
     for core, all_data in career_by_core.items():
         recent = recent_by_core.get(core, {})
-        all_data["nome_observado"] = _safe_str(latest.at[core, "player_name"])
+        all_data["nome_observado"] = _safe_str(named.get(core) or latest.at[core, "player_name"])
+        all_data["grafias"] = aliases.get(core, "")
         all_data["posicao_observada"] = _safe_str(positions.get(core, ""))
         all_data["nacionalidade_observada"] = None
         all_data["pid"] = core
@@ -844,9 +907,25 @@ def load_player_history(db, days: int = 900, player_names: Optional[Iterable[str
         dup = result["core_nome"].duplicated(keep=False)
         result["core"] = result["core_nome"].where(~dup, result["core_nome"] + "#" + result["pid"].astype(str))
         result["homonimo"] = dup
-        result = attach_roster_identity(db, result)
+        result["grafias_time"] = result["ultimo_time"].map({t: "|".join(sorted({team_core(str(n)) for n in names})) for t, names in spellings.items()})
+        result = attach_roster_identity(db, result.assign(_clubes=result["ultimo_time"].map(spellings))).drop(columns=["_clubes"])
     report(f"Histórico agregado: {len(result):,} jogadores")
     return result
+
+
+def _fotmob_ids(raw: pd.DataFrame) -> pd.Series:
+    """O id do atleta na FotMob, escrito nos números de cada atuação dela."""
+    if "fotmob_id" in raw:                                       # a consulta já o tirou de lá
+        return pd.to_numeric(raw["fotmob_id"], errors="coerce")
+    text = raw["stats_json"].astype(str) if "stats_json" in raw else pd.Series("", index=raw.index)
+    return pd.to_numeric(text.str.extract(r'"fotmob_id"\s*:\s*"?(\d+)', expand=False), errors="coerce")
+
+
+def _national(teams: pd.Series) -> pd.Series:
+    """O time é uma seleção?"""
+    from src.squad.planner import national_team_key
+
+    return teams.map({t: bool(national_team_key(str(t))) for t in teams.dropna().unique()}).fillna(False).astype(bool)
 
 
 def assign_person_ids(raw: pd.DataFrame) -> pd.DataFrame:
@@ -856,11 +935,13 @@ def assign_person_ids(raw: pd.DataFrame) -> pd.DataFrame:
     2) registro sem id (ESPN, API-Football…) → o id FotMob do MESMO nome no MESMO clube, se houver um só;
     3) sem id e sem casamento pelo clube, mas o nome tem id em outro clube → pessoa separada "nm:<nome>|<clube>"
        (pode ser homônimo; só se junta quando nome, clube e época batem);
-    4) nome que nunca aparece com id → "nm:<nome>" (comportamento antigo das bases sem id)."""
+    4) nome que nunca aparece com id → "nm:<nome>" (comportamento antigo das bases sem id).
+    Rodada 34: o jogo de SELEÇÃO sem id é do atleta com aquele nome quando só existe um id com ele (todo convocado tem um clube); antes
+    virava uma segunda pessoa sem clube, e o atleta passava a ter "homônimo"."""
     r = raw
-    sj = r["stats_json"].astype(str) if "stats_json" in r else pd.Series("", index=r.index)
-    fid = pd.to_numeric(sj.str.extract(r'"fotmob_id"\s*:\s*"?(\d+)', expand=False), errors="coerce")
-    r["_fid"] = fid
+    if "_fid" not in r:
+        r["_fid"] = _fotmob_ids(r)
+    fid = r["_fid"]
     has = fid.notna()
     pid = pd.Series("fm" + fid.astype("Int64").astype(str), index=r.index).where(has, "")
     if has.any():
@@ -871,6 +952,8 @@ def assign_person_ids(raw: pd.DataFrame) -> pd.DataFrame:
         hit = pd.Series([by_club.get(k, np.nan) for k in club_key], index=r.index)
         cores_with_id = set(w["_core"])
         none = ~has
+        alone = w.groupby("_core")["_fid"].agg(["first", "nunique"])
+        hit = hit.fillna(r["_core"].map(alone["first"].where(alone["nunique"] == 1)).where(_national(r["team_name"])))
         ok = none & hit.notna()
         pid[ok] = "fm" + hit[ok].astype("int64").astype(str)
         r.loc[ok, "_fid"] = hit[ok]
@@ -884,6 +967,19 @@ def assign_person_ids(raw: pd.DataFrame) -> pd.DataFrame:
     mode_core = cnt.drop_duplicates("_pid", keep="last").set_index("_pid")["_core"]
     r["_core"] = r["_pid"].map(mode_core)
     return r
+
+
+def _roster_key(hist: pd.DataFrame, keys: pd.Index) -> pd.Series:
+    """"nome|clube" de cada pessoa no elenco publicado (`keys`); se o que ficou não está lá, outra grafia dela (`grafias`) ou do clube
+    (`_clubes`) (rodada 34)."""
+    empty, keys = pd.Series("", index=hist.index), set(keys)
+    key = lambda t: _club_qkey(team_core(_safe_str(t)))
+    name, club = hist.get("core_nome", hist.get("core", empty)).map(_safe_str), hist.get("ultimo_time", empty).map(key)
+    out = []
+    for n, c, g, w in zip(name, club, hist.get("grafias", empty), hist.get("_clubes", empty)):
+        clubs = [c, *map(key, w)] if isinstance(w, list) else [c]
+        out.append(next((f"{x}|{y}" for x in (n, *_safe_str(g).split("|")) for y in clubs if x and f"{x}|{y}" in keys), f"{n}|{c}"))
+    return pd.Series(out, index=hist.index, dtype=object)
 
 
 def attach_roster_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
@@ -910,7 +1006,7 @@ def attach_roster_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
         ro = ro[[not national_team_key(str(t or "")) for t in ro["team"]]]
     except Exception:
         pass
-    ro = ro.sort_values("fetched_at").drop_duplicates("player_id", keep="last")
+    ro = ro.sort_values("fetched_at", kind="stable").drop_duplicates("player_id", keep="last")
     by_id = ro.set_index("player_id")
     key = ids.astype("Int64")
     for src_col, dst in cols.items():
@@ -923,15 +1019,13 @@ def attach_roster_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
             with db.connect() as conn:            # a coluna do nome na tabela é "name"
                 ro2 = pd.read_sql_query("SELECT player_id, name AS player_name, team, birth, country, market_value, "
                                         "height, position, fetched_at FROM fotmob_rosters", conn)
-            ro2 = ro2.sort_values("fetched_at").drop_duplicates("player_id", keep="last")
+            ro2 = ro2.sort_values("fetched_at", kind="stable").drop_duplicates("player_id", keep="last")
         ro2["_k"] = ro2["player_name"].map(lambda n: player_core(_safe_str(n))) + "|" + \
             ro2["team"].map(lambda t: _club_qkey(team_core(_safe_str(t))))
         ro2 = ro2[~ro2["_k"].duplicated(keep=False)].set_index("_k")
         miss = hist["nascimento_fm"].isna()
         if miss.any():
-            nm = hist.get("core_nome", hist.get("core", pd.Series("", index=hist.index))).map(_safe_str)
-            cl = hist.get("ultimo_time", pd.Series("", index=hist.index)).map(lambda t: _club_qkey(team_core(_safe_str(t))))
-            k = (nm + "|" + cl).where(miss)
+            k = _roster_key(hist, ro2.index).where(miss)
             for src_col, dst in cols.items():
                 hist.loc[miss, dst] = k[miss].map(ro2[src_col]).values
     except Exception:                                       # noqa: BLE001
@@ -960,15 +1054,16 @@ def attach_espn_identity(db, hist: pd.DataFrame) -> pd.DataFrame:
         er["team"].map(lambda t: _club_qkey(team_core(_safe_str(t))))
     er = er.drop_duplicates(["_k", "birth"], keep="last")
     er = er[~er["_k"].duplicated(keep=False)].set_index("_k")
-    nm = hist.get("core_nome", hist.get("core", pd.Series("", index=hist.index))).map(_safe_str)
-    cl = hist.get("ultimo_time", pd.Series("", index=hist.index)).map(lambda t: _club_qkey(team_core(_safe_str(t))))
-    k = nm + "|" + cl
+    k = _roster_key(hist, er.index)
+    has_birth = hist["nascimento_fm"].map(_safe_str).ne("")
     for src_col, dst in (("birth", "nascimento_fm"), ("citizenship", "nacionalidade_fm")):
         miss = hist[dst].isna() | hist[dst].astype(str).str.strip().isin(["", "None", "nan"])
         if miss.any():
             val = k[miss].map(er[src_col])
             val = val.where(val.astype(str).str.strip().ne("") & val.notna(), None)
             hist.loc[miss, dst] = val.values
+    now = hist["nascimento_fm"].map(_safe_str).ne("")
+    hist["nascimento_fm_fonte"] = np.where(has_birth, "FotMob", np.where(now, "ESPN", None))
     # rodada 28r: quem só entrou do banco tem "SUB" em todas as escalações e ficava SEM posição — fora do Scout
     # (na base de teste, 128 de 499 atletas: Alan Patrick, Arthur Cabral, Carlos Vinícius…). A posição do elenco
     # da ESPN (G/D/M/F: só o setor) entra quando os jogos não dão nenhuma.
@@ -1007,7 +1102,9 @@ _CITY_QUALIFIER = {"st", "saint", "sankt", "san", "petersburg", "peterburg", "mo
                    "sl", "sad", "ca", "cr", "se", "gd", "cp", "if", "bk", "ff", "aik", "hjk", "kaa", "krc", "rsc",
                    "us", "uc", "ssd", "asd", "acr", "spal", "calcio", "club", "de", "futbol", "foot", "ball",
                    # rodada 28n: "Deportivo Toluca" (cadastro) = "Toluca" (jogos) — o Helinho aparecia duas vezes
-                   "deportivo"}
+                   "deportivo",
+                   # rodada 34: o nome por extenso dos nórdicos ("Västerås Sportklubb FK" = "Västerås SK")
+                   "sportklubb", "sportklub", "boldklub"}
 
 
 def _club_qkey(core: str) -> str:
@@ -1042,6 +1139,55 @@ def _club_like(a: str, b: str) -> bool:
     return len(ta & tb) / len(ta | tb) >= .66
 
 
+def active_loans(db) -> pd.DataFrame:
+    """Empréstimos em andamento que a FotMob publicou: atleta, clube onde joga e clube dono. Sem a tabela = nenhum conhecido (não é "nenhum")."""
+    cols = ["name", "clube", "dono"]
+    from src.data_hub.sources.fotmob import FotmobProvider as F
+
+    with db.connect() as conn:
+        have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if not {"fotmob_loans", F.TEAMS_TABLE} <= have:
+            return pd.DataFrame(columns=cols)
+        rows = conn.execute(f"""SELECT l.name, l.direction, l.other_club, t.name FROM fotmob_loans l
+            JOIN (SELECT team_id, MIN(name) AS name FROM {F.TEAMS_TABLE} GROUP BY team_id) t ON t.team_id = l.team_id
+            WHERE COALESCE(l.other_club, '') <> '' AND (COALESCE(l.to_date, '') = '' OR l.to_date >= date('now'))""").fetchall()
+    return pd.DataFrame([(n, t, o) if d == "in" else (n, o, t) for n, d, o, t in rows], columns=cols)
+
+
+def own_contract(u: pd.DataFrame, loans: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+    """Rodada 34 — `fim_contrato` só quando descreve o vínculo de HOJE. A data é do clube do cadastro (`clube_tm`); quem trocou de clube, ou seguiu
+    jogando depois de ela vencer, assinou outro contrato, que nenhuma fonte aberta publica: lacuna, nunca "agente livre". A data antiga fica em
+    `contrato_anterior` e o porquê em `contrato_obs`. Emprestado conhecido (`active_loans`): vale o contrato com o dono, em `clube_proprietario`."""
+    if u is None or u.empty or "fim_contrato" not in u or "contrato_obs" in u:
+        return u
+    out = u.copy()
+    text = lambda c: out[c].map(_safe_str) if c in out else pd.Series("", index=out.index)
+    end = pd.to_datetime(out["fim_contrato"], errors="coerce")
+    club, old = text("clube"), text("clube_tm")
+    seen = _boolean_mask(out["clube_observado"]) if "clube_observado" in out else pd.Series(False, index=out.index)
+    look = end.notna() & seen & club.ne("") & old.ne("")
+    pairs = pd.Series(list(zip(club.where(look, ""), old.where(look, ""))), index=out.index)
+    other = {q: bool(q[0]) and not _club_like(team_core(q[0]), team_core(q[1])) for q in set(pairs)}
+    moved = pairs.map(other).astype(bool)
+    owner = {}
+    for n, c, d in loans[["name", "clube", "dono"]].itertuples(index=False) if loans is not None and len(loans) else ():
+        owner[(player_core(_safe_str(n)), team_core(_safe_str(c)))] = _safe_str(d)
+    core = out["_core"].astype(str) if "_core" in out else out["nome"].map(lambda x: player_core(_safe_str(x)))
+    owns = pd.Series([owner.get((n, team_core(c)), "") if owner and c else "" for n, c in zip(core, club)], index=out.index)
+    lent = moved & pd.Series([bool(d) and _club_like(team_core(d), team_core(c)) for d, c in zip(owns, old)], index=out.index)
+    last = pd.to_datetime(out["ultimo_jogo"], errors="coerce") if "ultimo_jogo" in out else pd.Series(pd.NaT, index=out.index)
+    stale = end.notna() & last.notna() & (last > end) & ~moved
+    gone = (moved & ~lent) | stale
+    out["contrato_anterior"] = end.where(gone)
+    out["fim_contrato"] = end.mask(gone)
+    out["clube_proprietario"] = owns
+    out["contrato_obs"] = np.select(
+        [lent, moved, stale],
+        ["emprestado: o contrato é com o " + owns, "a data do cadastro é do contrato com o " + old + "; a do clube atual não é conhecida",
+         "o contrato do cadastro venceu e ele seguiu jogando: renovou, sem a data nova"], "")
+    return out
+
+
 def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
     """Rodada 24 — cadastro (Transfermarkt) × pessoas do histórico. Nunca só pelo nome:
     nascimento diferente (> 13 meses) ou goleiro × jogador de linha = pessoas diferentes; clube igual, nascimento igual
@@ -1055,23 +1201,31 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
         h["core_nome"] = h["core"]
     h["core_nome"] = h["core_nome"].fillna(h["core"]).astype(str)
     cand_by_name: Dict[str, List[Dict[str, Any]]] = {}
-    for rec in h[[c for c in ("core", "core_nome", "ultimo_time", "clube_fm", "posicao_observada", "posicao_fm",
-                              "nascimento_fm", "nacionalidade_fm", "minutos_12m", "times_hist") if c in h]].to_dict("records"):
+    also_called: Dict[str, List[Dict[str, Any]]] = {}               # rodada 34: as outras grafias dos jogos (apelido: vale menos que o nome)
+    for rec in h[[c for c in ("core", "core_nome", "ultimo_time", "clube_fm", "posicao_observada", "posicao_fm", "nascimento_fm_fonte",
+                              "nascimento_fm", "nacionalidade_fm", "minutos_12m", "times_hist", "grafias") if c in h]].to_dict("records"):
         cand_by_name.setdefault(rec["core_nome"], []).append(rec)
+        rec["_names"] = [player_core(rec["core_nome"]), *(x for x in _safe_str(rec.get("grafias")).split("|") if x and x != rec["core_nome"])]
+        for name in rec["_names"][1:]:
+            also_called.setdefault(name, []).append(rec)
     # rodada 27: o nome muda entre as fontes ("Kaiki" × "Kaiki Bruno", "Gleison Bremer" × "Bremer", "Khéphren
     # Thuram-Ulien" × "Khéphren Thuram"). Índice por palavra do nome para achar esses casos — só valem com o CLUBE
     # conferindo (e sem nascimento/posição em conflito).
     tok_index: Dict[str, List[Dict[str, Any]]] = {}
     for recs in cand_by_name.values():
         for rec in recs:
-            for w in set(player_core(rec["core_nome"]).split()):
+            for w in {w for name in rec["_names"] for w in name.split()}:
                 if len(w) >= 4:
                     tok_index.setdefault(w, []).append(rec)
     tm_dup = p["_core"].duplicated(keep=False)
     births = pd.to_datetime(p.get("nascimento"), errors="coerce")
+    # rodada 34: cadastro parado antes do primeiro ano dos jogos (5 anos). "Lima" (1983, no Benfica até 2014) não é o Ivan Lima que passou pelo Benfica
+    # depois: apelido ou parte do nome + clube ANTIGO não basta
+    seasons = pd.to_numeric(p["ultima_temporada"], errors="coerce") if "ultima_temporada" in p else pd.Series(np.nan, index=p.index)
+    stopped = seasons < date.today().year - 6
     scored: List[Tuple[float, Any, str]] = []
-    for i, core, club, pos, fun, nat, dup in zip(p.index, p["_core"].astype(str), p["clube"], p["posicao"], p["funcao"],
-                                                 p["nacionalidade"], tm_dup):
+    for i, core, club, pos, fun, nat, dup, old in zip(p.index, p["_core"].astype(str), p["clube"], p["posicao"], p["funcao"],
+                                                      p["nacionalidade"], tm_dup, stopped):
         club_c = team_core(_safe_str(club)) if _safe_str(club) else ""
         fam = "GK" if _role(pos, fun) == "GK" else "OUT"
         b0 = births.get(i)
@@ -1080,20 +1234,30 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
         def fuzzy_cands():
             mine = set(core.split())
             pool = {id(r): r for w in mine if len(w) >= 4 for r in tok_index.get(w, [])}.values()
-            return [r for r in pool if player_core(r["core_nome"]) != core and
-                    (mine < set(player_core(r["core_nome"]).split()) or set(player_core(r["core_nome"]).split()) < mine)]
+            near = [r for r in pool if r["_names"][0] != core and any(mine < set(n.split()) or set(n.split()) < mine for n in r["_names"])]
+            return [r for r in near if club_c and any(_club_like(club_c, x) for x in _clubs_of(r))]    # rodada 34: só o clube conferindo conta no limite de 40
 
         cands = cand_by_name.get(core)
         fuzzy = False
+        second = shared = False
+        aliases = also_called.get(core)
+        if aliases and len(aliases) <= 40:                          # rodada 34: outra grafia dos jogos, só quando o nome exato não tem prova
+            exact = _market_options(cands or [], False, club_c, fam, b0, nat_c)
+            if not exact or max(s for s, _ in exact) < 2:
+                named = _market_options(aliases, False, club_c, fam, b0, nat_c, old)
+                if _market_options(aliases, True, club_c, fam, b0, nat_c, old):          # o clube confere
+                    cands, fuzzy = aliases, True
+                elif named and (not exact or max(s for s, _ in named) >= 3):        # quem mudou de clube: a grafia que a fonte publica é o nome dele
+                    second, shared, cands = True, bool(cands), aliases
         if not cands:
             cands, fuzzy = fuzzy_cands(), True
             if not cands or len(cands) > 40:
                 continue
-        options = _market_options(cands, fuzzy, club_c, fam, b0, nat_c)
+        options = _market_options(cands, fuzzy, club_c, fam, b0, nat_c, old and (fuzzy or second))
         if not options and not fuzzy:
             fc = fuzzy_cands()
             if fc and len(fc) <= 40:
-                options = _market_options(fc, True, club_c, fam, b0, nat_c)
+                options = _market_options(fc, True, club_c, fam, b0, nat_c, old)
                 cands, fuzzy = fc, True
         if not options:
             continue
@@ -1103,11 +1267,11 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
         # Nome curto/duplicado exige evidência por clube ou nascimento. Uma correspondência exata fraca
         # (p.ex. só nacionalidade) não pode bloquear a tentativa segura com o nome completo no clube certo.
         mononym = len(core.split()) == 1
-        needs_confirmation = mononym or dup or len(cands) > 1
+        needs_confirmation = mononym or dup or shared or len(cands) > 1
         if needs_confirmation and (best[0] < 2 or tie) and not fuzzy:
             fc = fuzzy_cands()
             if fc and len(fc) <= 40:
-                fuzzy_options = _market_options(fc, True, club_c, fam, b0, nat_c)
+                fuzzy_options = _market_options(fc, True, club_c, fam, b0, nat_c, old)
                 fuzzy_options.sort(key=lambda t: -t[0])
                 if fuzzy_options:
                     options, cands, fuzzy = fuzzy_options, fc, True
@@ -1115,7 +1279,7 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
                     tie = len(options) > 1 and options[1][0] == best[0]
         if needs_confirmation and (best[0] < 2 or tie):
             continue                                        # homônimo sem confirmação: fica separado
-        scored.append((best[0], i, best[1]))
+        scored.append((best[0] + (0 if fuzzy or second else .25), i, best[1]))    # rodada 34: no empate, o nome principal
     taken: set = set()
     for score, i, key in sorted(scored, key=lambda t: -t[0]):
         if key in taken:
@@ -1125,27 +1289,69 @@ def match_market_to_history(p: pd.DataFrame, hist: pd.DataFrame) -> pd.Series:
     return out
 
 
-def _market_options(cands, fuzzy, club_c, fam, b0, nat_c):
-    """Pontua cada pessoa candidata do histórico para uma linha do cadastro (ver match_market_to_history)."""
+def _market_club_key(p: pd.DataFrame) -> pd.Series:
+    """O clube de cada linha do cadastro: o código dele; sem código, o nome."""
+    code = p["clube_id"].map(_safe_str) if "clube_id" in p else pd.Series("", index=p.index)
+    return code.where(code.ne("") | p["clube"].map(_safe_str).eq(""), p["clube"].map(lambda c: team_core(_safe_str(c)) if _safe_str(c) else ""))
+
+
+def played_club_names(p: pd.DataFrame, hist: pd.DataFrame, links: pd.Series, min_n: int = 5) -> Dict[str, str]:
+    """Rodada 34 — como os jogos chamam cada clube do cadastro, aprendido com os próprios atletas. O cadastro escreve o nome oficial ("Società Sportiva
+    Lazio S.p.A.", "Stade Rennais FC") e os jogos "Lazio", "Rennes": sem reconhecer que é o mesmo clube, o atleta perdia liga, país, valor do elenco e
+    contrato. É o mesmo quando `min_n`+ inscritos jogam lá, é o time em que mais inscritos dele jogam, ele é o clube de mais gente de lá e ainda: são ao
+    menos metade de quem joga lá com cadastro, ou o nome dos jogos está inteiro dentro do oficial. Transferência em grupo, time B e o "Santos" que nos
+    jogos é também o Santos Laguna não passam. Só devolve o que o nome sozinho não reconhece (chave: `_market_club_key`)."""
+    k = links.dropna()
+    if k.empty or not {"core", "ultimo_time", "ultimo_jogo"} <= set(hist.columns):
+        return {}
+    rec = hist.drop_duplicates("core").set_index("core")
+    x = pd.DataFrame({"id": _market_club_key(p.loc[k.index]), "cad": p.loc[k.index, "clube"].map(_safe_str), "time": k.map(rec["ultimo_time"]).map(_safe_str),
+                      "dia": pd.to_datetime(k.map(rec["ultimo_jogo"]), errors="coerce")})
+    x = x[x["id"].ne("") & x["cad"].ne("") & x["time"].ne("") & (x["dia"] >= pd.Timestamp.today().normalize() - pd.Timedelta(days=400))]
+    x = x[~_national(x["time"])]
+    if x.empty:
+        return {}
+    x["core"] = x["time"].map(team_core)
+    n = x.groupby(["id", "core"], sort=True).agg(n=("time", "size"), time=("time", lambda v: v.value_counts().sort_index(kind="stable").idxmax()), cad=("cad", "first")).reset_index()
+    # o maior dos dois lados, sem empate no topo
+    first = lambda by: n["n"].eq(n.groupby(by)["n"].transform("max")) & n.groupby([by, "n"])["n"].transform("size").eq(1)
+    inside = pd.Series([set(c.split()) <= set(team_core(a).split()) for a, c in zip(n["cad"], n["core"])], index=n.index)
+    same = n[first("id") & first("core") & n["n"].ge(min_n) & (n["n"].ge(.5 * n["core"].map(x.groupby("core").size())) | inside)]
+    return {i: t for i, t, c, a in zip(same["id"], same["time"], same["core"], same["cad"]) if not _club_like(team_core(a), c) and _club_qkey(team_core(a)) != _club_qkey(c)}
+
+
+def _clubs_of(rec: Dict[str, Any], past: bool = True) -> set:
+    """Clubes da pessoa nos jogos: o de hoje e, com `past`, também os por que ela passou."""
+    now = {team_core(_safe_str(rec.get(k))) for k in ("ultimo_time", "clube_fm") if _safe_str(rec.get(k))}
+    return now | {x for x in _safe_str(rec.get("times_hist")).split("|") if x} if past else now
+
+
+def _market_options(cands, fuzzy, club_c, fam, b0, nat_c, stopped=False):
+    """Pontua cada pessoa candidata do histórico para uma linha do cadastro (ver match_market_to_history). `stopped`: cadastro parado antes dos jogos,
+    para quem não é achado pelo nome principal — aí o clube antigo não prova nada."""
     options = []
     if True:
         for c in cands:
             score = 0.0
             b1 = pd.to_datetime(c.get("nascimento_fm"), errors="coerce")
+            clash = False
             if pd.notna(b0) and pd.notna(b1):
-                if abs((b0 - b1).days) > 400:
+                clash = abs((b0 - b1).days) > 400
+                # rodada 34: a ESPN publica a mesma data para homônimos; só a dela não separa o nome exato no mesmo clube
+                if clash and (fuzzy or _safe_str(c.get("nascimento_fm_fonte")) != "ESPN"):
                     continue                                    # outra pessoa
-                score += 3
+                score += 0 if clash else 3
             cf = _fam_of(c.get("posicao_fm")) or _fam_of(c.get("posicao_observada"))
             if cf and cf != fam:
                 continue                                        # goleiro × linha
-            clubs = {team_core(_safe_str(c.get(k))) for k in ("ultimo_time", "clube_fm") if _safe_str(c.get(k))}
-            past = {x for x in str(c.get("times_hist") or "").split("|") if x}
-            same_club = bool(club_c) and any(_club_like(club_c, x) for x in clubs | past)
-            if fuzzy and not same_club:
+            today = bool(club_c) and any(_club_like(club_c, x) for x in _clubs_of(c, past=False))
+            same_club = today or bool(club_c) and any(_club_like(club_c, x) for x in _clubs_of(c))
+            if stopped and not today and score < 3:
+                continue
+            if (fuzzy or clash) and not same_club:
                 continue                                        # nome diferente só junta com o clube conferindo
             if same_club:
-                score += 2
+                score += 2.5 if today else 2                    # rodada 34: o clube de hoje vale mais que um clube antigo
             n1 = _country_core(c.get("nacionalidade_fm")) if _safe_str(c.get("nacionalidade_fm")) else ""
             if nat_c and n1:
                 if nat_c == n1 or n1 in nat_c or nat_c in n1:
@@ -1197,6 +1403,10 @@ def build_market_universe(tm_players: Optional[pd.DataFrame], history: Optional[
     p["historico_ambiguo"] = False
     if history_columns:
         p["_hkey"] = match_market_to_history(p, history_frame)
+        names = played_club_names(p, history_frame, p["_hkey"])
+        if names:                                        # rodada 34: com o nome dos jogos o clube também confere, e as etapas seguintes o reconhecem
+            p["clube"] = pd.Series([names.get(k) or c for k, c in zip(_market_club_key(p), p["clube"])], index=p.index, dtype=object)
+            p["_hkey"] = match_market_to_history(p, history_frame)
     matched = p["_hkey"].notna()
     if history_columns and matched.any():
         base_columns = set(p.columns)
@@ -1258,9 +1468,9 @@ def build_market_universe(tm_players: Optional[pd.DataFrame], history: Optional[
             vals = vals.dropna(subset=["valor_mercado_eur"])
             if "data" in vals:
                 vals["_data"] = pd.to_datetime(vals["data"], errors="coerce")
-                vals = vals.sort_values("_data")
+                vals = vals.sort_values("_data", kind="stable")
             else:
-                vals = vals.sort_values("valor_mercado_eur")
+                vals = vals.sort_values("valor_mercado_eur", kind="stable")
             latest = vals.drop_duplicates("transfermarkt_id", keep="last")
             vmap = latest.set_index(latest["transfermarkt_id"].astype(str))["valor_mercado_eur"].to_dict()
             p["_valor_historico"] = p["transfermarkt_id"].astype(str).map(vmap)
@@ -1367,6 +1577,9 @@ def build_market_universe(tm_players: Optional[pd.DataFrame], history: Optional[
     p["pid"] = p["pid"].where(p["pid"].notna() & p["pid"].astype(str).ne("") & p["pid"].astype(str).ne("nan"),
                               tm_pid.where(p["transfermarkt_id"].notna(), "nm:" + p["_core"].astype(str) + "|"
                                            + p["clube"].map(lambda c: team_core(_safe_str(c)))))
+    if "grafias" in p:                                          # rodada 34: as outras grafias dos jogos também acham o atleta
+        other = ["|".join(x for x in _safe_str(g).split("|") if x and x != c) or None for g, c in zip(p["grafias"], p["_core"].astype(str))]
+        p = p.assign(grafias=pd.Series(other, index=p.index, dtype=object)).rename(columns={"grafias": "apelidos_core"})
     p["minutos"] = pd.to_numeric(p["minutos"], errors="coerce")
     p["minutos_12m"] = pd.to_numeric(p["minutos_12m"], errors="coerce")
     p["jogos"] = pd.to_numeric(p["jogos"], errors="coerce")
@@ -1416,7 +1629,7 @@ def add_quality_scores(players: pd.DataFrame, min_minutes: int = 450) -> pd.Data
         for metric, weight, high in specs:
             if metric not in d:
                 continue
-            values = pd.to_numeric(rows[metric], errors="coerce")
+            values = pd.to_numeric(rows[metric], errors="coerce").replace([np.inf, -np.inf], np.nan)      # infinito não é medição
             valid = values.notna()
             if int(valid.sum()) < 5:
                 continue
@@ -1611,7 +1824,10 @@ def market_club(tm_clubs: Optional[pd.DataFrame], club_name: str) -> Optional[Di
         return None
     c = tm_clubs.copy()
     c["_core"] = c["nome"].map(team_core)
-    hit = c[c["_core"] == target]
+    # rodada 34: primeiro o nome que os jogos dão ao clube, aprendido com os inscritos ("Lazio" = "Società Sportiva Lazio S.p.A.")
+    hit = c[c["nome_jogos"].map(lambda x: team_core(_safe_str(x)) if _safe_str(x) else "").eq(target)] if "nome_jogos" in c else c.iloc[0:0]
+    if hit.empty:
+        hit = c[c["_core"] == target]
     if hit.empty:
         # correspondência aproximada só é aceita quando há tokens distintivos suficientes
         toks = set(target.split())
@@ -1652,8 +1868,8 @@ def _team_matches(db, aliases: Sequence[str], n: int = 50) -> pd.DataFrame:
         return m
     m["_fixture"] = m.apply(lambda r: str(r["match_date"])[:10] + "|" + "|".join(sorted(
         (team_core(r["home_team_name"]), team_core(r["away_team_name"])))), axis=1)
-    return m.sort_values("data_level", key=lambda s: s.map({"EVENTS": 0, "BOXSCORE": 1}).fillna(9)).drop_duplicates(
-        "_fixture", keep="first").sort_values("match_date", ascending=False).head(n).drop(columns="_fixture")
+    return m.sort_values("data_level", key=lambda s: s.map({"EVENTS": 0, "BOXSCORE": 1}).fillna(9), kind="stable").drop_duplicates(
+        "_fixture", keep="first").sort_values("match_date", ascending=False, kind="stable").head(n).drop(columns="_fixture")
 
 
 def _coach_profile(db, names: Sequence[str], matches: pd.DataFrame) -> Dict[str, Any]:
@@ -2017,7 +2233,8 @@ def _derive_style(own: Dict[str, float], against: Dict[str, float]) -> Dict[str,
             if v is not None and v == v:
                 return float(v)
         return None
-    defa = sum(x for x in (g(own, "tackles_won", "tackles"), g(own, "interceptions"), g(own, "fouls")) if x is not None)
+    acts = [g(own, "tackles_won", "tackles"), g(own, "interceptions"), g(own, "fouls")]
+    defa = None if None in acts else sum(acts)                       # rodada 34: a ação não medida entrava como zero e inflava o PPDA
     opp_passes = g(against, "passes_total", "passes")
     ppda = opp_passes / defa if opp_passes and defa else None
     if ppda is not None:
@@ -2084,7 +2301,7 @@ def current_roster(db, club: Optional[Dict[str, Any]], aliases: Sequence[str],
     roster = roster[roster["nome"].str.strip() != ""].copy()
     roster["_core"] = roster["nome"].map(player_core)
     roster = roster.sort_values(["ultima_aparicao"] if "ultima_aparicao" in roster else ["nome"],
-                                ascending=False, na_position="last").drop_duplicates("_core", keep="first")
+                                ascending=False, na_position="last", kind="stable").drop_duplicates("_core", keep="first")
     roster["papel"] = [_role(x, y) for x, y in zip(roster.get("posicao", pd.Series("", index=roster.index)),
                                                   roster.get("funcao", pd.Series("", index=roster.index)))]
     if universe is not None and not universe.empty:
@@ -2103,7 +2320,7 @@ def buyer_financial_profile(db, club: Optional[Dict[str, Any]], roster: pd.DataF
                             tm_transfers: Optional[pd.DataFrame], season: Optional[int] = None) -> Dict[str, Any]:
     year = int(season or date.today().year)
     squad_value = pd.to_numeric(roster.get("valor_mercado_eur"), errors="coerce").sum() if not roster.empty else 0
-    top = roster.sort_values("qualidade", ascending=False, na_position="last").head(11) if not roster.empty else roster
+    top = rank_by(roster, "qualidade").head(11) if not roster.empty else roster
     xi_value = pd.to_numeric(top.get("valor_mercado_eur"), errors="coerce").sum() if not top.empty else 0
     club_id = str((club or {}).get("transfermarkt_id") or "")
     fees = []
@@ -2206,6 +2423,24 @@ def nationality_market(pool: pd.DataFrame, buyer_country: Any, roster: Optional[
     return out
 
 
+CLUB_SIZE_MIN = 11           # com menos de 11 atletas de valor conhecido a soma não descreve o elenco
+
+
+def with_club_size(u: pd.DataFrame) -> pd.DataFrame:
+    """Porte do clube = soma dos valores conhecidos do elenco (`clube_valor_soma_eur`), para as regras de patamar: o total do cadastro
+    vem vazio. É piso (quem não tem valor fica de fora), a mesma conta do elenco comprador, e NÃO entra na nota."""
+    if u is None or u.empty or not {"clube", "valor_mercado_eur"} <= set(u.columns):
+        return u
+    v = pd.to_numeric(u["valor_mercado_eur"], errors="coerce").where(lambda x: x > 0)
+    g = v.groupby(u["clube"].where(u["clube"].fillna("").astype(str).str.strip().ne("")))
+    return u.assign(clube_valor_soma_eur=g.transform("sum").where(g.transform("count") >= CLUB_SIZE_MIN))
+
+
+def _club_size(candidate: Dict[str, Any]) -> Optional[float]:
+    """Total publicado do clube de origem; sem ele, a soma dos valores conhecidos; sem nenhum dos dois, None."""
+    return _num(candidate.get("clube_valor_total_eur")) or _num(candidate.get("clube_valor_soma_eur"))
+
+
 def career_context(candidate: Dict[str, Any], buyer: Dict[str, Any]) -> Tuple[int, str]:
     """
     Rodada 11 — contexto de carreira: titular no auge num clube muito mais rico raramente desce de patamar (Vini Jr.,
@@ -2213,7 +2448,7 @@ def career_context(candidate: Dict[str, Any], buyer: Dict[str, Any]) -> Tuple[in
     """
     age = _num(candidate.get("idade"))
     mins = _num(candidate.get("minutos_12m")) or _num(candidate.get("minutos")) or 0
-    seller = _num(candidate.get("clube_valor_total_eur"))
+    seller = _club_size(candidate)
     buyer_v = _num(buyer.get("valor_elenco_eur"))
     if not seller or not buyer_v:
         return 60, "porte dos clubes indisponível; contexto de carreira neutro"
@@ -2306,7 +2541,7 @@ def star_gap(candidate: Dict[str, Any], buyer: Dict[str, Any]) -> Tuple[Optional
     # elenco do clube dele × do comprador, e o maior valor da carreira × o jogador mais valioso do comprador.
     mins = _num(candidate.get("minutos_12m")) or 0
     age = _num(candidate.get("idade"))
-    cv, bv = _num(candidate.get("clube_valor_total_eur")), _num(buyer.get("valor_elenco_eur"))
+    cv, bv = _club_size(candidate), _num(buyer.get("valor_elenco_eur"))
     starter = mins >= 1500
     prime = age is not None and 21 <= age <= 30
     big = (cv and bv and cv / max(bv, 1.0) >= 2.5) or (peak and top and peak / max(top, 1.0) >= 2.5 and peak >= 25e6)
@@ -2398,12 +2633,12 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
     elif months_left is not None and months_left <= 12:
         fee = market * .48
         price_basis = "estimativa com contrato entrando no último ano"
-    elif (_num(candidate.get("minutos_12m")) or 0) < 600:
+    elif (played := _num(candidate.get("minutos_12m"))) is not None and played < 600:      # rodada 34: minutos desconhecidos não são poucos
         fee = market * .72
         price_basis = "estimativa de desconto por baixa utilização recente"
     else:
         fee = market * 1.18
-        price_basis = "estimativa de taxa acima da referência de mercado"
+        price_basis = "estimativa de taxa acima da referência de mercado" + ("" if played is not None else " (minutos desconhecidos)")
     if proxy and fee is not None:
         ratio = fee / max(proxy, 1.0)
         finance = float(np.clip(100 - max(0, ratio - .18) * 72, 8, 96))
@@ -2436,7 +2671,7 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
     elif foreign_status is None:
         foreign_note = "nacionalidade não confirmada; não foi aplicada penalidade de estrangeiro"
     # Distância entre o porte de quem vende e o comprador, usada como sinal e não como veto.
-    seller_value = _num(candidate.get("clube_valor_total_eur"))
+    seller_value = _club_size(candidate)
     buyer_value = _num(buyer.get("valor_elenco_eur"))
     tier = 58.0
     tier_note = "porte dos clubes não comparável com os dados disponíveis"
@@ -2521,13 +2756,11 @@ def transfer_realism(candidate: Dict[str, Any], buyer: Dict[str, Any], buyer_cou
             "fatores_neutros": neutral, "motivos": reasons}
 
 
-_SECOND_DIV = ("serie b", "série b", "championship", "segunda division", "segunda división", "laliga2", "laliga 2",
-               "serie b italia", "2. bundesliga", "ligue 2", "liga portugal 2", "primera nacional", "primera b")
-
-
 def _second_division(league) -> bool:
-    t = str(league or "").strip().lower()
-    return bool(t) and t not in ("nan", "none") and any(k in t for k in _SECOND_DIV)
+    """Rodada 34: a mesma lista do nível das ligas. A daqui tinha "laliga 2", mas não "La Liga 2", o nome que o app grava."""
+    from src.scout.evaluation import second_division
+
+    return second_division(league)
 
 
 def tactical_compatibility(candidate: Dict[str, Any], style: Dict[str, Any]) -> Dict[str, Any]:
@@ -2648,7 +2881,7 @@ def why_chosen(player: Dict[str, Any], roster: Optional[pd.DataFrame] = None) ->
     if roster is not None and not roster.empty and q is not None and {"papel", "qualidade"} <= set(roster.columns):
         same = roster[roster["papel"] == role].copy()
         same["qualidade"] = pd.to_numeric(same["qualidade"], errors="coerce")
-        same = same.dropna(subset=["qualidade"]).sort_values("qualidade", ascending=False)
+        same = rank_by(same.dropna(subset=["qualidade"]), "qualidade")
         if not same.empty:
             top = same.iloc[0]
             diff = q - float(top["qualidade"])
@@ -2693,25 +2926,62 @@ def why_chosen(player: Dict[str, Any], roster: Optional[pd.DataFrame] = None) ->
     return {"porque": pro, "atencao": con}
 
 
+def _first_of_each_person(ranked: pd.DataFrame) -> List[bool]:
+    """Rodada 34: uma linha por PESSOA, na ordem da lista (antes, uma por nome: o homônimo sumia sem aviso).
+    Mesmo nome é a mesma pessoa quando o id da FotMob é o mesmo; sem os dois ids, quando a idade bate (±1 ano) ou falta."""
+    kept: Dict[str, List[Dict[str, Any]]] = {}
+    out = []
+    for n, r in enumerate(ranked.reindex(columns=["_core", "nome", "pid", "fotmob_id", "idade"]).to_dict("records")):
+        fid, age, name = _num(r["fotmob_id"]), _num(r["idade"]), _safe_str(r["nome"])
+        name = _safe_str(r["_core"]) or player_core(name) or name.lower() or f"sem nome {n}"      # vazio não é o mesmo nome
+
+        def same(k):
+            if fid is not None and k["fid"] is not None:
+                return fid == k["fid"]
+            if _safe_str(r["pid"]) and _safe_str(r["pid"]) == k["pid"]:
+                return True
+            return age is None or k["age"] is None or abs(age - k["age"]) <= 1.0
+
+        group = kept.setdefault(name, [])
+        new = not any(same(k) for k in group)
+        if new:
+            group.append({"fid": fid, "age": age, "pid": _safe_str(r["pid"])})
+        out.append(new)
+    return out
+
+
 def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dict[str, Any],
               buyer_country: str = "", competition: str = "", roster: Optional[pd.DataFrame] = None,
               rejected: Optional[Iterable[str]] = None, feedback_reason: str = "",
-              season: Optional[int] = None, max_per_position: int = 120) -> pd.DataFrame:
+              season: Optional[int] = None, max_per_position: int = 120, trace: Optional[Any] = None) -> pd.DataFrame:
+    """Top 5 / Três melhores por posição. `trace` (rodada 34, `scout.trace.Trace`): registro opcional de quem saiu em
+    cada etapa — com ele o resultado é o mesmo."""
     if players is None or players.empty or not needs:
         return pd.DataFrame()
+    if trace is not None:
+        trace.start(players.index)
     rejected_cores = {player_core(x) for x in (rejected or [])}
     target_roles = {_safe_str(n.get("papel")) for n in needs if _safe_str(n.get("papel"))}
     allowed_roles = {role for role in ROLE_LABELS if any(fit(target, role) >= .60 for target in target_roles)}
     eligible = players[players["papel"].isin(allowed_roles)].copy() if "papel" in players else players.iloc[0:0]
+    if trace is not None:
+        trace.drop("posicao", players.index, eligible.index)
     if eligible.empty:
         return pd.DataFrame()
     own_cores = {team_core(x) for x in (buyer.get("club_aliases") or [])}
+    stages = [("posicao", eligible.index)]
     if own_cores and "clube" in eligible:
         eligible = eligible[~eligible["clube"].map(team_core).isin(own_cores)]
+        stages.append(("proprio_clube", eligible.index))
     if "historico_ambiguo" in eligible:
         eligible = eligible.loc[~_boolean_mask(eligible["historico_ambiguo"])]
+        stages.append(("historico_ambiguo", eligible.index))
     if rejected_cores and "_core" in eligible:
         eligible = eligible[~eligible["_core"].astype(str).isin(rejected_cores)]
+        stages.append(("recusado", eligible.index))
+    if trace is not None:
+        for (_, before), (stage, after) in zip(stages, stages[1:]):
+            trace.drop(stage, before, after)
     if eligible.empty:
         return pd.DataFrame()
 
@@ -2772,12 +3042,20 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
         if starter_q is not None:
             age_c = pd.to_numeric(candidates.get("idade", pd.Series(np.nan, index=candidates.index)), errors="coerce")
             pot = pd.to_numeric(candidates.get("potencial_teto", pd.Series(np.nan, index=candidates.index)), errors="coerce")
-            keep = (q >= starter_q - 2) | ((age_c <= 21) & (pot.fillna(q) >= starter_q)) | (contract_score >= 83)
+            keep = (q >= starter_q - TOP5_BELOW) | ((age_c <= TOP5_YOUNG) & (pot.fillna(q) >= starter_q)) | (contract_score >= 83)
+            if trace is not None:
+                known = pd.to_numeric(candidates.get("qualidade", pd.Series(np.nan, index=candidates.index)),
+                                      errors="coerce").notna()
+                trace.out("sem_nota", candidates.index[~keep & ~known], "sem nota: entrou na conta como 48")
+                trace.out("nivel", candidates.index[~keep & known], f"mais de {TOP5_BELOW:.0f} abaixo do titular ({starter_q:.0f})")
             candidates = candidates[keep]
             if candidates.empty:
                 continue
-        candidates = candidates.sort_values("_scout_pre", ascending=False).head(max(60, int(max_per_position)))
-        for c in candidates.drop(columns=["_scout_pre"]).to_dict("records"):
+        before_cut = candidates.index
+        candidates = rank_by(candidates, "_scout_pre").head(max(60, int(max_per_position)))
+        if trace is not None:
+            trace.drop("pre_selecao", before_cut, candidates.index, f"fora dos {len(candidates)} da pré-seleção")
+        for line, c in zip(candidates.index, candidates.drop(columns=["_scout_pre"]).to_dict("records")):
             role_fit = float(c.pop("_scout_role_fit", 0))
             realism = transfer_realism(c, buyer, buyer_country, competition, season,
                                        foreign_count=int(buyer.get("estrangeiros_atual", 0) or 0))
@@ -2825,6 +3103,7 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
                 "potencial_revenda": _num(c.get("potencial_revenda")),
                 "projecao_valorizacao_24m_pct": _num(c.get("projecao_valorizacao_24m_pct")),
                 "motivo_principal": need.get("motivo", ""),
+                **({"_linha": line} if trace is not None else {}),
             })
     if not rows:
         return pd.DataFrame()
@@ -2832,8 +3111,76 @@ def recommend(players: pd.DataFrame, needs: Sequence[Dict[str, Any]], buyer: Dic
     # "realismo" é um dicionário por linha: empate na nota fazia o pandas comparar dicionários e quebrar a aba.
     # Desempate pela pontuação numérica do realismo (mesmo critério de antes, sem o erro).
     out["_realismo_score"] = [float((r or {}).get("score") or 0) if isinstance(r, dict) else 0.0 for r in out["realismo"]]
-    out = out.sort_values(["score_scout", "_realismo_score"], ascending=False).drop(columns=["_realismo_score"])
-    return out.drop_duplicates("_core", keep="first").reset_index(drop=True)
+    # rodada 34 (3ª conferência): persistindo o empate, a regra declarada em `ordering` (antes, a ordem das linhas)
+    out = rank_by(out, ["score_scout", "_realismo_score"]).drop(columns=["_realismo_score"])
+    unique = out[_first_of_each_person(out)].reset_index(drop=True)
+    if trace is not None:
+        trace.ordem = unique["_linha"].tolist()
+        trace.out("mesma_pessoa", [i for i in out["_linha"] if i not in set(trace.ordem)], "outra linha da mesma pessoa")
+        unique = unique.drop(columns=["_linha"])
+    return unique
+
+
+# regras de entrada do Top 5 e das Joias (a tela, a comparação dos motores e a medição no passado usam as mesmas)
+TOP5_BELOW = 2.0                     # quantos pontos abaixo do titular ainda entram
+TOP5_YOUNG = 21                      # até esta idade entra também pelo potencial
+GEM_AGE = 23
+# filtros de fábrica da lista "Três melhores por posição"
+TOP3_DEFAULTS = {"age": (18, 30), "q": 55, "fee": 30.0}
+
+
+# ------------------------------------------------------------------ joias (rodada 34: UMA regra para a aba e a bateria)
+def gem_capacity(financial: Dict[str, Any]) -> Tuple[float, float]:
+    """(capacidade estimada do clube, valor máximo padrão das joias), em euros. Capacidade = maior compra dos últimos 5
+    anos, topo da faixa estimada ou 1,5× a verba; o padrão é 75% dela (no mínimo € 2 mi), arredondado a € 0,1 mi."""
+    budget = float(financial.get("orcamento_proxy_eur") or 0) or None
+    fx = financial.get("faixa_proxy_eur") or [None, None]
+    capacity = max([x for x in (financial.get("maior_taxa_5_anos_eur"), fx[1], (budget or 0) * 1.5) if x] or [8e6])
+    return capacity, round(max(capacity * .75, 2e6) / 1e6, 1) * 1e6
+
+
+def young_gems(pool: pd.DataFrame, financial: Dict[str, Any], cap_eur: Optional[float] = None, keep_unknown: bool = True,
+               limit: int = 60, trace: Optional[Any] = None) -> pd.DataFrame:
+    """Joias U23 (rodadas 11/20/27i): até 23 anos, potencial conhecido, valor até `cap_eur` (ou não publicado, se
+    `keep_unknown`), nacionalidade comum na liga e clube de origem de porte até 1,5× o comprador. Ordem: 60% potencial,
+    25% qualidade, 15% adaptação; empate pela confiança. `pool` já sem o elenco e os emprestados do clube."""
+    if trace is not None and pool is not None:
+        trace.start(pool.index)
+    if pool is None or pool.empty or not ("potencial" in pool or "potencial_teto" in pool):
+        return pool.iloc[0:0] if pool is not None else pd.DataFrame()
+
+    def col(name):
+        return pd.to_numeric(pool[name], errors="coerce") if name in pool else pd.Series(np.nan, index=pool.index)
+
+    cap = gem_capacity(financial)[1] if cap_eur is None else float(cap_eur)
+    own_value = float(financial.get("valor_elenco_eur") or 0) or None
+    nm = financial.get("nat_market") or {}
+    pot, ages, mv, cv = col("potencial").combine_first(col("potencial_teto")), np.floor(col("idade")), \
+        col("valor_mercado_eur"), col("clube_valor_total_eur").combine_first(col("clube_valor_soma_eur"))
+    aff = pool["nacionalidade"].map(lambda n: (nm.get(_first_nat(n)) or (50, ""))[0]).astype(float) \
+        if "nacionalidade" in pool else pd.Series(50.0, index=pool.index)
+    rules = [("idade_desconhecida", ages.notna()), ("idade", ages.le(GEM_AGE)), ("sem_potencial", pot.notna()),
+             ("valor_desconhecido", mv.notna() | keep_unknown), ("preco", mv.isna() | mv.le(cap)),
+             ("adaptacao", aff >= 45), ("porte", cv.isna() | (own_value is None) | (cv <= (own_value or 0) * 1.5))]
+    ok = pd.Series(True, index=pool.index)
+    for stage, passes in rules:
+        if trace is not None:
+            trace.out(stage, pool.index[ok & ~passes])
+        ok &= passes
+    from src.recruitment.decide import dedupe_people
+
+    once = pool.index.isin(dedupe_people(pool[ok]).index)            # rodada 34: a mesma pessoa em duas linhas aparece uma vez
+    if trace is not None:
+        trace.out("mesma_pessoa", pool.index[ok & ~once], "outra linha da mesma pessoa")
+    ok &= once
+    gems = pool[ok].assign(potencial_teto=pot[ok], _aff=aff[ok])
+    gems = gems.assign(_rank=gems["potencial_teto"] * .6 + pd.to_numeric(gems["qualidade"], errors="coerce").fillna(40) * .25
+                       + gems["_aff"] * .15)
+    top = rank_by(gems, ["_rank", "confianca_pct"]).head(limit)
+    if trace is not None:
+        trace.drop("pre_selecao", gems.index, top.index, f"fora das {limit} da lista")
+        trace.ordem = top.index.tolist()
+    return top
 
 
 # Rodada 28u (TIL-SCOUT-058): pesos da nota da INDICAÇÃO (não é o overall do jogador). Regra de negócio calibrada à
@@ -2933,7 +3280,7 @@ def weight_sensitivity(parts_list, delta: float = .05, top: int = 5):
     nota final real use `final_weight_sensitivity`. Nenhuma das duas aparece na tela."""
     def order(weights):
         sc = [sum(weights[k] * p[k]["valor"] for k in weights) for p in parts_list]
-        return set(np.argsort(sc)[::-1][:top].tolist())
+        return set(np.argsort(-np.asarray(sc, dtype=float), kind="stable")[:top].tolist())
     base = order(SCOUT_WEIGHTS)
     out = {}
     for k in SCOUT_WEIGHTS:
@@ -3246,34 +3593,39 @@ def club_player_stats(db, team_names: Sequence[str], days: int = 365) -> pd.Data
     """Minutos, jogos, nota e números por 90 de cada atleta DESTE clube nos últimos `days` dias.
 
     O histórico global do Scout é ligado pelo nome; nomes comuns (Matheus Pereira, Lucas Silva, William) têm
-    homônimos e ficavam sem números. Aqui a busca é pelos jogos do próprio clube — sem ambiguidade."""
+    homônimos e ficavam sem números. Aqui a busca é pelos jogos do próprio clube — sem ambiguidade.
+    Rodada 34: a mesma conta do mercado (uma fonte por partida, por 90 só onde foi medido); os dois times entram na leitura porque
+    são os 22 que dizem o que a fonte mediu e se dois registros são o mesmo jogo."""
     names = [str(n) for n in team_names if n]
     if not names:
         return pd.DataFrame()
     since = (date.today() - timedelta(days=int(days))).isoformat()
     ph = ",".join("?" * len(names))
-    q = f"""SELECT p.match_id, p.team_name, p.player_name, p.minutes, p.rating, p.stats_json, m.match_date,
-                   m.competition_name
+    q = f"""SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, p.stats_json, m.match_date, m.season_name,
+                   m.competition_name, m.home_team_name, m.away_team_name, m.home_score, m.away_score,
+                   COALESCE(m.data_source, '') AS data_source
             FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
-            WHERE p.team_name IN ({ph}) AND m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}"""
+            WHERE p.match_id IN (SELECT q.match_id FROM match_player_stats q WHERE q.team_name IN ({ph}))
+              AND m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}"""
     try:
         with db.connect() as conn:
             raw = pd.read_sql_query(q, conn, params=[*names, since])
     except Exception:
         return pd.DataFrame()
-    if raw.empty:
+    raw["_mine"] = raw["team_name"].isin(names)
+    if not raw["_mine"].any():
         return pd.DataFrame()
     raw["_core"] = raw["player_name"].map(player_core)
-    # mesmo jogo vindo de duas fontes (ESPN e FotMob) conta uma vez: fica a linha com mais minutos
-    raw["_d"] = raw["match_date"].astype(str).str[:10]
-    raw = raw.sort_values("minutes", ascending=False).drop_duplicates(["_core", "_d"])
-    rows = []
-    for core, g in raw.groupby("_core"):
-        t = _player_season_totals(g)
-        t.update({"_core": core, "nome_jogos": g["player_name"].mode().iat[0],
-                  "minutos_12m": t.get("minutos"), "jogos_12m": t.get("jogos"), "rating_12m": t.get("rating_media")})
-        rows.append(t)
-    return pd.DataFrame(rows)
+    raw = _metrics(_one_match_once(raw, db)[0])
+    raw = raw[raw["_mine"]].copy()
+    raw["_minutes_num"] = pd.to_numeric(raw["minutes"], errors="coerce").fillna(0)
+    raw["_rating_num"] = pd.to_numeric(raw["rating"], errors="coerce")
+    raw["_rating_minutes"] = raw["_minutes_num"].where(raw["_rating_num"].notna(), 0)
+    raw["_rating_weight"] = raw["_rating_num"].fillna(0) * raw["_rating_minutes"]
+    out = _history_group_totals(raw, ["_core"]).reset_index()
+    out["nome_jogos"] = out["_core"].map(raw.groupby("_core")["player_name"].agg(lambda v: v.mode().iat[0]))
+    out["_grafias"] = out["_core"].map(raw.groupby("_core")["_grafias"].first())
+    return out.assign(minutos_12m=out["minutos"], jogos_12m=out["jogos"], rating_12m=out["rating_media"])
 
 
 def roster_quality(roster: pd.DataFrame, universe: pd.DataFrame, per_role: int = 1200) -> pd.DataFrame:
@@ -3377,6 +3729,24 @@ def origin_group(comp: Any) -> str:
     return "Europa e outras"
 
 
+def _club_names(u: pd.DataFrame) -> List[frozenset]:
+    """Os nomes do clube de hoje de cada linha. Rodada 34: além do próprio, as grafias que as MESMAS partidas provaram ("Athletic" na ESPN, "Athletic Club MG" na
+    FotMob), só quando são desse clube: as de quem trocou de clube falam do antigo."""
+    cores = [_tc_memo(_safe_str(c)) for c in u["clube"]]
+    proof = u["grafias_time"].map(lambda g: frozenset(_safe_str(g).split("|")) - {""}) if "grafias_time" in u else [frozenset()] * len(u)
+    return [(g if c in g else frozenset((c,))) if c else frozenset() for c, g in zip(cores, proof)]
+
+
+def _for_the_club(u: pd.DataFrame, team: str) -> pd.Series:
+    """Rodada 34: uma competição só diz a liga do clube do atleta quando foi jogada POR ESSE clube (`team`: a coluna com o time da competição).
+    Quem trocou de clube ficava na liga do clube de onde saiu. Sem o nome do time (fotografia antiga) nada muda."""
+    if team not in u or "clube" not in u:
+        return pd.Series(True, index=u.index)
+    a, b = (u[c].map(lambda x: team_core(_safe_str(x)) if _safe_str(x) else "") for c in ("clube", team))
+    memo = {p: not all(p) or _club_like(*p) for p in set(zip(a, b))}
+    return pd.Series([memo[p] or p[1] in names for p, names in zip(zip(a, b), _club_names(u))], index=u.index)
+
+
 def merge_rankings(universe: pd.DataFrame, evals: Optional[pd.DataFrame]) -> pd.DataFrame:
     """
     Junta a avaliação da tela Rankings (percentil dentro da função e da competição, levada à régua de nível da
@@ -3393,7 +3763,7 @@ def merge_rankings(universe: pd.DataFrame, evals: Optional[pd.DataFrame]) -> pd.
     if evals is not None and not evals.empty and "core" in evals:
         e = evals.copy()
         e["minutes"] = pd.to_numeric(e["minutes"], errors="coerce").fillna(0)
-        e = e.sort_values("minutes", ascending=False).drop_duplicates("core", keep="first")
+        e = e.sort_values("minutes", ascending=False, kind="stable").drop_duplicates("core", keep="first")
         lvl = pd.to_numeric(e.get("nivel_competicao"), errors="coerce").fillna(.5)
         d90 = pd.to_numeric(e.get("desempenho_90"), errors="coerce")
         nota = pd.to_numeric(e.get("geral_entre_ligas"), errors="coerce")
@@ -3401,6 +3771,10 @@ def merge_rankings(universe: pd.DataFrame, evals: Optional[pd.DataFrame]) -> pd.
         e["_nota"] = nota.round(1)
         e = e.set_index("core")
         core = u["_core"].astype(str) if "_core" in u else u["nome"].map(player_core)
+        if "apelidos_core" in u:                              # rodada 34: os Rankings (janela mais curta) podem usar outra grafia dele
+            mine = set(core)
+            other = u["apelidos_core"].map(lambda a: [x for x in _safe_str(a).split("|") if x in e.index and x not in mine])
+            core = core.where(core.isin(e.index) | other.map(len).ne(1), other.map(lambda x: x[0] if x else ""))
         blocked = core.duplicated(keep=False)
         if "historico_ambiguo" in u:
             blocked = blocked | u["historico_ambiguo"].fillna(False).astype(bool)
@@ -3408,6 +3782,8 @@ def merge_rankings(universe: pd.DataFrame, evals: Optional[pd.DataFrame]) -> pd.
         take = core.where(ok)
         u["nota_rankings"] = take.map(e["_nota"])
         u["competicao_principal"] = take.map(e["comp"]).fillna(u["competicao_principal"].fillna(""))
+        if "team_name" in e:
+            u["competicao_principal_time"] = take.map(e["team_name"]).fillna("")
         if "funcao" in e:
             u["funcao_rankings"] = take.map(e["funcao"]).fillna("")
         u["nivel_competicao_principal"] = take.map(e.get("nivel_competicao"))
@@ -3428,8 +3804,8 @@ def merge_rankings(universe: pd.DataFrame, evals: Optional[pd.DataFrame]) -> pd.
             "% da avaliação dos Rankings"
         u.loc[only, "fonte_qualidade"] = "avaliação dos Rankings (percentil na função × nível da competição)"
     liga = u.get("clube_liga", pd.Series("", index=u.index)).fillna("").astype(str)
-    last_comp = u.get("ultima_competicao", pd.Series("", index=u.index)).fillna("").astype(str)
-    main_comp = u["competicao_principal"].fillna("").astype(str)
+    last_comp = u.get("ultima_competicao", pd.Series("", index=u.index)).fillna("").astype(str).where(_for_the_club(u, "ultimo_time"), "")
+    main_comp = u["competicao_principal"].fillna("").astype(str).where(_for_the_club(u, "competicao_principal_time"), "")
     # rodada 24: clube trocado pelo da última partida (Casemiro no Inter Miami) → a liga é a do jogo recente, não a
     # liga do clube antigo ("Premier League" ao lado do Inter Miami)
     observed = u.get("clube_observado", pd.Series(False, index=u.index)).fillna(False).astype(bool)
@@ -3466,7 +3842,9 @@ _CUP_RE = re.compile(r"copa|cup|champions|libertadores|sudamericana|sul.?america
 
 def is_cup_competition(name: Any) -> bool:
     """Copa, torneio internacional, amistoso ou base — nunca é a LIGA do clube."""
-    return bool(_CUP_RE.search(str(name or "")))
+    from src.data_hub.comp_names import is_championship
+
+    return bool(_CUP_RE.search(str(name or ""))) and not is_championship(name)
 
 
 _STATE_RE = re.compile(r"\b(mineiro|paulista|paulist[aã]o|carioca|ga[uú]cho|gauch[aã]o|baiano|pernambucano|cearense|"
@@ -3523,6 +3901,7 @@ def fix_club_leagues(universe: pd.DataFrame) -> pd.DataFrame:
     # copa) dos jogos pelo PRÓPRIO clube nos 300 dias antes do jogo mais recente dele; vale com ≥ 5 jogos.
     current = current_season_leagues(u)
     new = liga.copy()
+    own_main = _for_the_club(u, "competicao_principal_time")
     for i in u.index:
         k = key[i]
         cur = current.get(k.split("|")[0])
@@ -3532,7 +3911,7 @@ def fix_club_leagues(universe: pd.DataFrame) -> pd.DataFrame:
         m = mode.get(k)
         if not m:
             if cup[i] and liga[i]:
-                main = _safe_str(u.at[i, "competicao_principal"]) if "competicao_principal" in u else ""
+                main = _safe_str(u.at[i, "competicao_principal"]) if "competicao_principal" in u and own_main[i] else ""
                 new[i] = main if main and not is_cup_competition(main) else ""
             continue
         if cup[i]:
@@ -3567,8 +3946,8 @@ def fix_club_leagues(universe: pd.DataFrame) -> pd.DataFrame:
     # um país diferente da liga atribuída, fica a liga dos jogos dele.
     if "ultimos_jogos" in u:
         from src.data_hub.gender import comp_country
-        for i in u.index:
-            own = _own_league(u.at[i, "ultimos_jogos"], club[i])
+        for i, names in zip(u.index, _club_names(u)):
+            own = _own_league(u.at[i, "ultimos_jogos"], club[i], names=names)
             if not own:
                 continue
             a, b = comp_country(own), comp_country(new[i])
@@ -3626,7 +4005,10 @@ def canonical_clubs(universe: pd.DataFrame) -> pd.DataFrame:
 
 def fill_homonyms_from_club(db, universe: pd.DataFrame, days: int = 365) -> pd.DataFrame:
     """Homônimos (dois "Matheus Pereira") não recebem o histórico somado pelo nome — que mistura os dois. Aqui cada um
-    recebe minutos, jogos e nota dos jogos do PRÓPRIO clube no último ano (nome + clube), só se ainda estiver sem."""
+    recebe minutos, jogos e nota dos jogos do PRÓPRIO clube no último ano (nome + clube), só se ainda estiver sem.
+
+    Rodada 34: os jogos são de UMA pessoa. Se já estão noutra linha (o Pepê do Porto) ou se dois homônimos sem histórico os disputam, quem
+    não tem prova fica com a lacuna (o Pepe de 43 anos aparecia com os 3.509 minutos do Pepê)."""
     if universe is None or universe.empty:
         return universe
     u = universe.copy()
@@ -3639,52 +4021,71 @@ def fill_homonyms_from_club(db, universe: pd.DataFrame, days: int = 365) -> pd.D
     since = (date.today() - timedelta(days=days)).isoformat()
     try:
         with db.connect() as conn:
-            g = pd.read_sql_query(
-                f"""SELECT p.player_name, p.team_name, SUM(COALESCE(p.minutes,0)) AS mins, COUNT(DISTINCT p.match_id) AS games,
-                           SUM(p.rating * COALESCE(p.minutes,0)) / NULLIF(SUM(CASE WHEN p.rating IS NOT NULL THEN p.minutes END),0) AS rating
+            raw = pd.read_sql_query(
+                f"""SELECT p.match_id, p.player_name, p.team_name, '' AS position, p.minutes, p.rating, m.match_date, m.season_name,
+                           m.competition_name, m.home_team_name, m.away_team_name, m.home_score, m.away_score
                     FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
-                    WHERE m.match_date >= ? AND COALESCE(p.minutes,0) > 0{comp_sql([], "m")}
-                    GROUP BY p.player_name, p.team_name""", conn, params=[since])
+                    WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}
+                      AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')""", conn, params=[since])
     except Exception:
         return u
-    if g.empty:
+    if raw.empty:
         return u
     from src.data_lake.ids import norm as _norm
 
-    g["core"] = g["player_name"].map(player_core)
-    g["club_core"] = g["team_name"].map(team_core)
-    g["club_exact"] = g["team_name"].map(lambda x: _norm(x))
-    agg = dict(mins=("mins", "sum"), games=("games", "sum"), rating=("rating", "mean"))
+    raw["_core"] = raw["player_name"].map({n: player_core(n) for n in raw["player_name"].dropna().unique()})
+    raw, spellings = _one_match_once(raw, db)                    # rodada 34: a mesma partida em duas fontes contava em dobro
+    wanted = set(u.loc[need, "_core"].astype(str))
+    other = {k: v for k, v in written_names(raw, ("team_name",)).items() if k[0] in wanted}      # (grafia do cadastro, clube) → nome que ficou
+    raw = raw[raw["_core"].isin(wanted | set(other.values()))].copy()
+    # o mesmo nome de clube em ligas nacionais de dois países ("Athletic Club") são dois clubes: não dá para dizer de qual é o jogo
+    land = raw["competition_name"].map({c: comp_country(c) for c in raw["competition_name"].dropna().unique()})
+    raw = raw[~land.groupby([raw["_core"], raw["team_name"]]).transform("nunique").gt(1)]
+    raw["mins"] = pd.to_numeric(raw["minutes"], errors="coerce").fillna(0)
+    raw["_rm"] = raw["mins"].where(pd.to_numeric(raw["rating"], errors="coerce").notna(), 0)
+    raw["_rw"] = pd.to_numeric(raw["rating"], errors="coerce").fillna(0) * raw["_rm"]
+    g = raw.groupby(["_core", "team_name"], as_index=False).agg(mins=("mins", "sum"), games=("match_id", "nunique"), _rw=("_rw", "sum"),
+                                                               _rm=("_rm", "sum"))
+    g["rating"] = g["_rw"] / g["_rm"].where(g["_rm"] > 0)
     # rodada 27x (crítica cruzada do ChatGPT): "Barcelona" e "Barcelona SC" têm o MESMO núcleo ("barcelona") — somar pelo
-    # núcleo misturava os minutos de dois clubes. Primeiro o nome EXATO do clube; o núcleo só vale quando ele aponta
-    # para UM clube só (sem ambiguidade); ambíguo = nenhuma ligação.
-    exact = g.groupby(["core", "club_exact"], as_index=False).agg(**agg)
-    key_exact = dict(zip(zip(exact["core"], exact["club_exact"]),
-                         exact[["mins", "games", "rating"]].itertuples(index=False, name=None)))
-    n_clubs = g.groupby("club_core")["club_exact"].nunique()
-    solo = g[g["club_core"].map(n_clubs).fillna(0) == 1]
-    by_core = solo.groupby(["core", "club_core"], as_index=False).agg(**agg)
-    key = dict(zip(zip(by_core["core"], by_core["club_core"]),
-                   by_core[["mins", "games", "rating"]].itertuples(index=False, name=None)))
+    # núcleo misturava os minutos de dois clubes. Primeiro o nome EXATO do clube (qualquer das grafias dele; a que serve a dois
+    # clubes vale só para o que se chama assim); o núcleo só vale quando aponta para UM clube só. Ambíguo = nenhuma ligação.
+    names = pd.DataFrame([(_norm(raw_name), club) for club, raw_names in spellings.items() for raw_name in raw_names],
+                         columns=["exact", "team_name"]).drop_duplicates()
+    names = names[~names.duplicated("exact", keep=False) | names["exact"].eq(names["team_name"].map(_norm))]
+    names = names[~names.duplicated("exact", keep=False)]
+    cores = pd.Series({club: team_core(club) for club in spellings})
+    only = cores[~cores.duplicated(keep=False) & cores.ne("")]
+    values = dict(zip(zip(g["_core"], g["team_name"]), g[["mins", "games", "rating"]].itertuples(index=False, name=None)))
+    club_of, by_core = dict(zip(names["exact"], names["team_name"])), {core: club for club, core in only.items()}
+
+    def played(i, clubs, past=""):
+        """As chaves (atleta, clube) dos jogos com o nome desta linha em cada um desses clubes (`past`: núcleos do histórico dela)."""
+        who = str(u.at[i, "_core"])
+        found = [club for c in map(_safe_str, clubs) if c for club in (club_of.get(_norm(c)), by_core.get(team_core(c)))]
+        keys = [(other.get((who, club), who), club) for club in [*found, *map(by_core.get, past.split("|"))] if club]
+        return [k for k in keys if k in values]
+
+    names_of = [c for c in ("clube", "ultimo_time") if c in u]
+    taken = {k for i in u.index[~need & (mins > 0) & u["_core"].astype(str).isin(set(raw["_core"]) | wanted)]
+             for k in played(i, u.loc[i, names_of], _safe_str(u.at[i, "times_hist"]) if "times_hist" in u else "")}
+    claims = {i: played(i, [u.at[i, c] for c in ("clube", "clube_tm") if c in u])[:1] for i in u.index[need]}
+    disputed = Counter(k for keys in claims.values() for k in keys)
     for c in ("minutos_12m", "jogos_12m", "rating_12m", "minutos", "jogos", "fonte_clube_observado"):
         if c not in u.columns:                    # rodada 28p: .at numa coluna nova vira erro no pandas 4
             u[c] = None
-    for i in u.index[need]:
-        for club_col in ("clube", "clube_tm"):
-            c = _safe_str(u.at[i, club_col]) if club_col in u else ""
-            hit = (key_exact.get((str(u.at[i, "_core"]), _norm(c))) or key.get((str(u.at[i, "_core"]), team_core(c)))) \
-                if c else None
-            if hit:
-                m_, g_, r_ = hit
-                u.at[i, "minutos_12m"] = m_
-                u.at[i, "jogos_12m"] = g_
-                if pd.notna(r_):
-                    u.at[i, "rating_12m"] = round(float(r_), 2)
-                if pd.isna(pd.to_numeric(u.at[i, "minutos"], errors="coerce")) if "minutos" in u else True:
-                    u.at[i, "minutos"] = m_
-                    u.at[i, "jogos"] = g_
-                u.at[i, "fonte_clube_observado"] = "jogos do próprio clube (homônimo separado pelo clube)"
-                break
+    for i, keys in claims.items():
+        if not keys or keys[0] in taken or disputed[keys[0]] > 1:
+            continue
+        m_, g_, r_ = values[keys[0]]
+        u.at[i, "minutos_12m"] = m_
+        u.at[i, "jogos_12m"] = g_
+        if pd.notna(r_):
+            u.at[i, "rating_12m"] = round(float(r_), 2)
+        if pd.isna(pd.to_numeric(u.at[i, "minutos"], errors="coerce")) if "minutos" in u else True:
+            u.at[i, "minutos"] = m_
+            u.at[i, "jogos"] = g_
+        u.at[i, "fonte_clube_observado"] = "jogos do próprio clube (homônimo separado pelo clube)"
     return u
 
 
@@ -3745,28 +4146,31 @@ def youth_caps(db) -> pd.DataFrame:
     return out
 
 
-SENIOR_COMP = r"(?i)world cup|copa do mundo|qualif|elimin|friendl|amistos|copa am|nations league|liga das na|euro\b|" \
+SENIOR_COMP = r"(?i)world cup|copa do mundo|qualif|elimin|friendl|amistos|copa am|nations league|liga das na|euro\b|eurocopa|" \
               r"european championship|gold cup|africa cup|african nations|asian cup|concacaf|conmebol|finalissima"
-YOUTH_TEAM = r"(?i)\b(u-?\d{2}|sub-?\d{2}|olympic|olimpic|women|feminin)\b"
+YOUTH_TEAM = r"(?i)\b(?:u-?\d{2}|sub-?\d{2}|olympic|olimpic|women|feminin[ao]?)\b"
 
 
 def senior_caps(db, years: int = 3) -> pd.DataFrame:
     """Rodada 27e — jogos pela SELEÇÃO PRINCIPAL (adulta) nos últimos anos, por atleta (id da FotMob quando há).
     Ser convocado para a seleção principal aos 20 anos (Otávio, goleiro do Cruzeiro) é dos sinais mais fortes de
-    potencial que existem; antes só a base (Sub-17/Sub-20) entrava."""
+    potencial que existem; antes só a base (Sub-17/Sub-20) entrava.
+
+    Rodada 34: uma linha por atleta e seleção. A mesma partida na ESPN e na FotMob conta uma vez (contava duas), e dois atletas de mesmo nome
+    em seleções diferentes não se somam."""
     from src.squad.planner import national_team_key
 
     since = (pd.Timestamp.today() - pd.Timedelta(days=365 * years)).date().isoformat()
+    game = "m.competition_name, m.season_name, m.match_id, m.match_date, m.home_team_name, m.away_team_name, m.home_score, m.away_score"
     try:
         with db.connect() as conn:
             r = pd.read_sql_query(
-                """SELECT p.player_name, p.team_name, m.competition_name, m.match_id, m.match_date, p.minutes, p.rating,
+                f"""SELECT p.player_name, p.team_name, '' AS position, p.minutes, p.rating, {game},
                           CAST(json_extract(p.stats_json, '$.fotmob_id') AS INTEGER) AS fotmob_id
                    FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
                    WHERE m.match_date >= ? AND COALESCE(p.minutes, 0) > 0""", conn, params=(since,))
             lu = pd.read_sql_query(
-                """SELECT l.player_name, l.team_name, m.competition_name, m.match_id, m.match_date, NULL AS minutes,
-                          NULL AS rating, NULL AS fotmob_id
+                f"""SELECT l.player_name, l.team_name, '' AS position, NULL AS minutes, NULL AS rating, {game}, NULL AS fotmob_id
                    FROM match_lineups l JOIN matches m ON m.match_id = l.match_id
                    WHERE m.match_date >= ? AND l.is_starter = 1""", conn, params=(since,))
     except Exception:
@@ -3785,13 +4189,41 @@ def senior_caps(db, years: int = 3) -> pd.DataFrame:
     r = r[r["pais"].fillna("") != ""]
     if r.empty:
         return pd.DataFrame()
-    r["core"] = r["player_name"].map(player_core)
-    out = r.groupby("core").agg(selecao_principal_jogos=("match_id", "nunique"),
+    r = _one_match_once(r.assign(_core=r["player_name"].map(player_core)), db)[0]
+    r = r.assign(core=r["_core"], fotmob_id=r["_fid"])
+    out = r.groupby(["core", "pais"], sort=True).agg(selecao_principal_jogos=("match_id", "nunique"),
                                 selecao_principal_min=("minutes", lambda x: float(pd.to_numeric(x, errors="coerce").sum())),
-                                selecao_principal=("team_name", "first"), selecao_principal_pais=("pais", "first"),
-                                selecao_principal_ultimo=("match_date", "max"),
+                                selecao_principal=("team_name", "first"), selecao_principal_ultimo=("match_date", "max"),
                                 fotmob_id=("fotmob_id", "max")).reset_index()
-    return out
+    return out.rename(columns={"pais": "selecao_principal_pais"})
+
+
+def _caps_by_person(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 34 — os jogos de seleção com o nome que o atleta tem no mercado. O nome igual manda; quem não está lá com aquele nome é procurado
+    pelo id da FotMob e por outra grafia dele nos jogos (`apelidos_core`), quando apontam para uma pessoa só. Dois nomes que viram um ficam com a
+    contagem maior (são as mesmas partidas em duas fontes)."""
+    if "core" not in caps:
+        return caps
+    mine = universe["_core"].astype(str) if "_core" in universe else universe["nome"].map(player_core)
+    lost = ~caps["core"].astype(str).isin(set(mine))
+    if not lost.any():
+        return caps
+    only = lambda keys, who: pd.DataFrame({"k": keys, "w": who}).drop_duplicates().drop_duplicates("k", keep=False).set_index("k")["w"]
+    name = pd.Series(np.nan, index=caps.index, dtype=object)
+    if "fotmob_id" in universe and "fotmob_id" in caps:
+        ids = pd.to_numeric(universe["fotmob_id"], errors="coerce")
+        name = pd.to_numeric(caps["fotmob_id"], errors="coerce").map(only(ids[ids.notna()], mine[ids.notna()]))
+    if "apelidos_core" in universe:
+        other = universe["apelidos_core"].map(lambda v: [x for x in _safe_str(v).split("|") if x]).explode().dropna()
+        name = name.where(name.notna(), caps["core"].map(only(other, mine.reindex(other.index))))
+    move = lost & name.notna()
+    if not move.any():
+        return caps
+    out = caps.assign(core=caps["core"].where(~move, name))
+    games = next((c for c in ("selecao_base_jogos", "selecao_principal_jogos") if c in out), None)
+    if games:
+        out = out.sort_values(games, ascending=False, kind="stable")
+    return out.drop_duplicates([c for c in ("core", "selecao_principal_pais") if c in out]).sort_index()
 
 
 def merge_senior(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
@@ -3800,6 +4232,7 @@ def merge_senior(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
     if universe is None or universe.empty or caps is None or caps.empty:
         return universe
     u = universe.copy()
+    caps = _caps_by_person(u, caps)
     cols = ["selecao_principal_jogos", "selecao_principal_min", "selecao_principal", "selecao_principal_ultimo"]
     by_id = caps.dropna(subset=["fotmob_id"]).drop_duplicates("fotmob_id").set_index("fotmob_id")
     fid = pd.to_numeric(u.get("fotmob_id"), errors="coerce") if "fotmob_id" in u else pd.Series(np.nan, index=u.index)
@@ -3808,12 +4241,15 @@ def merge_senior(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
 
     nat = u.get("nacionalidade", pd.Series("", index=u.index)).map(lambda x: national_team_key(str(x or "")))
     unique = ~core.duplicated(keep=False)
-    by_core = caps.drop_duplicates("core").set_index("core")
+    by_name = caps.drop_duplicates(["core", "selecao_principal_pais"])                         # o mesmo nome pode estar em duas seleções
+    only = by_name[~by_name["core"].duplicated(keep=False)].set_index("core")["selecao_principal_pais"]
+    land = nat.where(nat.ne(""), core.map(only))                                            # sem país no cadastro: só o nome de uma seleção só
+    by_name = by_name.set_index(["core", "selecao_principal_pais"])
+    who = pd.MultiIndex.from_arrays([core, land])
     for c in cols:
         v_id = fid.map(by_id[c]) if c in by_id else pd.Series(np.nan, index=u.index)
-        country_ok = core.map(by_core["selecao_principal_pais"]).eq(nat) | nat.eq("")
-        v_core = core.where(unique & country_ok).map(by_core[c]) if c in by_core else pd.Series(np.nan, index=u.index)
-        u[c] = v_id.combine_first(v_core)
+        v_name = pd.Series(by_name[c].reindex(who).to_numpy(), index=u.index).where(unique) if c in by_name else pd.Series(np.nan, index=u.index)
+        u[c] = v_id.combine_first(v_name)
     return u
 
 
@@ -3849,10 +4285,10 @@ def youth_identities(db, ids: List[int], names: Optional[List[str]] = None) -> p
             "FROM _y_names y JOIN match_player_stats p ON p.player_name = y.n JOIN matches m ON m.match_id = p.match_id "
             "WHERE CAST(json_extract(p.stats_json, '$.fotmob_id') AS INTEGER) IN (SELECT i FROM _y_ids)", conn)
     ro = ro[[not national_team_key(str(t or "")) for t in ro["clube_base"]]] if not ro.empty else ro
-    ro = ro.sort_values("fetched_at").drop_duplicates("fotmob_id", keep="last").drop(columns=["fetched_at"], errors="ignore")
+    ro = ro.sort_values("fetched_at", kind="stable").drop_duplicates("fotmob_id", keep="last").drop(columns=["fetched_at"], errors="ignore")
     if not last.empty:
         last = last[[not national_team_key(str(t or "")) for t in last["team_name"]]]
-        last = last.sort_values("match_date").drop_duplicates("fotmob_id", keep="last")
+        last = last.sort_values("match_date", kind="stable").drop_duplicates("fotmob_id", keep="last")
         miss = last[~last["fotmob_id"].isin(ro["fotmob_id"])].rename(columns={"team_name": "clube_base"})
         ro = pd.concat([ro, miss[["fotmob_id", "clube_base"]]], ignore_index=True)
     return ro.reindex(columns=cols)
@@ -3890,7 +4326,7 @@ def merge_youth(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
     core = u["_core"].astype(str) if "_core" in u else u["nome"].map(player_core)
     age = pd.to_numeric(u.get("idade"), errors="coerce") if "idade" in u else pd.Series(np.nan, index=u.index)
     ok = ~core.duplicated(keep=False) & (age.isna() | age.le(24))
-    caps = caps.drop_duplicates("core")
+    caps = _caps_by_person(u, caps).drop_duplicates("core")
     c = caps.set_index("core")
     # rodada 22: nome repetido no universo deixa de ser descartado quando o CLUBE confere (id da FotMob → clube)
     if "clube_base" in c and "clube" in u:
@@ -3937,6 +4373,8 @@ def youth_only_players(universe: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFra
     if caps is None or caps.empty:
         return pd.DataFrame()
     have = set(universe["_core"].astype(str)) if universe is not None and "_core" in universe else set()
+    if have:
+        caps = _caps_by_person(universe, caps)
     y = caps[~caps["core"].astype(str).isin(have)].copy()
     if y.empty:
         return pd.DataFrame()
@@ -4072,7 +4510,7 @@ def merge_club_aliases(u: pd.DataFrame) -> pd.DataFrame:
     core = d["_core"].astype(str) if "_core" in d else d["nome"].map(player_core)
     d["_core"] = core
     club = d["clube"].fillna("").astype(str).map(lambda c: team_core(c) if c else "")
-    fam = d.get("papel", pd.Series("", index=d.index)).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
+    fam = d.get("papel", pd.Series("", index=d.index)).astype(object).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
     mins = pd.to_numeric(d.get("minutos_12m"), errors="coerce").fillna(0)
     age = pd.to_numeric(d.get("idade"), errors="coerce")
     drop, aliases = set(), {}
@@ -4506,7 +4944,7 @@ def merge_cross_source_duplicates(u: pd.DataFrame) -> pd.DataFrame:
 
     fid = pd.to_numeric(d.get("fotmob_id", pd.Series(np.nan, index=d.index)), errors="coerce")
     mins = pd.to_numeric(d.get("minutos_12m", pd.Series(0, index=d.index)), errors="coerce").fillna(0)
-    fam = d.get("papel", pd.Series("", index=d.index)).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
+    fam = d.get("papel", pd.Series("", index=d.index)).astype(object).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
     age = pd.to_numeric(d.get("idade", pd.Series(np.nan, index=d.index)), errors="coerce")
     nat = d.get("nacionalidade", pd.Series("", index=d.index)).map(_country_core)
     core, fam, age, nat = core.to_dict(), fam.to_dict(), age.to_dict(), nat.to_dict()   # dicionários: 10× mais rápido
@@ -4667,7 +5105,7 @@ def merge_identity_gaps(u: pd.DataFrame) -> pd.DataFrame:
     fid = pd.to_numeric(d.get("fotmob_id", pd.Series(np.nan, index=d.index)), errors="coerce")
     tid = d.get("transfermarkt_id", pd.Series(None, index=d.index)).map(_safe_str).replace({"nan": "", "None": ""})
     age = pd.to_numeric(d.get("idade", pd.Series(np.nan, index=d.index)), errors="coerce")
-    fam = d.get("papel", pd.Series("", index=d.index)).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
+    fam = d.get("papel", pd.Series("", index=d.index)).astype(object).fillna("").astype(str).map(lambda r: "GK" if r == "GK" else "OUT")
     club = d.get("clube", pd.Series("", index=d.index)).fillna("").astype(str).map(lambda c: team_core(c) if c.strip() else "")
     nat = d.get("nacionalidade", pd.Series("", index=d.index)).map(_country_core)
     core = d["nome"].map(player_core)
@@ -4778,14 +5216,28 @@ _YOUTH_COLS = ("selecao_base_jogos", "selecao_base_comp", "selecao_base_nota", "
                "idade_max_base", "idade_estimada")
 
 
+def _weak_names(names: pd.Series, common: int = 25) -> pd.Series:
+    """Nome que sozinho não identifica ninguém: uma palavra só, ou todas as palavras em `common`+ nomes diferentes da base ("Pedro Oliveira")."""
+    core = names.map(lambda x: player_core(_safe_str(x)))
+    count: Dict[str, int] = {}
+    for c in set(core):
+        for w in set(c.split()):
+            count[w] = count.get(w, 0) + 1
+    return core.map(lambda c: len(c.split()) < 2 or all(count[w] >= common for w in c.split())).astype(bool)
+
+
 def identity_sanity(u: pd.DataFrame, clubs: Optional[pd.DataFrame] = None) -> pd.DataFrame:
     """Rodada 27q — a ficha de UMA linha não pode misturar duas pessoas. Confere o cadastro (Transfermarkt / seleção de
     base) contra os JOGOS da linha (que são da pessoa que joga):
       R2 idade × carreira: temporadas com minutos desde antes dos 15 anos da idade da ficha = outra pessoa (o Vitor Hugo
          zagueiro veterano com "18 anos" de um homônimo da base);
-      R1 clube × país: o clube do cadastro não aparece em nenhum jogo da linha, a linha joga (≥ 300 min no ano) por um
-         clube de OUTRO país e a nacionalidade do cadastro difere da observada OU os países dos clubes diferem
-         (o Emerson lateral do América-MG com idade, país e valor do Emerson Palmieri, italiano).
+      R1 clube × país: o clube do cadastro não aparece em nenhum jogo da linha, a linha joga (≥ 300 min no ano) por outro
+         clube e a nacionalidade do cadastro difere da observada (o Emerson lateral do América-MG com idade, país e valor do
+         Emerson Palmieri, italiano).
+         Rodada 34: clube de outro PAÍS sozinho é transferência, não outra pessoa: na base real, 541 das 691 separações tinham a
+         mesma data de nascimento nas duas fontes e nenhuma data diferente (execução 51824710075). Mesma data = mesma pessoa,
+         mesmo com outra nacionalidade. Sem data nem nacionalidade para conferir, outro país só separa nome fraco (`_weak_names`);
+         o resto fica ligado e marcado em `identidade_a_confirmar`.
     Em conflito, a parte que não é da pessoa que joga sai da linha (idade, nascimento, valor, id e clube do cadastro, ou
     os dados de base) — vira lacuna — e o cadastro volta a ser uma linha própria sem jogos (nada é perdido). A idade e o
     país passam a vir do elenco da FotMob (mesmo id do atleta), quando existe. Marca `identidade_conflito` com o motivo."""
@@ -4805,10 +5257,18 @@ def identity_sanity(u: pd.DataFrame, clubs: Optional[pd.DataFrame] = None) -> pd
     th = d.get("times_hist", pd.Series("", index=d.index)).map(_safe_str)
     uj = d.get("ultimos_jogos", pd.Series(None, index=d.index))
     tm_country: Dict[str, str] = {}
+    code_country: Dict[str, str] = {}
     if clubs is not None and not clubs.empty and {"nome", "pais"} <= set(clubs.columns):
         for n, pais in zip(clubs["nome"], clubs["pais"]):
             if _safe_str(n):
                 tm_country.setdefault(_club_qkey(team_core(_safe_str(n))), _country_code(pais))
+        if "transfermarkt_id" in clubs:
+            code_country = {_safe_str(k): _country_code(pais) for k, pais in zip(clubs["transfermarkt_id"], clubs["pais"])}
+    code = d.get("clube_id", pd.Series("", index=d.index)).map(_safe_str)
+    born, seen_born = (pd.to_datetime(d.get(c, pd.Series(None, index=d.index)), errors="coerce") for c in ("nascimento", "nascimento_fm"))
+    same_birth = (born - seen_born).abs() <= pd.Timedelta(days=3)
+    weak = _weak_names(d["nome"])
+    unsure = pd.Series(False, index=d.index)
     liga = d.get("clube_liga", pd.Series("", index=d.index)).fillna("").astype(str)
     cpais = d.get("clube_pais", pd.Series("", index=d.index)).map(_safe_str)
     nat_tm = d.get("nacionalidade", pd.Series("", index=d.index)).map(_country_code)
@@ -4817,21 +5277,26 @@ def identity_sanity(u: pd.DataFrame, clubs: Optional[pd.DataFrame] = None) -> pd
         nat_obs = nat_obs.where(nat_obs.ne(""), d["nacionalidade_observada"].map(_country_code))
     r1 = pd.Series(False, index=d.index)
     cand = ctm.ne("") & club.ne("") & (mins >= 300)
-    for i in d.index[cand]:
+    for i in d.index[cand & ~same_birth]:
         a, b = team_core(ctm[i]), team_core(club[i])
         if _club_like(a, b) or _club_qkey(a) == _club_qkey(b):
             continue
         played = {x for x in th[i].split("|") if x} | {t for _, t in _games(uj[i])}
         if any(_club_like(a, x) or _club_qkey(a) == _club_qkey(x) for x in played):
             continue                                        # transferência: o cadastro ainda mostra o clube anterior
-        c_tm = tm_country.get(_club_qkey(a), "")
+        c_tm = code_country.get(code[i], "") or tm_country.get(_club_qkey(a), "")
         c_now = _country_code(cpais[i]) or _league_country(liga[i])
         nat_conf = bool(nat_tm[i]) and bool(nat_obs[i]) and nat_tm[i] != nat_obs[i]
         country_conf = bool(c_tm) and bool(c_now) and c_tm != c_now
-        if nat_conf or country_conf:
+        if nat_conf or (country_conf and weak[i] and not (nat_tm[i] and nat_tm[i] == nat_obs[i])):
             r1.at[i] = True
+        elif country_conf and not nat_obs[i]:
+            unsure.at[i] = True
     bad_tm = (r2 & ~est) | r1
     bad_youth = r2 & est
+    if unsure.any():
+        u = u.assign(identidade_a_confirmar=unsure)
+        d["identidade_a_confirmar"] = unsure
     if not (bad_tm.any() or bad_youth.any()):
         return u
     if "identidade_conflito" not in d.columns:      # rodada 28p: .at numa coluna nova vira erro no pandas 4
@@ -4888,7 +5353,7 @@ def current_season_leagues(u: pd.DataFrame, min_games: int = 5, window_days: int
         def canonical_league(x):
             return x
     games: Dict[str, Dict[str, Tuple[int, str]]] = {}
-    for club, raw in zip(u["clube"].fillna("").astype(str), u["ultimos_jogos"]):
+    for club, names, raw in zip(u["clube"].fillna("").astype(str), _club_names(u), u["ultimos_jogos"]):
         if not club or not isinstance(raw, str) or len(raw) < 5:
             continue
         cc = _tc_memo(club)
@@ -4900,7 +5365,7 @@ def current_season_leagues(u: pd.DataFrame, min_games: int = 5, window_days: int
             if not isinstance(g, dict):
                 continue
             comp = _safe_str(g.get("competition_name"))
-            if not comp or is_cup_competition(comp) or _tc_memo(_safe_str(g.get("team_name"))) != cc:
+            if not comp or is_cup_competition(comp) or _tc_memo(_safe_str(g.get("team_name"))) not in names:
                 continue
             try:
                 t = date.fromisoformat(str(g.get("match_date"))[:10]).toordinal()
@@ -4925,7 +5390,7 @@ def current_season_leagues(u: pd.DataFrame, min_games: int = 5, window_days: int
     return out
 
 
-def _own_league(raw: Any, club: str, min_games: int = 3) -> str:
+def _own_league(raw: Any, club: str, min_games: int = 3, names: frozenset = frozenset()) -> str:
     """Liga nacional mais jogada pela PRÓPRIA linha (jogos pelo clube dela, sem copas); vazio se < min_games."""
     if not isinstance(raw, str) or len(raw) < 5 or not club:
         return ""
@@ -4939,7 +5404,7 @@ def _own_league(raw: Any, club: str, min_games: int = 3) -> str:
         if not isinstance(g, dict):
             continue
         comp = _safe_str(g.get("competition_name"))
-        if comp and not is_cup_competition(comp) and _tc_memo(_safe_str(g.get("team_name"))) == cc:
+        if comp and not is_cup_competition(comp) and _tc_memo(_safe_str(g.get("team_name"))) in (names or (cc,)):
             cnt[comp] += 1
     if not cnt:
         return ""

@@ -148,62 +148,43 @@ def test_foreign_nationality_check_handles_brazilian_and_dual_nationality():
 
 
 
-def test_player_season_totals_reuses_preparsed_stats_without_changing_results():
+def _club_base(tmp_path, monkeypatch, games):
+    """`games`: (dia, minutos, nota, números) de um atleta do Club A."""
     import json
+    from pathlib import Path
 
-    from src.scout.engine import _json_obj, _player_season_totals
+    from src.data_hub.db import DataHubDB
 
-    rows = pd.DataFrame([
-        {
-            "match_id": 1, "match_date": "2026-11-15", "team_name": "Club A",
-            "competition_name": "League", "minutes": 90, "rating": 8.0,
-            "stats_json": json.dumps({
-                "totalGoals": 1, "xg": 0.6, "accurate_passes_pct": 80,
-                "duels_won_pct": 55,
-            }),
-        },
-        {
-            "match_id": 2, "match_date": "2026-11-16", "team_name": "Club A",
-            "competition_name": "League", "minutes": 60, "rating": 7.0,
-            "stats_json": json.dumps({
-                "goalAssists": 1, "xg": 0.4, "pass_accuracy": 88,
-                "duelsWonPercentage": 65,
-            }),
-        },
-    ])
-
-    expected = _player_season_totals(rows)
-    prepared = rows.copy()
-    prepared["_parsed_stats"] = prepared["stats_json"].map(_json_obj)
-    actual = _player_season_totals(prepared)
-
-    assert actual == expected
-    assert actual["minutos"] == 150
-    assert actual["jogos"] == 2
-    assert actual["goals"] == 1.0
-    assert actual["assists"] == 1.0
-    assert actual["xg"] == 1.0
-    assert actual["pass_accuracy_pct"] == 80.0
-    assert actual["duels_won_pct"] == 55.0
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "database").symlink_to(Path(__file__).resolve().parents[1] / "database")
+    db = DataHubDB(db_path=tmp_path / "t.db", schema_path="database/schema.sql")
+    with db.connect() as conn:
+        for i, (days_ago, minutes, rating, stats) in enumerate(games):
+            day = (pd.Timestamp.today() - pd.Timedelta(days=days_ago)).strftime("%Y-%m-%d")
+            conn.execute("INSERT INTO matches (match_id, match_date, competition_name, season_name, home_team_name, away_team_name, home_score, "
+                         "away_score, data_level, data_source) VALUES (?,?,'League','2026','Club A',?,1,0,'BOXSCORE','fotmob')", (i + 1, day, f"Rival {i}"))
+            conn.execute("INSERT INTO match_player_stats (match_id, team_name, player_name, position, minutes, rating, stats_json) "
+                         "VALUES (?,'Club A','Fulano de Tal','ST',?,?,?)", (i + 1, minutes, rating, json.dumps(stats)))
+    return db
 
 
+def test_club_player_stats_adds_up_the_players_own_club_games(tmp_path, monkeypatch):
+    from src.scout.engine import club_player_stats
 
-def test_player_season_totals_form_uses_latest_matches_not_input_order():
-    from src.scout.engine import _player_season_totals
+    db = _club_base(tmp_path, monkeypatch, [
+        (20, 90, 8.0, {"totalGoals": 1, "xg": 0.6, "accurate_passes_pct": 80, "duels_won_pct": 55}),
+        (13, 60, 7.0, {"goalAssists": 1, "xg": 0.4, "pass_accuracy": 88, "duelsWonPercentage": 65})])
+    r = club_player_stats(db, ["Club A"]).iloc[0]
+    assert (r["minutos"], r["jogos"], r["goals"], r["assists"], r["xg"]) == (150, 2, 1, 1, 1)
+    assert r["pass_accuracy_pct"] == 80 and r["duels_won_pct"] == 55 and r["rating_12m"] == 7.6
+    assert club_player_stats(db, ["Club B"]).empty and club_player_stats(db, []).empty
 
-    rows = pd.DataFrame([
-        {"match_id": 4, "match_date": "2026-11-14", "minutes": 90, "rating": 4.0, "stats_json": "{}"},
-        {"match_id": 1, "match_date": "2026-11-11", "minutes": 90, "rating": 1.0, "stats_json": "{}"},
-        {"match_id": 6, "match_date": "2026-11-16", "minutes": 90, "rating": 6.0, "stats_json": "{}"},
-        {"match_id": 2, "match_date": "2026-11-12", "minutes": 90, "rating": 2.0, "stats_json": "{}"},
-        {"match_id": 7, "match_date": "2026-11-17", "minutes": 90, "rating": 7.0, "stats_json": "{}"},
-        {"match_id": 3, "match_date": "2026-11-13", "minutes": 90, "rating": 3.0, "stats_json": "{}"},
-        {"match_id": 5, "match_date": "2026-11-15", "minutes": 90, "rating": 5.0, "stats_json": "{}"},
-    ])
 
-    result = _player_season_totals(rows)
+def test_club_player_stats_form_is_the_latest_five_whatever_the_order(tmp_path, monkeypatch):
+    from src.scout.engine import club_player_stats
 
-    assert result["forma_5"] == [3.0, 4.0, 5.0, 6.0, 7.0]
+    db = _club_base(tmp_path, monkeypatch, [(d * 7, 90, r, {}) for d, r in ((4, 4.0), (7, 1.0), (2, 6.0), (6, 2.0), (1, 7.0), (5, 3.0), (3, 5.0))])
+    assert club_player_stats(db, ["Club A"]).iloc[0]["forma_5"] == [3.0, 4.0, 5.0, 6.0, 7.0]
 
 
 def test_load_player_history_does_not_sort_the_entire_database_result(monkeypatch):
@@ -302,6 +283,8 @@ def _history_fixture(path):
             competition_name TEXT,
             home_team_name TEXT,
             away_team_name TEXT,
+            home_score INTEGER,
+            away_score INTEGER,
             data_source TEXT
         );
         CREATE TABLE match_player_stats (
@@ -328,7 +311,7 @@ def _history_fixture(path):
         played = (date.today() - timedelta(days=offset_days)).isoformat()
         conn.execute(
             """INSERT INTO matches VALUES (?, ?, '2025', 'Liga de teste',
-               'Clube A', 'Clube B', 'fotmob')""",
+               'Clube A', 'Clube B', NULL, NULL, 'fotmob')""",
             (match_id, played),
         )
         rows.append((match_id, "Clube A", name, "ST", minutes, rating, stats_json))

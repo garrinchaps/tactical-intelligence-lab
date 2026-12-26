@@ -22,11 +22,14 @@ import re
 import time
 import unicodedata
 from datetime import date, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 import pandas as pd
+
+from src.scout.measured import MIN_COVERED, measured
 
 OUT_PATH = Path("data/processed/evaluations.parquet")
 META_PATH = Path("data/processed/evaluations.json")
@@ -82,22 +85,33 @@ NOT_OBSERVED = ["pressão sem a bola", "movimentação sem a bola", "posicioname
                 " percorrida (só onde a liga mede)"]
 
 # nível das competições — ESTIMATIVA declarada (0–1), refinada pelos jogadores que atuaram em duas competições
-TIERS = [
-    (r"champions league", 1.0), (r"premier league", 1.0), (r"la ?liga", .96), (r"^bundesliga|germany.*bundesliga", .95),
+# rodada 34: a SEGUNDA divisão vem antes da primeira. O nome dela contém o da primeira, e "La Liga 2" saía com 0,96, "Primera Nacional" com o nível
+# da liga argentina (a linha própria, 0,55, vinha depois e nunca valia)… Estimativas: a espanhola igual à italiana; Portugal, Bélgica, Turquia
+# e México iguais à Primera Nacional; as de países sem linha própria (primeira = 0,60) em 0,45, a mesma proporção (≈ 0,75) das que já estavam certas.
+SECOND_TIERS = [
+    (r"^la ?liga ?(2|hypermotion)|^segunda divisi[oó]n$", .64),
+    (r"^(efl |english )?championship$", .78), (r"bra[sz]il.* s[ée]rie b|^s[ée]rie b\b", .64),
+    (r"^2\.? bundesliga", .6), (r"^ligue 2", .6), (r"^eerste divisie", .6),
+    (r"primera nacional", .55), (r"^liga portugal 2|^segunda liga", .55), (r"challenger pro league", .55), (r"turquia.*\b1\. lig\b", .55),
+    (r"m[ée]xico.*expansi[oó]n|^liga de expansi[oó]n", .55),
+    (r"esc[oó]cia.*championship|scottish championship|primera b\b|uruguai.*segunda", .45),
+]
+TIERS = SECOND_TIERS + [
+    (r"^(uefa )?champions league", 1.0), (r"^(english |inglaterra )?premier league$", 1.0), (r"^la ?liga", .96),
+    (r"^bundesliga|germany.*bundesliga", .95),
     (r"brasileir[aã]o s[ée]rie a|campeonato brasileiro s[ée]rie a", .8),
-    (r"brasileir[aã]o s[ée]rie b|campeonato brasileiro s[ée]rie b", .64),   # rodada 27: Série B estava baixa
     (r"brasileir[aã]o s[ée]rie c|campeonato brasileiro s[ée]rie c", .52),
-    (r"^serie a$|italy|it[aá]lia", .93), (r"ligue 1", .9), (r"europa league", .9), (r"primeira liga|liga portugal", .82),
+    (r"^serie a$|italy|it[aá]lia", .93), (r"^ligue 1", .9), (r"europa league", .9), (r"primeira liga|liga portugal", .82),
     (r"eredivisie", .8), (r"libertadores", .82),
     # rodada 27: Arábia/Emirados/Catar ANTES da liga belga — "Saudi Pro League" e "Emirados — Pro League" caíam em
     # "pro league" (Bélgica, 0,76) e os veteranos de lá subiam na lista dos melhores do mundo
     # rodada 28n: Emirados 0,52 → 0,58 e Catar 0,55 (Palacios, 7,97 de nota com gol/assistência quase todo jogo,
     # ficava preso no piso de 63) — ainda abaixo da Série B (0,64), para veterano de lá não subir no topo mundial
     (r"saudi|ar[aá]bia", .64), (r"emirados|emirates|\buae\b", .58), (r"catar|qatar|stars league", .55),
-    (r"championship", .78), (r"conference league", .78), (r"jupiler|b[ée]lgica|belgian|^pro league$", .76),
-    (r"copa do brasil", .75), (r"s[üu]per lig|turquia", .75), (r"liga profesional|argentina", .74),
+    (r"conference league", .78), (r"jupiler|b[ée]lgica|belgian|^pro league$", .76),
+    (r"copa do brasil", .75), (r"s[üu]per lig\b|turquia", .75), (r"liga profesional|argentina", .74),
     (r"sul-americana|sudamericana", .72), (r"liga mx|m[ée]xico", .72), (r"\bmls\b|major league", .7),
-    (r"s[ée]rie b", .64), (r"primera nacional", .55), (r"s[ée]rie c", .52),
+    (r"s[ée]rie c", .52),
     # rodada 27: estaduais (os grandes jogam, mas quem só aparece neles costuma ser de clube pequeno)
     (r"paulist|carioca|mineiro|ga[uú]cho|paranaense|catarinense|baiano|pernambucano|cearense|goiano", .5),
     (r"s[ée]rie d", .38), (r"paragu|urugu|chile|col[ôo]mbia|equador|ecuador|peru", .6), (r"bol[ií]via|venezuela", .5),
@@ -134,47 +148,78 @@ def canonical_league(name: Any) -> Any:
     return LEAGUE_NAMES.get(k, name)
 
 
+@lru_cache(maxsize=None)
+def _tier_patterns() -> tuple:
+    return tuple((re.compile(_fold(pat)), v) for pat, v in TIERS)
+
+
+@lru_cache(maxsize=20_000)
 def prior_level(comp: str) -> float:
     c = _fold(comp)
-    for pat, v in TIERS:
-        if re.search(_fold(pat), c):
+    for pat, v in _tier_patterns():
+        if pat.search(c):
             return v
     return .6
 
 
+def league_level(u: pd.DataFrame) -> pd.Series:
+    """O nível da LIGA de cada linha do mercado, pela tabela; sem liga conhecida, NaN."""
+    liga = next((u[c] for c in ("clube_liga", "liga_clube", "ultima_competicao") if c in u), None)
+    if liga is None:
+        return pd.Series(np.nan, index=u.index)
+    text = liga.astype(str)
+    return text.map({x: prior_level(x) for x in liga.dropna().astype(str).unique() if x.strip() and x != "nan"}).astype(float)
+
+
+def known_level(u: pd.DataFrame) -> pd.Series:
+    """Nível da competição do atleta (0 a 1): o medido e, sem ele, o da liga do clube. NaN só quando nada disso é conhecido.
+    Rodada 34: quem tem homônimo no mercado não recebe a avaliação dos Rankings, e o nível vazio virava 0,45 mesmo com a liga conhecida."""
+    lvl = pd.Series(np.nan, index=u.index)
+    for c in ("_lvl", "nivel_competicao_principal"):
+        if c in u:
+            lvl = lvl.fillna(pd.to_numeric(u[c], errors="coerce"))
+    return lvl.fillna(league_level(u))
+
+
+def second_division(comp: Any) -> bool:
+    c = _fold(comp)
+    return any(pat.search(c) for pat, _ in _tier_patterns()[:len(SECOND_TIERS)])
+
+
 # ------------------------------------------------------------------ 1. jogo a jogo
-def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Optional[str] = None) -> pd.DataFrame:
+def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Optional[str] = None,
+                 audit: Optional[Dict[str, Any]] = None) -> pd.DataFrame:
     """Rodada 29 (validação): `since`/`until` fixam a janela [since, until) — `until` exclusivo garante que o backtest
-    (src/validation/backtest.py) só enxergue jogos ANTES da data de corte. Sem eles, vale a janela de `days` até hoje."""
+    (src/validation/backtest.py) só enxergue jogos ANTES da data de corte. Sem eles, vale a janela de `days` até hoje.
+    `audit` (rodada 34): recebe em `audit["antes"]` as linhas de todas as fontes, antes de cada partida ficar com uma só."""
     from src.data_hub.gender import comp_sql
 
     if since is None:
         since = (date.today() - timedelta(days=int(days))).isoformat()
-    end_sql = " AND match_date < ?" if until else ""
+    window = f"SELECT match_id FROM matches WHERE match_date >= ?{' AND match_date < ?' if until else ''}"
     end_m = " AND m.match_date < ?" if until else ""
     cols = ", ".join(f"json_extract(p.stats_json, '$.\"{k}\"') AS {short}" for short, (k, _, _) in METRICS.items())
     q = f"""SELECT p.match_id, p.team_name, p.player_name, p.position, p.minutes, p.rating, {cols},
                    m.match_date, m.competition_name AS comp, m.season_name AS season, m.home_team_name, m.away_team_name,
-                   m.home_score, m.away_score, l.starter, l.lpos, s.value AS team_poss,
-                   COALESCE(m.data_source, '') AS src
+                   m.home_score, m.away_score, l.starter, l.lpos, l.lteam, l.n AS _names, COALESCE(m.data_source, '') AS src,
+                   json_extract(p.stats_json, '$."fotmob_id"') AS _fid
             FROM match_player_stats p JOIN matches m ON m.match_id = p.match_id
-            LEFT JOIN (SELECT match_id, team_name, player_name, MAX(is_starter) AS starter, MAX(position) AS lpos
-                       FROM match_lineups
-                       WHERE match_id IN (SELECT match_id FROM matches WHERE match_date >= ?{end_sql})
-                       GROUP BY match_id, team_name, player_name) l
-                   ON l.match_id = p.match_id AND l.player_name = p.player_name AND l.team_name = p.team_name
-            LEFT JOIN match_team_stats s ON s.match_id = p.match_id AND s.team_name = p.team_name
-                   AND s.stat_key = 'possession_pct'
+            LEFT JOIN (SELECT match_id, player_name, COUNT(*) AS n, MAX(is_starter) AS starter, MAX(position) AS lpos,
+                              MAX(team_name) AS lteam
+                       FROM match_lineups WHERE match_id IN ({window}) GROUP BY match_id, player_name) l
+                   ON l.match_id = p.match_id AND l.player_name = p.player_name
             WHERE m.match_date >= ?{end_m} AND COALESCE(p.minutes, 0) > 0{comp_sql([], "m")}
               AND COALESCE(m.data_source, '') NOT IN ('simulated', 'upload')"""
+    span = [since, until] if until else [since]
     with db.connect() as conn:
-        params = [since, until, since, until] if until else [since, since]
-        g = pd.read_sql_query(q, conn, params=params)
-    if g.empty:
-        return g
+        g = pd.read_sql_query(q, conn, params=span * 2)
+        if g.empty:
+            return g
+        g = _attach_sides(conn, g, window, span)
+    from src.data_hub import same_match as SM
     from src.data_lake.ids import player_core, team_core
-    from src.squad.formations import natural_role
     from src.squad.planner import national_team_key
+    from src.squad.positions import exact_roles
 
     g = g[~g["team_name"].map(lambda t: bool(national_team_key(str(t or ""))))].copy()   # seleção não entra
     g["core"] = g["player_name"].map(player_core)
@@ -182,24 +227,86 @@ def player_games(db, days: int = 400, *, since: Optional[str] = None, until: Opt
     num = list(METRICS) + ["minutes", "rating", "team_poss"]
     for c in num:
         g[c] = pd.to_numeric(g[c], errors="coerce")
-    # mesmo jogo em duas fontes (ESPN e FotMob): fica a linha com mais números
+    # posição: a da ESCALAÇÃO (desenho do jogo) primeiro; a do número por jogador só se não houver; "D?/M?/F?" = só setor
+    # rodada 34: o mesmo leitor da Escalação. O antigo não conhecia os códigos da ESPN — a vaga 9 ("F"), "CM-L", "CD" e "CF-R" ficavam
+    # sem função (1 em cada 4 titulares da ESPN na base real) e os volantes do 4-2-3-1 ("LM"/"RM") eram lidos como pontas.
+    pos = g["lpos"].where(g["lpos"].notna() & (g["lpos"].astype(str).str.strip() != ""), g["position"])
+    g["role"] = exact_roles(pos, g["src"], g["formation"], g["wide"])
+    # rodada 34: o mesmo jogo em duas fontes é reconhecido pelos ATLETAS, não pela grafia do clube, e fica com uma delas; o nome do
+    # clube e o rótulo da temporada são decididos antes, com as duas à vista
+    g = g.reset_index(drop=True)
+    team = g["side"].where(g["side"].ne(""), "=" + g["team_name"].astype(str))
+    g["game"], g["squad"] = SM.groups(g[["match_id", "core", "day", "home_score", "away_score"]].assign(team=team, name=g["team_name"]))
+    g["team_name"], g["season"] = SM.club_names(g), SM.season_names(g)
+    written = g["core"]
+    g["core"] = SM.athlete_names(g, registry_cores(), SM.Lists(db))                                        # cada fonte escreve o atleta de um jeito
+    if audit is not None:
+        audit["antes"] = g.assign(written=written)
+    x = g[SM.twins(g)]
+    measured = x[[*METRICS, "rating"]].notna().groupby(x["match_id"]).any().sum(axis=1)
+    g = SM.one_source(g, measured, ("rating", "team_poss", "starter", "role")).reset_index(drop=True)
+    # o que sobrar (jogo com poucos atletas em comum): mesmo atleta, dia e clube → a linha com mais números
     g["_n"] = g[list(METRICS)].notna().sum(axis=1)
     # rodada 27p: a chave inclui o TIME — homônimos de clubes diferentes no mesmo dia não somem mais
     g["_tc"] = g["team_name"].map(team_core)
-    g = g.sort_values(["_n", "minutes"], ascending=False).drop_duplicates(["core", "day", "_tc"]).drop(columns=["_n", "_tc"])
-    home = g["team_name"].map(team_core) == g["home_team_name"].map(team_core)
-    g["home"] = home
-    g["opponent"] = np.where(home, g["away_team_name"], g["home_team_name"])
+    g = g.sort_values(["_n", "minutes", "match_id", "player_name"], ascending=[False, False, True, True], kind="stable")
+    g = g.drop_duplicates(["core", "day", "_tc"]).drop(columns=["_n", "_tc", "squad", "_fid"])
+    # rodada 34: o lado vem de `match_sides`; time que não dá para situar fica sem adversário (antes virava visitante)
+    home, known = g["side"].eq("h"), g["side"].ne("")
+    g["home"] = home.astype("boolean").where(known)
+    g["opponent"] = g["away_team_name"].where(home, g["home_team_name"]).where(known, None)
     gf = np.where(home, g["home_score"], g["away_score"]).astype(float)
     ga = np.where(home, g["away_score"], g["home_score"]).astype(float)
-    g["result"] = np.where(gf > ga, "V", np.where(gf == ga, "E", "D"))
+    g["result"] = pd.Series(np.where(gf > ga, "V", np.where(gf == ga, "E", "D")), index=g.index, dtype=object).where(known, None)
     g["starter"] = pd.to_numeric(g["starter"], errors="coerce")
     g["starter"] = g["starter"].fillna((g["minutes"] >= 60).astype(float))   # sem escalação: 60+ min ≈ titular
-    # posição: a da ESCALAÇÃO (desenho do jogo) primeiro; a do número por jogador só se não houver; "D?/M?/F?" = só setor
-    pos = g["lpos"].where(g["lpos"].notna() & (g["lpos"].astype(str).str.strip() != ""), g["position"])
-    g["role"] = pos.map(lambda p: natural_role(str(p or ""), str(p or "")))
-    g.loc[g["role"].astype(str).str.endswith("?"), "role"] = ""
     return g.reset_index(drop=True)
+
+
+def _attach_sides(conn, g: pd.DataFrame, window: str, span: List[str]) -> pd.DataFrame:
+    """Rodada 34: escalação, desenho e posse entram pelo LADO do jogo (`match_sides`), não pelo nome do time. A FotMob escreve o clube
+    de um jeito na escalação e de outro nos números do atleta ("Inter" × "Internazionale") em 1 de cada 3 atuações da base real."""
+    from src.data_hub.match_sides import match_sides
+    from src.squad.positions import team_shapes_sql
+
+    ends = g.drop_duplicates("match_id").set_index("match_id")[["home_team_name", "away_team_name"]]
+    side = lambda d: match_sides(d["match_id"], d["team_name"], *(d["match_id"].map(ends[c]) for c in ends))
+
+    def by_team(sql: str) -> pd.DataFrame:                            # uma linha por time em cada partida, com o lado
+        d = pd.read_sql_query(sql, conn, params=span)
+        d = d[d["match_id"].isin(ends.index)].reset_index(drop=True)
+        return d.assign(side=side(d))
+
+    xi = by_team(team_shapes_sql(window))
+    poss = by_team(f"SELECT match_id, team_name, value AS team_poss FROM match_team_stats WHERE stat_key = 'possession_pct' "
+                   f"AND match_id IN ({window})")
+    g["side"] = side(g)
+    # a escalação foi achada pelo nome do atleta na partida: de que time ela é?
+    side_of = dict(zip(zip(xi["match_id"], xi["team_name"]), xi["side"]))
+    lside = pd.Series([side_of.get(k, "") for k in zip(g["match_id"], g["lteam"])], index=g.index, dtype=object)
+    twice = g["_names"].fillna(0).ge(2)                               # homônimos nos dois times
+    # nome do time que não dá para situar: vale o lado em que TODOS os atletas dele estão escalados
+    told = g.assign(l=lside)[lside.ne("") & ~twice].groupby(["match_id", "team_name"])["l"].agg(["min", "max"])
+    told = told["min"].where(told["min"] == told["max"])
+    team = pd.MultiIndex.from_arrays([g["match_id"], g["team_name"]])
+    g["side"] = g["side"].where(g["side"].ne(""), pd.Series(told.reindex(team).to_numpy(), index=g.index)).fillna("")
+    g["starter"] = pd.to_numeric(g["starter"], errors="coerce").astype(float)
+    g.loc[twice | (lside.ne("") & g["side"].ne("") & lside.ne(g["side"])), ["starter", "lpos"]] = np.nan
+    for i, m, t, n, s in g.loc[twice, ["match_id", "team_name", "player_name", "side"]].itertuples(name=None):
+        rows = conn.execute("SELECT team_name, is_starter, position FROM match_lineups WHERE match_id = ? AND player_name = ?",
+                            (int(m), n)).fetchall()
+        own = [r for r in rows if r[0] == t] or [r for r in rows if s and side_of.get((m, r[0])) == s]
+        if own:
+            g.at[i, "starter"], g.at[i, "lpos"] = own[0][1], own[0][2]
+    # posse e desenho do time; sem lado, só com o nome idêntico
+    key = lambda d: pd.MultiIndex.from_arrays([d["match_id"], d["side"].where(d["side"].ne(""), "=" + d["team_name"].astype(str))])
+    mine = key(g)
+    for d, cols in ((poss, ["team_poss"]), (xi, ["formation", "wide"])):
+        d = d.set_axis(key(d))
+        d = d[~d.index.duplicated()]
+        for c in cols:
+            g[c] = d[c].reindex(mine).to_numpy()
+    return g.drop(columns=["lteam", "_names"])
 
 
 def opponent_strength(db, comps: Sequence[str], days: int = 400, *, since: Optional[str] = None,
@@ -236,6 +343,21 @@ def _group_mode(df: pd.DataFrame, keys: List[str], col: str) -> pd.Series:
     return pd.Series(cnt[col].to_numpy(), index=idx)
 
 
+RARE = {"err": "pass"}           # a fonte só escreve quando acontece; passes contados = partida com ficha detalhada (`measured`)
+DEFENSIVE = ["tkl", "int", "rec"]
+ESSENTIAL = {"GK": "prevented_p90"}     # goleiro sem gols evitados: defesas e passe dizem mais do time do que dele
+
+
+def coverage(g: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 34 — em quais atuações a fonte MEDE cada métrica (`measured`: por partida, goleiro e linha separados).
+
+    Antes valia para a fonte inteira ("aparece em 20% das linhas"): os jogos da ESPN só com a súmula contavam como 0 passes e 0
+    desarmes, e o que só goleiro ou só algumas ligas têm (defesas, gols evitados, passes que quebram linhas) nunca entrava."""
+    has = g[list(METRICS)].notna()
+    src = g["src"].astype(str) if "src" in g else pd.Series("", index=g.index)
+    return measured(has, g["match_id"], has["saves"] | g["role"].eq("GK"), src + "|" + g["comp"].astype(str), RARE)
+
+
 def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     if g.empty:
         return pd.DataFrame()
@@ -247,12 +369,14 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     g["vs_weak"] = g["opp_rank"] <= 1 / 3
     # fatia da produção ofensiva do time em cada jogo (xG + xA)
     g["att"] = g["xg"].fillna(0) + g["xa"].fillna(0)
-    team_att = g.groupby(["match_id", "team_name"])["att"].transform("sum")
+    real = g["game"] if "game" in g else g["match_id"]              # a partida real: o atleta que só a outra fonte lista é do mesmo jogo
+    team_att = g.groupby([real, "team_name"])["att"].transform("sum")
     g["share_att_g"] = np.where(team_att > 0, g["att"] / team_att, np.nan)
-    g["team_rating"] = g.groupby(["match_id", "team_name"])["rating"].transform("mean")
+    g["team_rating"] = g.groupby([real, "team_name"])["rating"].transform("mean")
     # ações defensivas ajustadas pela posse: quem defende pouco porque o time tem a bola não é punido
+    cov = coverage(g)
     poss_opp = (100 - g["team_poss"]).clip(lower=20)
-    defs = g[["tkl", "int", "rec"]].sum(axis=1, min_count=1)
+    defs = g[DEFENSIVE].fillna(0).sum(axis=1).where(cov[DEFENSIVE].all(axis=1))        # as três medidas, ou o jogo não conta
     g["def_raw"] = defs
     g["def_adj_g"] = np.where(g["team_poss"].notna(), defs * 50 / poss_opp, defs)
     key = ["core", "comp", "season", "team_name"]
@@ -260,8 +384,13 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     # rodada 28t (TIL-013): moda e titularidades sem função Python por grupo (era ~75% do tempo: 571 mil atuações
     # levavam ~5 min). Mesmo resultado: moda = valor mais frequente, empate → o menor (como Series.mode().iat[0]).
     g["_starter1"] = (g["starter"] >= 1).astype(int)
+    # último jogo: o máximo é tirado do código da data em ordem (o máximo de TEXTO rodava grupo a grupo em Python)
+    code, days = pd.factorize(g["day"], sort=True)
+    g["_day_code"] = code
     out = G.agg(games=("match_id", "size"), minutes=("minutes", "sum"), starts=("_starter1", "sum"),
-                last_game=("day", "max")).reset_index()
+                last_game=("_day_code", "max")).reset_index()
+    out["last_game"] = pd.Series(days, dtype=g["day"].dtype).reindex(out["last_game"].where(out["last_game"] >= 0)
+                                                                     ).to_numpy()
     out.insert(len(key), "player_name", pd.Series(out.set_index(key).index.map(_group_mode(g, key, "player_name")),
                                                   index=out.index))
     out["starts"] = out["starts"].astype(int)
@@ -274,46 +403,42 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     blank = out["role"] == ""
     out.loc[blank, "role"] = out.loc[blank, "core"].map(core_mode).fillna("")
     out["family"] = out["role"].map(FAMILY_OF).fillna("")
-    tg = g.groupby(["comp", "season", "team_name"])["match_id"].nunique()
+    tg = real.groupby([g["comp"], g["season"], g["team_name"]]).nunique()
     out["team_games"] = pd.Series(out.set_index(["comp", "season", "team_name"]).index.map(tg), index=out.index
                                   ).fillna(out["games"]).astype(int)
     out["min_share"] = (out["minutes"] / (out["team_games"] * 90).clip(lower=1)).clip(upper=1).round(3)
-    # números: a fonte publica a métrica para o jogador? então ausente no jogo = 0 (a FotMob omite zero)
-    has_any = g[list(METRICS)].notna().any(axis=1)
-    # rodada 27p: o denominador é POR MÉTRICA — só os minutos dos jogos cuja FONTE publica aquela métrica (a FotMob
-    # omite o zero, então ausente num jogo dela = 0; já um jogo da ESPN, que não mede desarmes, não entra na conta
-    # dos desarmes). Antes um único denominador misturava coberturas e derrubava o por 90 de quem tinha jogos ESPN.
-    src = g["src"] if "src" in g else pd.Series("", index=g.index)
-    pub = g[list(METRICS)].notna().groupby(src).mean() >= .2
+    # rodada 27p: o denominador é POR MÉTRICA — só os minutos dos jogos em que ela foi medida. Rodada 34: medida NA PARTIDA
+    # (`coverage`), não "pela fonte": ausente num jogo medido é zero; jogo sem a métrica não entra na conta.
     # Agrega as colunas derivadas em bloco: evita fragmentar g e out com dezenas de insercoes.
-    cov_columns = {
-        m: g["minutes"].where(src.map(pub[m]).fillna(False).astype(bool) & has_any, 0)
-        for m in METRICS
-    }
-    cov_frame = pd.DataFrame(cov_columns, index=g.index)
+    cov_frame = cov.mul(g["minutes"], axis=0)
     cov_sums = cov_frame.groupby([g[c] for c in key], sort=False).sum()
     cov_by = {m: cov_sums[m].to_numpy() for m in METRICS}
+    # rodada 34: um jogo medido em vinte não vira taxa da temporada — `_tot` e `_min_cob` dizem o que foi visto, a taxa é lacuna
+    enough = {m: (c > 0) & (c >= MIN_COVERED * out["minutes"].to_numpy()) for m, c in cov_by.items()}
 
     metric_columns = {}
     for m in METRICS:
-        published = G[m].count().values > 0
         tot = G[m].sum(min_count=1).fillna(0).values
         cov_m = cov_by[m]
-        metric_columns[f"{m}_tot"] = np.where(published, tot, np.nan)
-        metric_columns[f"{m}_p90"] = np.where(published & (cov_m > 0), tot * 90 / np.clip(cov_m, 1, None), np.nan)
+        metric_columns[f"{m}_tot"] = np.where(cov_m > 0, tot, np.nan)
+        metric_columns[f"{m}_p90"] = np.where(enough[m], tot * 90 / np.clip(cov_m, 1, None), np.nan)
         metric_columns[f"{m}_min_cob"] = cov_m
     out = pd.concat([out, pd.DataFrame(metric_columns, index=out.index)], axis=1)
-    def ratio(a, b, minimum=5):
-        ta, tb = out[f"{a}_tot"], out[f"{b}_tot"]
-        return (100 * ta / tb).where(tb >= minimum)
+    def ratio(a, b, minimum=5, lost=False):
+        """% de `a` em `b` só nas partidas em que a fonte mediu os dois (com `lost`, `b` são os perdidos: o total é a soma)."""
+        both = (cov[a] & cov[b]).to_numpy()
+        t = pd.DataFrame({"a": g[a].fillna(0).where(both, 0), "b": g[b].fillna(0).where(both, 0), "m": g["minutes"].where(both, 0)}
+                         ).groupby([g[c] for c in key], sort=False).sum()
+        ta, tb, m = t["a"].to_numpy(), t["b"].to_numpy() + (t["a"].to_numpy() if lost else 0), t["m"].to_numpy()
+        ok = (tb >= minimum) & (m > 0) & (m >= MIN_COVERED * out["minutes"].to_numpy())
+        return pd.Series(np.where(ok, 100 * ta / np.where(tb > 0, tb, 1), np.nan), index=out.index)
     out["pass_pct"], out["drb_pct"], out["aer_pct"] = ratio("pass", "pass_t"), ratio("drb", "drb_t"), ratio("aer", "aer_t")
-    dsum = out["duel_w_tot"] + out["duel_l_tot"]
-    out["duel_pct"] = (100 * out["duel_w_tot"] / dsum).where(dsum >= 10)
+    out["duel_pct"] = ratio("duel_w", "duel_l", 10, lost=True)
     dmin = g["minutes"].where(g["def_adj_g"].notna(), 0)
     g["_dw"] = g["def_adj_g"].fillna(0)
-    out["def_adj"] = (G["_dw"].sum().values * 90 / np.clip(g.assign(_dm=dmin).groupby(key, sort=False)["_dm"].sum().values,
-                                                          1, None))
-    out.loc[g.assign(_dm=dmin).groupby(key, sort=False)["_dm"].sum().values <= 0, "def_adj"] = np.nan
+    out["def_min_cob"] = g.assign(_dm=dmin).groupby(key, sort=False)["_dm"].sum().values
+    out["def_adj"] = (G["_dw"].sum().values * 90 / out["def_min_cob"].clip(lower=1)).where(
+        (out["def_min_cob"] > 0) & (out["def_min_cob"] >= MIN_COVERED * out["minutes"]))
     out["share_att"] = G["share_att_g"].mean().values
     rated = g[(g["minutes"] >= 20) & g["rating"].notna()]
     R = rated.groupby(key)
@@ -331,14 +456,15 @@ def aggregate(g: pd.DataFrame, strength: Dict[tuple, float]) -> pd.DataFrame:
     out["good_games"] = idx.map(rated.assign(_g=rated["rating"] >= 7.0).groupby(key)["_g"].sum()).fillna(0).astype(int)
     out["rating_vs_team"] = idx.map((rated["rating"] - rated["team_rating"]).groupby([rated[k] for k in key]).mean())
     g["_ga"] = g["goals"].fillna(0) + g["assists"].fillna(0)
-    for tag, mask in (("strong", g["vs_strong"]), ("weak", g["vs_weak"]), ("home", g["home"]), ("away", ~g["home"])):
+    at_home = g["home"].astype("boolean")                          # sem lado conhecido (vazio) = nem em casa nem fora
+    for tag, mask in (("strong", g["vs_strong"]), ("weak", g["vs_weak"]), ("home", at_home.fillna(False)), ("away", (~at_home).fillna(False))):
         part = g[mask & (g["minutes"] >= 20)]
         P = part.groupby(key)
         out[f"games_{tag}"] = idx.map(P.size()).fillna(0).astype(int)
         out[f"rating_{tag}"] = idx.map(P["rating"].mean())
         pm = idx.map(P["minutes"].sum())
         out[f"ga90_{tag}"] = idx.map(P["_ga"].sum()) * 90 / pm.where(pm > 0)
-    last5 = rated.sort_values("day").groupby(key).tail(5).groupby(key)
+    last5 = rated.sort_values("day", kind="stable").groupby(key).tail(5).groupby(key)
     l5 = idx.map(last5["rating"].mean())
     n5 = idx.map(last5.size()).fillna(0)
     out["trend"] = (l5 - out["rating"]).where(n5 >= 3)
@@ -361,9 +487,8 @@ def league_factors(players: pd.DataFrame) -> pd.DataFrame:
     prior = {c: prior_level(c) for c in comps}
     p = players[(players["minutes"] >= 270) & players["rating"].notna()]
     pairs: Dict[str, List[float]] = {c: [] for c in comps}
+    p = p[p.groupby("core")["comp"].transform("nunique") >= 2]        # quem jogou uma só não forma par (laço só no resto)
     for core, x in p.groupby("core"):
-        if x["comp"].nunique() < 2:
-            continue
         xs = x.groupby("comp")["rating"].mean()
         mean = xs.mean()
         for c, v in xs.items():
@@ -390,6 +515,7 @@ def evaluate(players: pd.DataFrame, ages: Optional[Dict[str, float]] = None,
     perf = pd.Series(0.0, index=d.index)
     wsum = pd.Series(0.0, index=d.index)
     nused = pd.Series(0, index=d.index)
+    essential = pd.Series(True, index=d.index)
     for fam, weights in WEIGHTS.items():
         idx = d.index[d["family"] == fam]
         if not len(idx):
@@ -401,10 +527,12 @@ def evaluate(players: pd.DataFrame, ages: Optional[Dict[str, float]] = None,
             higher = METRICS.get(base, (None, None, True))[2] if base in METRICS else True
             p = _pct_within(d.loc[idx], col, by, higher)
             ok = p.notna()
+            if ESSENTIAL.get(fam) == col:
+                essential.loc[p.index[~ok]] = False
             perf.loc[p.index[ok]] += p[ok] * w
             wsum.loc[p.index[ok]] += w
             nused.loc[p.index[ok]] += 1
-    raw = (perf / wsum).where(nused >= 3)
+    raw = (perf / wsum).where((nused >= 3) & essential)
     m = d["minutes"].fillna(0)
     d["metricas_usadas"] = nused
     d["desempenho_bruto"] = raw.round(1)
@@ -588,7 +716,7 @@ def profile(row: Dict[str, Any], df: pd.DataFrame) -> Dict[str, Any]:
 def validate(games: pd.DataFrame, ev: pd.DataFrame) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     if not games.empty:
-        g = games[games["minutes"] >= 20].sort_values("day")
+        g = games[games["minutes"] >= 20].sort_values("day", kind="stable")
         g = g.assign(_i=g.groupby(["core", "comp"]).cumcount())
         half = g.groupby(["core", "comp", g["_i"] % 2])["rating"].mean().unstack()
         half = half.dropna()
@@ -627,6 +755,18 @@ def validate(games: pd.DataFrame, ev: pd.DataFrame) -> Dict[str, Any]:
 
 
 # ------------------------------------------------------------------ montagem, idades/valores, cache
+def registry_cores() -> frozenset:
+    """Os nomes do cadastro do Transfermarkt sem homônimo: a grafia que idade, valor e transferências usam (`same_match.athlete_names`)."""
+    try:
+        from src.data_lake.ids import player_core
+        from src.squad import data as D
+
+        names = D.table("tm_jogadores", ["nome"])["nome"].astype(str).map(player_core)
+    except Exception:
+        return frozenset()
+    return frozenset(names[~names.duplicated(keep=False)]) - {""}
+
+
 def _ages_values() -> tuple:
     try:
         from src.data_lake.ids import player_core
@@ -727,7 +867,7 @@ def build(db, days: int = 400) -> Dict[str, Any]:
     say = lambda m: print(f"  [{time.time() - t0:5.0f} s] {m}", flush=True)   # rodada 25c: andamento visível
     say("lendo os jogos de cada jogador (último ano)…")
     g = player_games(db, days)
-    say(f"{len(g):,} atuações em {g['match_id'].nunique() if not g.empty else 0:,} jogos".replace(",", "."))
+    say(f"{len(g):,} atuações em {g['game'].nunique() if not g.empty else 0:,} jogos".replace(",", "."))
     if g.empty:
         return {"jogadores": pd.DataFrame(), "niveis": pd.DataFrame(), "validacao": {}, "segundos": 0}
     say("força dos adversários por competição…")
@@ -758,7 +898,7 @@ def build(db, days: int = 400) -> Dict[str, Any]:
     agg.loc[miss, "family"] = agg.loc[miss, "role"].map(FAMILY_OF).fillna("")
     ev = evaluate(agg, ages, values, levels=model)
     return {"jogadores": ev, "niveis": model if not model.empty else league_factors(ev), "validacao": validate(g, ev),
-            "segundos": round(time.time() - t0, 1), "jogos": int(g["match_id"].nunique())}
+            "segundos": round(time.time() - t0, 1), "jogos": int(g["game"].nunique())}
 
 
 def uncertainty_columns(df: pd.DataFrame, niveis: Any, value_col: str = "desempenho_90") -> pd.DataFrame:

@@ -33,6 +33,7 @@ PRECISE: Dict[str, str] = {
     "RB": "RB", "LWB": "LWB", "RWB": "RWB", "DM": "DM", "CDM": "DM", "DM-L": "DM", "DM-R": "DM", "CM": "CM", "CM-L": "CM",
     "CM-R": "CM", "AM": "AM", "CAM": "AM", "AM-L": "LW", "AM-R": "RW", "LM": "LM", "RM": "RM", "LW": "LW", "RW": "RW",
     "CF": "ST", "CF-L": "ST", "CF-R": "ST", "LF": "LW", "RF": "RW", "ST": "ST", "SS": "ST",
+    "SW": "CB", "LCM": "CM", "RCM": "CM", "LCF": "ST", "RCF": "ST",                        # raros (rodada 34)
     # Wyscout
     "LCB3": "CB", "RCB3": "CB", "LB5": "LWB", "RB5": "RWB", "DMF": "DM", "LDMF": "DM", "RDMF": "DM", "LCMF": "CM",
     "RCMF": "CM", "LCMF3": "CM", "RCMF3": "CM", "AMF": "AM", "LAMF": "LW", "RAMF": "RW", "LWF": "LW", "RWF": "RW",
@@ -82,17 +83,46 @@ def classify(pos: object, source: str = "") -> Tuple[Optional[str], bool]:
     return None, False
 
 
+WIDE_FORWARDS = {"AM-L", "AM-R", "LW", "RW", "LF", "RF"}       # pontas do desenho: com elas, LM/RM jogam por dentro
+
+
 def espn_lm_rm(form: str, codes: Iterable[str]) -> Optional[str]:
     """Leitura de LM/RM da ESPN pelo desenho do jogo: 'ala', 'volante', 'meia' ou None (aberto de fato)."""
     codes = {str(c).upper() for c in codes}
     if form.startswith(("3", "5")):
         return "ala"
-    wide_fwd = bool(codes & {"AM-L", "AM-R", "LW", "RW", "LF", "RF"})
+    wide_fwd = bool(codes & WIDE_FORWARDS)
     if wide_fwd and form.startswith("4-2"):
         return "volante"
     if wide_fwd:
         return "meia"
     return None
+
+
+def team_shapes_sql(matches: str) -> str:
+    """O que `exact_roles` precisa saber de cada time em cada partida: o desenho e se ele tem pontas. `matches`: a consulta dos ids."""
+    wide = ", ".join(f"'{c}'" for c in sorted(WIDE_FORWARDS))
+    return (f"SELECT match_id, team_name, MAX(formation) AS formation, MAX(UPPER(TRIM(COALESCE(position, ''))) IN ({wide})) AS wide "
+            f"FROM match_lineups WHERE match_id IN ({matches}) GROUP BY match_id, team_name")
+
+
+def exact_roles(pos: pd.Series, source: pd.Series, formation: pd.Series, wide: pd.Series) -> pd.Series:
+    """Função EXATA de cada atuação ("" = a fonte só diz o setor, veio do banco ou o código é desconhecido), sem laço por
+    partida: a mesma leitura de `resolve_lineups`, para milhões de linhas. `formation` e `wide` (o time tem pontas no
+    desenho, `WIDE_FORWARDS`) vêm da escalação INTEIRA do time naquele jogo, não só das linhas que estão aqui."""
+    raw = pos.fillna("").astype(str).str.strip().str.upper()
+    src = source.fillna("").astype(str)
+    code, pairs = pd.factorize(pd.MultiIndex.from_arrays([raw, src]))
+    known = [r if ok else "" for r, ok in (classify(p, s) for p, s in pairs)]
+    role = pd.Series([known[i] for i in code], index=pos.index, dtype=object)
+    at = src.eq("espn") & raw.isin(["LM", "RM"])                         # o mesmo código é ala, volante, meia ou aberto
+    if at.any():
+        form, wide = formation.fillna("").astype(str), wide.fillna(0).astype(bool)
+        back3 = form.str.startswith(("3", "5"))
+        role[at & back3] = raw[at & back3].map({"LM": "LWB", "RM": "RWB"})
+        role[at & ~back3 & wide] = "CM"
+        role[at & ~back3 & wide & form.str.startswith("4-2")] = "DM"
+    return role
 
 
 def resolve_lineups(lu: pd.DataFrame) -> pd.DataFrame:

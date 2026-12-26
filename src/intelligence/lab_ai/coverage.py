@@ -338,18 +338,23 @@ def h_halves(g: Game, q: str, team: str, memory) -> Optional[str]:
     verdict = None
     if isinstance(sh, pd.DataFrame) and not sh.empty and "xg" in sh.columns:
         m = pd.to_numeric(sh["minute"], errors="coerce").fillna(0)
+        from src.intelligence.lab_ai.reasoning import measures_xg, xgp
+
+        known = measures_xg(g)                          # rodada 34: sem xG na fonte, a comparação é pelo número de chutes, e a resposta diz isso
         x = pd.to_numeric(sh["xg"], errors="coerce").fillna(0)
         st = {}
         for lab, lo, hi in (("1º tempo", 0, 45), ("2º tempo", 45, 95)):
             part = (m > lo) & (m <= hi)
             mine, theirs = part & (sh["team_name"] == t), part & (sh["team_name"] == o)
             st[lab] = (int(mine.sum()), float(x[mine].sum()), int(theirs.sum()), float(x[theirs].sum()))
-            lines.append(f"{lab}: {g.pt(t)} {st[lab][0]} chutes (xG {fmt(st[lab][1])}) × {st[lab][2]} (xG {fmt(st[lab][3])})")
-        d1 = st["1º tempo"][1] - st["1º tempo"][3]
-        d2 = st["2º tempo"][1] - st["2º tempo"][3]
-        verdict = ("no **1º tempo**" if d1 > d2 + .2 else "no **2º tempo**" if d2 > d1 + .2 else "**de forma parecida nos dois**")
+            xs = (st[lab][1], st[lab][3]) if known else (None, None)
+            lines.append(f"{lab}: {g.pt(t)} {st[lab][0]} chutes{xgp(xs[0])} × {st[lab][2]}{xgp(xs[1])}")
+        k, gap = (1, .2) if known else (0, 2)
+        d1 = st["1º tempo"][k] - st["1º tempo"][k + 2]
+        d2 = st["2º tempo"][k] - st["2º tempo"][k + 2]
+        verdict = ("no **1º tempo**" if d1 > d2 + gap else "no **2º tempo**" if d2 > d1 + gap else "**de forma parecida nos dois**")
     if verdict:
-        head = f"Pelo saldo de chances (xG a favor − contra), {g.pt(t)} jogou melhor {verdict}."
+        head = f"Pelo saldo de {'chances (xG a favor − contra)' if known else 'chutes (a favor − contra; esta fonte não mede o xG)'}, {g.pt(t)} jogou melhor {verdict}."
     else:
         head = (f"Esta fonte não separa os chutes por tempo; pelos gols, {g.pt(t)} marcou {gl(t, 0, 45)} no 1º e "
                 f"{gl(t, 45, 95)} no 2º tempo (sofreu {gl(o, 0, 45)} e {gl(o, 45, 95)}).")

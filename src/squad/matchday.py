@@ -22,6 +22,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from src.data_lake.ids import letters
+
 ESPN_ROLE = {"G": "GK", "GK": "GK", "CD": "CB", "CD-L": "CB", "CD-R": "CB", "CB": "CB", "LB": "LB", "RB": "RB",
              "LWB": "LWB", "RWB": "RWB", "DM": "DM", "CDM": "DM", "CM": "CM", "CM-L": "CM", "CM-R": "CM", "AM": "AM",
              "AM-L": "LW", "AM-R": "RW", "LM": "LM", "RM": "RM", "LW": "LW", "RW": "RW", "F": "ST", "CF": "ST",
@@ -131,7 +133,7 @@ def recent_lineups(db, team_names: Sequence[str], n: int = 10) -> pd.DataFrame:
     from src.squad.positions import resolve_lineups
 
     lu = resolve_lineups(lu)
-    keep = lu.drop_duplicates("match_id").sort_values("data", ascending=False)["match_id"].head(int(n))
+    keep = lu.drop_duplicates("match_id").sort_values("data", ascending=False, kind="stable")["match_id"].head(int(n))
     lu = lu[lu["match_id"].isin(set(keep))].copy()
     lu["adversario"] = [a if h in team_names else h for h, a in zip(lu["home_team_name"], lu["away_team_name"])]
     return lu.sort_values("data", ascending=False)
@@ -140,7 +142,7 @@ def recent_lineups(db, team_names: Sequence[str], n: int = 10) -> pd.DataFrame:
 def _fold(name: str) -> str:
     import unicodedata
 
-    t = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode().lower()
+    t = unicodedata.normalize("NFKD", letters(name)).encode("ascii", "ignore").decode().lower()
     return " ".join(t.replace("-", " ").replace(".", " ").split())
 
 
@@ -562,7 +564,7 @@ def yellow_suspensions(db, games: Sequence[int], team_names: Sequence[str],
     if t.empty:
         return {}
     # Cartões acumulados nunca são transportados automaticamente entre competições.
-    active_comp = str(target_competition or t.sort_values("match_date").iloc[-1]["competition_name"] or "").strip()
+    active_comp = str(target_competition or t.sort_values("match_date", kind="stable").iloc[-1]["competition_name"] or "").strip()
     t = t[t["competition_name"].astype(str).str.casefold() == active_comp.casefold()]
     if t.empty:
         return {}
@@ -984,7 +986,7 @@ def pair_chemistry(lu: Optional[pd.DataFrame], n_games: int = CHEM_GAMES) -> Dic
     if lu is None or getattr(lu, "empty", True) or "titular" not in lu:
         return {}
     st_ = lu[lu["titular"].fillna(0).astype(int) == 1]
-    games = st_.drop_duplicates("match_id").sort_values("data", ascending=False).head(n_games)
+    games = st_.drop_duplicates("match_id").sort_values("data", ascending=False, kind="stable").head(n_games)
     if games.empty:
         return {}
     pts = {}

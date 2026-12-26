@@ -228,7 +228,7 @@ def test_overall_migration_can_recalculate_quality_without_changing_potential(mo
     comps = pd.DataFrame({
         "_fam": ["GK"], "_avail": [0.9], "R": [50.0], "P": [72.0],
         "T": [70.0], "L": [60.0], "_rep_val": [50.0], "_perf_adj": [72.0],
-        "_rank_nota": [70.0], "_ext": [np.nan], "_rating_adj": [6.9],
+        "_rank_nota": [70.0], "_ext": [np.nan], "_rating_adj": [6.9], "_elig": [True], "_m": [1.0],
     }, index=index)
 
     monkeypatch.setattr(O, "components", lambda *_args, **_kwargs: comps.copy())

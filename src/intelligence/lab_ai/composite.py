@@ -186,9 +186,9 @@ def _a_sample(g: Game, q: str, team: str, memory) -> Optional[str]:
     if s is None or s.empty or "xg" not in s:
         return None
     d = s.assign(xg=pd.to_numeric(s["xg"], errors="coerce"), gol=(s["outcome"].astype(str) == "Goal").astype(int))
-    t = d.groupby(["player_name", "team_name"]).agg(chutes=("xg", "size"), xg=("xg", "sum"), gols=("gol", "sum"))
+    t = d.groupby(["player_name", "team_name"]).agg(chutes=("xg", "size"), xg=("xg", lambda v: v.sum(min_count=1)), gols=("gol", "sum"))
     t = t.sort_values(["chutes", "xg"], ascending=False).head(3)
-    rows = [f"{pl} ({g.pt(tm)}): {int(r.chutes)} chute(s), {int(r.gols)} gol(s), xG {fmt(r.xg)}" for (pl, tm), r in t.iterrows()]
+    rows = [f"{pl} ({g.pt(tm)}): {int(r.chutes)} chute(s), {int(r.gols)} gol(s){R.xgp(r.xg, pre=', xG ', post='')}" for (pl, tm), r in t.iterrows()]
     return ("**Resposta direta:** não — num jogo, o atacante que mais chutou teve " + str(int(t.iloc[0].chutes)) +
             " finalizações; para separar talento de sorte é preciso uma temporada (dezenas de chutes, de preferência 50+)."
             "\n\n**Os números:**\n" + "\n".join(f"- {r}" for r in rows) +

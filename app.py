@@ -198,6 +198,22 @@ def _go_search() -> None:
     st.session_state["_do_search"] = True
 
 
+MENU_ORDER = ["escalacao", "scout", "assistente", "buscar", "comparar", "rankings"]
+MENU_LABELS = {"assistente": "Chat"}
+
+
+def page_key(p) -> str:
+    """Chave estável da página (a página padrão do Streamlit tem url_path vazio: é o Assistente)."""
+    return getattr(p, "url_path", "") or ("assistente" if getattr(p, "default", False) or
+                                          getattr(p, "title", "") == "Assistente" else "")
+
+
+def menu_order(pages: list) -> list:
+    """Rodada 30: ordem do menu pedida pelo usuário (Escalação, Scout, Chat, Buscar, Comparar)."""
+    rank = {k: i for i, k in enumerate(MENU_ORDER)}
+    return sorted(pages, key=lambda p: rank.get(page_key(p), 99))
+
+
 def top_bar(focused: bool = False) -> None:
     """Navegação global, busca, histórico rápido e modo de foco."""
     if st.session_state.get("til_focus_mode"):
@@ -217,26 +233,14 @@ def top_bar(focused: bool = False) -> None:
         st.markdown('<div class="til-glow"></div>', unsafe_allow_html=True)
         return
     from src.ui import ai_visibility as _aiv0            # rodada 28m: Rankings fora do menu (TIL_MOSTRAR_RANKINGS=1 volta)
-    from src.ui import products as _prod                 # rodada 29: menu agrupado em produtos (mesmas rotas)
 
-    keyed = {"assistente": MAIN[0], "buscar": MAIN[1], "comparar": MAIN[2], "escalacao": MAIN[3], "scout": MAIN[4],
-             "rankings": MAIN[5], "dados": BACKSTAGE[3], **PUBLIC}
-    shown = {getattr(p, "url_path", None) for p in _aiv0.main_menu(MAIN)}
-    visible = [k for k in keyed if k != "rankings" or "rankings" in shown]
-    groups = _prod.groups(keyed, visible)
-    cols = st.columns([2.3] + [1.2] * len(groups) + [1.35])
+    # rodada 30: menu simples de volta (pedido do usuário) — Escalação, Scout, Chat, Buscar e Comparar, nesta ordem.
+    # Os "produtos" da rodada 29 saíram do topo; as páginas e os links (?v=…) continuam os mesmos.
+    menu = _aiv0.main_menu(menu_order(MAIN))
+    cols = st.container(key="til_menu").columns([2.3] + [1.15] * len(menu) + [1.35])
     _logo(cols[0])
-    for col, (prod, items) in zip(cols[1:], groups):
-        label = t(prod["nome"])
-        if len(items) == 1:
-            col.page_link(items[0], label=label, icon=prod["icone"], width="stretch",
-                          help=t(items[0].title) + (". " + t(prod["nota"]) if prod.get("nota") else ""))
-            continue
-        with col.popover(f"{prod['icone']} {label}", width="stretch"):
-            for page in items:
-                st.page_link(page, label=t(page.title), icon=page.icon)
-            if prod.get("nota"):
-                st.caption(t(prod["nota"]))
+    for col, page in zip(cols[1:], menu):
+        col.page_link(page, label=t(MENU_LABELS.get(page_key(page), page.title)), icon=page.icon, width="stretch")
     with cols[-1].popover(t("⚙️ Bastidores"), width="stretch"):
         st.caption(t("Como tudo foi feito — separado do programa.") + "  ·  " + _app_version())
         from src.ui import ai_visibility as _aiv          # rodada 28f: telas de IA/ML escondidas (nota no fim)
