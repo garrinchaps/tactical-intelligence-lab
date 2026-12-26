@@ -47,7 +47,7 @@ def _market_data(version: str):
     old = S.newest_old()
     if old is not None:
         try:
-            prev = pd.read_pickle(old)
+            prev = S.with_size(pd.read_pickle(old))
             if isinstance(prev, dict) and isinstance(prev.get("universe"), pd.DataFrame):
                 prev["parcial"] = True
                 return prev

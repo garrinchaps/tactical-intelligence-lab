@@ -295,7 +295,11 @@ def _today_cores(u: pd.DataFrame) -> pd.DataFrame:
 
 def load() -> Optional[Dict[str, Any]]:
     """A fotografia do Scout, nova ou anterior, sempre com o porte do clube (as regras de patamar dependem dele)."""
-    data = _load()
+    return with_size(_load())
+
+
+def with_size(data: Any) -> Any:
+    """Fotografia lida do disco → a mesma, com `clube_valor_soma_eur` no universo."""
     u = data.get("universe") if isinstance(data, dict) else None
     if isinstance(u, pd.DataFrame) and "clube_valor_soma_eur" not in u:
         from src.scout.engine import with_club_size

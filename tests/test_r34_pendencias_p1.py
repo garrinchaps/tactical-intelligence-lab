@@ -145,7 +145,8 @@ def test_a_fotografia_anterior_tambem_ganha_o_porte_do_clube(tmp_path, monkeypat
     """Enquanto a fotografia nova não fica pronta o app usa a anterior; por esse caminho o porte ficava vazio (0% na base real)."""
     from src.scout import snapshot as SN
 
-    u = pd.DataFrame({"nome": [f"Atleta {i}" for i in range(12)], "clube": "Porte FC", "valor_mercado_eur": 1e6, "idade": 25.0,
+    names = "Abel Brito Caio Davi Enzo Fausto Gildo Heitor Ivo Jonas Kleber Lauro".split()        # nomes parecidos seriam juntados
+    u = pd.DataFrame({"nome": names, "clube": "Porte FC", "valor_mercado_eur": 1e6, "idade": 25.0,
                       "papel": "CB", "qualidade": 70.0, "potencial": 72.0, "minutos_12m": 2000.0})
     old = tmp_path / "velha.pkl"
     pd.to_pickle({"universe": u}, old)
@@ -153,4 +154,4 @@ def test_a_fotografia_anterior_tambem_ganha_o_porte_do_clube(tmp_path, monkeypat
     monkeypatch.setattr(SN, "_in_ui", lambda: True)
     monkeypatch.setattr(SN, "newest_old", lambda: old)
     got = SN.load()
-    assert got["parcial"] and got["universe"]["clube_valor_soma_eur"].eq(12e6).all()
+    assert got["parcial"] and len(got["universe"]) == 12 and got["universe"]["clube_valor_soma_eur"].eq(12e6).all()
