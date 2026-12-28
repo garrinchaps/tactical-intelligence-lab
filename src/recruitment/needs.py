@@ -124,7 +124,7 @@ def position_table(roster: pd.DataFrame) -> pd.DataFrame:
         dep = depth_status(roster, papel)
         share, dep_name, gap2 = None, None, None
         if mins.notna().any() and mins.fillna(0).sum() > 0:
-            order = mins.fillna(0).sort_values(ascending=False)
+            order = mins.fillna(0).sort_values(ascending=False, kind="stable")
             share = float(order.iloc[0] / order.sum())
             dep_name = str(g.loc[order.index[0], "nome"]) if "nome" in g else None
             if len(order) >= 2:

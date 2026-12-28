@@ -160,7 +160,7 @@ table.fm-facts td.f {{ color: #94A3B8; text-transform: uppercase; font-size: .74
 @media (max-width: 640px) {{ .til-vs {{ grid-template-columns: 1fr; }} .til-vs .side.r {{ flex-direction: row; text-align: left; }} }}
 /* rodada 27p — celular: margens menores, colunas empilhadas, abas roláveis, tabelas com rolagem lateral, toque maior */
 @media (max-width: 760px) {{
-  .block-container, [data-testid="stMainBlockContainer"] {{ padding: .6rem .7rem 3rem .7rem !important; max-width: 100vw !important; }}
+  .block-container, [data-testid="stMainBlockContainer"] {{ padding: 4rem .7rem 3rem .7rem !important; max-width: 100vw !important; }}
   [data-testid="stHorizontalBlock"] {{ flex-wrap: wrap !important; gap: .4rem !important; }}
   [data-testid="stHorizontalBlock"] > [data-testid="stColumn"], [data-testid="stHorizontalBlock"] > div[data-testid="column"] {{
     min-width: calc(50% - .4rem) !important; flex: 1 1 calc(50% - .4rem) !important; }}
@@ -177,6 +177,9 @@ table.fm-facts td.f {{ color: #94A3B8; text-transform: uppercase; font-size: .74
 @media (max-width: 420px) {{
   [data-testid="stHorizontalBlock"] > [data-testid="stColumn"], [data-testid="stHorizontalBlock"] > div[data-testid="column"] {{
     min-width: 100% !important; flex: 1 1 100% !important; }}
+  /* menu do topo: cinco telas em duas linhas, em vez de uma pilha que empurrava o conteúdo para baixo */
+  .st-key-til_menu [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {{ min-width: calc(33% - .4rem) !important; flex: 1 1 calc(33% - .4rem) !important; }}
+  .st-key-til_menu [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child {{ min-width: 100% !important; }}
 }}
 .stButton button[kind="primary"], [data-testid="stBaseButton-primary"] {{ background: var(--til-grad); border: none; color: white; }}
 .stTextInput input, .stNumberInput input, .stTextArea textarea, [data-baseweb="select"] > div {{

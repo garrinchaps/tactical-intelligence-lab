@@ -39,7 +39,9 @@ def test_signed_cookie_token():
     tok = A.make_token("ana@x.com", secret=key)
     assert A.read_token(tok, secret=key) == "ana@x.com"
     assert A.read_token(tok, secret=b"z" * 32) is None                  # assinatura errada
-    assert A.read_token(tok[:-2] + "00", secret=key) is None
+    body, sig = tok.split(".")          # troca UM caractere da assinatura, em cada posição (com "00" fixo, 1 em 256 assinaturas não mudava)
+    for i, ch in enumerate(sig):
+        assert A.read_token(f"{body}.{sig[:i]}{'0' if ch != '0' else '1'}{sig[i + 1:]}", secret=key) is None
     assert A.read_token(A.make_token("ana@x.com", days=-1, secret=key), secret=key) is None   # vencido
 
 

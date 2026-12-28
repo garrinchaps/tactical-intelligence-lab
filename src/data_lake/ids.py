@@ -51,6 +51,7 @@ ALIASES: Dict[str, str] = {
     "atletico-pr": "athletico paranaense", "atletico paranaense": "athletico paranaense", "vasco": "vasco da gama",
     "cr vasco da gama": "vasco da gama", "rb bragantino": "bragantino", "red bull bragantino": "bragantino",
     "sport recife": "sport", "sport club do recife": "sport", "america-mg": "america mineiro", "america mg": "america mineiro",
+    "mirasol": "mirassol",                                           # rodada 34: o cadastro do Transfermarkt escreve com um S só
     "sao paulo fc": "sao paulo", "se palmeiras": "palmeiras", "sc corinthians paulista": "corinthians",
     "cr flamengo": "flamengo", "botafogo-rj": "botafogo", "botafogo rj": "botafogo", "gremio fbpa": "gremio",
     "sc internacional": "internacional", "ec bahia": "bahia", "ec vitoria": "vitoria", "fortaleza ec": "fortaleza",
@@ -83,6 +84,18 @@ ALIASES: Dict[str, str] = {
 
 
 from functools import lru_cache as _lru_cache
+from html import unescape
+
+# rodada 34: letras INTEIRAS que o NFKD não separa em letra + acento. Eram trocadas por espaço ("Yılmaz" → "y lmaz", "Ødegaard" → "degaard"), e o
+# atleta ou clube escrito com elas numa fonte e sem elas noutra virava outro.
+_LETTERS = str.maketrans({"ı": "i", "ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "ǿ": "o", "Ǿ": "O", "đ": "d", "Đ": "D", "ð": "d", "Ð": "D", "ħ": "h", "Ħ": "H",
+                          "ß": "ss", "ẞ": "SS", "æ": "ae", "Æ": "AE", "ǽ": "ae", "Ǽ": "AE", "œ": "oe", "Œ": "OE", "þ": "th", "Þ": "Th", "ə": "a", "Ə": "A"})
+
+
+def letters(text: object) -> str:
+    """O texto com essas letras escritas no alfabeto comum; o acento continua com quem chama (NFKD). Código de página vira a letra ("&#304;smail")."""
+    out = str(text or "")
+    return (unescape(out) if "&" in out else out).translate(_LETTERS)
 
 
 def norm(text: object) -> str:
@@ -98,7 +111,7 @@ def _norm_str(text: str) -> str:
 
 
 def _norm_uncached(text: object) -> str:
-    t = unicodedata.normalize("NFKD", str(text or ""))
+    t = unicodedata.normalize("NFKD", letters(text))
     t = "".join(c for c in t if not unicodedata.combining(c)).lower().replace("&", " ")
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9' \-]", " ", t)).strip()
 

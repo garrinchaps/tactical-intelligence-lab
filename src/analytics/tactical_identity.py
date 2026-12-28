@@ -341,7 +341,7 @@ def _stats_profile(v: pd.DataFrame) -> Dict[str, Any]:
     if v is None or v.empty:
         return {}
     g = lambda c: pd.to_numeric(v.get(c), errors="coerce") if c in v else pd.Series(np.nan, index=v.index)
-    dfa = g("f_tackles_won").fillna(0) + g("f_interceptions").fillna(0) + g("f_fouls").fillna(0)
+    dfa = g("f_tackles_won") + g("f_interceptions") + g("f_fouls")               # rodada 34: as três medidas, ou o jogo não conta (a que faltava era zero)
     ppda = (g("c_passes_total") / dfa.replace(0, np.nan))
     cross = g("f_crosses_total")
     if cross.notna().sum() == 0:                           # rodada 27t: FotMob só traz os certos
@@ -395,8 +395,7 @@ def stats_identity(db, names: Sequence[str], n: int = 20) -> Dict[str, Any]:
         # PPDA aproximado de referência: passes do rival ÷ ações defensivas, jogo a jogo nas mesmas competições
         try:
             w = ref_raw.copy()
-            w["_def"] = (pd.to_numeric(w.get("tackles_won"), errors="coerce").fillna(0) + pd.to_numeric(w.get("interceptions"), errors="coerce").fillna(0)
-                         + pd.to_numeric(w.get("fouls"), errors="coerce").fillna(0))
+            w["_def"] = sum(pd.to_numeric(w[c], errors="coerce") for c in ("tackles_won", "interceptions", "fouls"))
             opp_p = w.groupby("match_id")["passes_total"].transform("sum") - w["passes_total"]
             ref["ppda_aprox"] = float((opp_p / w["_def"].replace(0, np.nan)).mean())
         except Exception:

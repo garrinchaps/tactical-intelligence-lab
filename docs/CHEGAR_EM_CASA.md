@@ -156,6 +156,25 @@ item 3 de novo.
 
 ---
 
+## Cópia de segurança conferida
+
+Com o app fechado e espaço livre para uma cópia da base (cerca de 20 GB):
+
+```powershell
+python -m src.tools.backup_local
+```
+
+Ela cria uma pasta em `backups\` com a conferência de cada arquivo (`CONFERENCIA.json`). Para conferir e para restaurar, troque `<pasta>` pela pasta criada:
+
+```powershell
+python -m src.tools.backup_local --conferir backups\<pasta>
+python -m src.tools.backup_local --restaurar backups\<pasta> --destino C:\til_restaurado
+```
+
+A restauração sempre vai para uma pasta nova e nunca escreve por cima da base em uso. Cópia estragada é recusada.
+
+---
+
 ## D. Como desfazer cada etapa
 
 | Etapa | Como desfazer |

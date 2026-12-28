@@ -164,7 +164,7 @@ def render(ctx) -> None:
                         best = max(("esquerda", t.get("left", 0)), ("meio", t.get("center", 0)), ("direita", t.get("right", 0)),
                                    key=lambda kv: kv[1] or 0)
                         st.caption(f"Atacou mais pela {best[0]} ({best[1]}% das ações de ataque).")
-    if not shots.empty:
+    if not shots.empty and pd.to_numeric(shots["xg"], errors="coerce").notna().any():       # rodada 34: sem xG na fonte não há curva a desenhar
         st.markdown("#### 📈 xG acumulado")
         fig = go.Figure()
         for tm, colr in ((teams[0], c_home), (teams[1] if len(teams) > 1 else "", c_away)):

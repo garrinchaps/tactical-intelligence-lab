@@ -1,5 +1,7 @@
 # TIL — Prontidão para publicar (rodada 29, 22/12/2026)
 
+> A decisão mais recente (26/12/2026) está em [`MISSAO_FINAL_ENTREGA.md`](MISSAO_FINAL_ENTREGA.md). Este arquivo é da rodada 29.
+
 Critérios da Parte 15.3 da missão, conferidos um por um. "Comprovado" = tem evidência que dá para repetir.
 
 | Critério | Estado | Evidência |

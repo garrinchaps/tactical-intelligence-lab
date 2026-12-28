@@ -407,7 +407,8 @@ def h_score_management(g: Game, q: str, team: str, memory) -> Optional[str]:
     s = s.copy()
     s["m"] = pd.to_numeric(s["minute"], errors="coerce")
     xgcol = next((c for c in ("xg", "expected_goals", "shot_statsbomb_xg") if c in s), None)
-    s["xg_"] = pd.to_numeric(s[xgcol], errors="coerce").fillna(0) if xgcol else 0.0
+    known = bool(xgcol) and pd.to_numeric(s[xgcol], errors="coerce").notna().any()     # rodada 34: sem xG na fonte, só os chutes (antes "xG 0 × 0")
+    s["xg_"] = pd.to_numeric(s[xgcol], errors="coerce").fillna(0) if known else np.nan
     tcol = "team_name" if "team_name" in s else "team"
     end = float(max(s["m"].max() if len(s) else 90, 90))
     nums, reading = [], []
@@ -430,26 +431,28 @@ def h_score_management(g: Game, q: str, team: str, memory) -> Optional[str]:
                     mine += 1
                 else:
                     theirs += 1
-        parts = [f"{k} ~{fmt(v[4], 0)} min: chutes {v[0]} × {v[2]} (xG {fmt(v[1])} × {fmt(v[3])})" for k, v in st.items() if v[4] > 0]
+        parts = [f"{k} ~{fmt(v[4], 0)} min: chutes {v[0]} × {v[2]}{R.xgp(v[1], v[3]) if known else ''}" for k, v in st.items() if v[4] > 0]
         nums.append(f"**{g.pt(t)}** — " + " · ".join(parts))
         ahead = st["na frente"]
-        if ahead[4] >= 10 and ahead[3] > ahead[1]:
-            reading.append(f"Na frente, {g.pt(t)} cedeu mais chance do que criou (xG {fmt(ahead[1])} × {fmt(ahead[3])}): "
+        i, txt = (1, lambda v: f"xG {fmt(v[1])} × {fmt(v[3])}") if known else (0, lambda v: f"{v[0]} × {v[2]} chutes")
+        if ahead[4] >= 10 and ahead[i + 2] > ahead[i]:
+            reading.append(f"Na frente, {g.pt(t)} cedeu mais chance do que criou ({txt(ahead)}): "
                            f"recuou demais — administrar vantagem não é abrir mão da bola; manter um contra-ataque "
                            f"ameaçando segura o rival.")
         behind = st["atrás"]
-        if behind[4] >= 10 and behind[1] > behind[3]:
-            reading.append(f"Atrás no placar, {g.pt(t)} reagiu: criou mais do que cedeu (xG {fmt(behind[1])} × {fmt(behind[3])}).")
+        if behind[4] >= 10 and behind[i] > behind[i + 2]:
+            reading.append(f"Atrás no placar, {g.pt(t)} reagiu: criou mais do que cedeu ({txt(behind)}).")
     blocks = []
     if len(s):
         s["bloco"] = (s["m"] // 15).clip(upper=7)
         for t in teams:
-            by = s[s[tcol] == t].groupby("bloco")["xg_"].sum()
+            by = s[s[tcol] == t].groupby("bloco")["xg_"].agg("sum" if known else "size")
             if len(by):
                 k = int(by.idxmax())
-                blocks.append(f"período mais perigoso de {g.pt(t)}: {k * 15}'–{k * 15 + 15}' (xG {fmt(by.max())})")
-    return _block("o placar mudou o comportamento — abaixo, chutes e xG de cada time em cada situação do placar.",
-                  nums + blocks, reading, "situação do placar pelos minutos dos gols; xG pelos chutes da fonte.")
+                blocks.append(f"período mais perigoso de {g.pt(t)}: {k * 15}'–{k * 15 + 15}' ({'xG ' + fmt(by.max()) if known else fmt(by.max(), 0) + ' chutes'})")
+    return _block(f"o placar mudou o comportamento — abaixo, chutes{' e xG' if known else ''} de cada time em cada situação do placar.",
+                  nums + blocks, reading, "situação do placar pelos minutos dos gols; "
+                  + ("xG pelos chutes da fonte." if known else "esta fonte não mede o xG de cada chute."))
 
 
 # ------------------------------------------------------------------------------------------------- comparar os times

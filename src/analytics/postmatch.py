@@ -74,8 +74,8 @@ def with_ppda(vec: Dict[str, Any]) -> Dict[str, Any]:
     v = dict(vec)
     if _num(v.get("f_ppda")) is None:
         p = _num(v.get("c_passes_total"))
-        d = sum(x for x in (_num(v.get("f_tackles_won")), _num(v.get("f_interceptions")), _num(v.get("f_fouls")))
-                if x is not None)
+        acts = [_num(v.get(k)) for k in ("f_tackles_won", "f_interceptions", "f_fouls")]
+        d = None if None in acts else sum(acts)
         v["f_ppda"] = round(p / d, 2) if p and d else None
     return v
 

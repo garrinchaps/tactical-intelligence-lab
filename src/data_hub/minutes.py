@@ -73,6 +73,20 @@ def match_end(detail: Any) -> int:
     return 120 if any(k in t for k in ("aet", "pen", "extra", "prorrog")) else 90
 
 
+def _lineup_team(rows, squads: Dict[str, Set[str]]) -> Dict[str, str]:
+    """{time nos números: o mesmo time na escalação}. Rodada 34: a ESPN escreve "Athletico-PR" num lado e "Athletico Paranaense" no outro, e o time
+    inteiro ficava sem minutos. Nome diferente só é aceito com a prova dos atletas: metade ou mais deles, e no mínimo 5, naquela escalação."""
+    names: Dict[str, Set[str]] = {}
+    for team, name, _ in rows:
+        names.setdefault(team, set()).add(name)
+    out = {}
+    for team, who in names.items():
+        best = team if team in squads else max(sorted(squads), key=lambda t: len(who & squads[t]), default=None)
+        if best == team or best is not None and len(who & squads[best]) >= max(5, len(who) / 2):
+            out[team] = best
+    return out
+
+
 def fill_from_timeline(conn, match_ids: Optional[Iterable[int]] = None, source: str = "espn",
                        since: Optional[str] = None, commit_every: int = 0, pause=None) -> Dict[str, int]:
     """Completa `match_player_stats.minutes` que estão VAZIOS usando a escalação + a linha do tempo já gravadas.
@@ -131,9 +145,10 @@ def fill_from_timeline(conn, match_ids: Optional[Iterable[int]] = None, source: 
             for n, v in played(d["s"], d["b"], {k: v for k, v in sin.items() if k in d["b"]},
                                sout, reds, end).items():
                 mins[(team, n)] = v
-        for team, name in conn.execute("SELECT team_name, player_name FROM match_player_stats "
-                                       "WHERE match_id = ? AND minutes IS NULL", (mid,)).fetchall():
-            v = mins.get((team, name))
+        rows = conn.execute("SELECT team_name, player_name, minutes FROM match_player_stats WHERE match_id = ?", (mid,)).fetchall()
+        listed = _lineup_team(rows, {team: d["s"] | d["b"] for team, d in by_team.items()})
+        for team, name, known in rows:
+            v = mins.get((listed.get(team), name)) if known is None else None
             if v is None:
                 continue
             conn.execute("UPDATE match_player_stats SET minutes = ? WHERE match_id = ? AND team_name = ? "
