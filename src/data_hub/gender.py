@@ -132,6 +132,10 @@ COUNTRY_KEYS = [
 
 
 def comp_country(comp: str):
+    from src.data_hub.comp_names import championship_country, is_championship
+
+    if is_championship(comp):
+        return championship_country(comp)
     c = str(comp or "").lower()
     if any(k in c for k in ("champions", "europa", "conference", "libertadores", "sul-americana", "sudamericana",
                             "mundial", "world", "amistoso", "friendl", "recopa", "supercopa da uefa", "super cup")):

@@ -112,13 +112,18 @@ def _history(db) -> Dict[str, Any]:
     return result
 
 
-def _from_snapshot(snap: Dict[str, Any] | None, home_name: str, away_name: str,
-                   team_name: str) -> Dict[str, Any]:
-    home, away = team_core(home_name), team_core(away_name)
+NO_OPPONENT = {"elo": None, "jogos_historicos": 0, "nivel": None, "ajuste": 0.0, "confianca": "sem dados", "adversario": None}
+
+
+def _from_snapshot(snap: Dict[str, Any] | None, home_name: str, away_name: str, side: str) -> Dict[str, Any]:
+    """`side`: o lado do time em campo ("h"/"a", `match_sides`). Sem o lado não há adversário: antes, o nome escrito de outro jeito era
+    lido como mandante, e quem jogava fora recebia a força do próprio time."""
+    if side not in ("h", "a"):
+        return dict(NO_OPPONENT)
     if not snap:
         return {"elo": 1500.0, "jogos_historicos": 0, "nivel": 50.0, "ajuste": 0.0,
-                "confianca": "baixa", "adversario": away_name}
-    if team_core(team_name) == away:
+                "confianca": "baixa", "adversario": home_name if side == "a" else away_name}
+    if side == "a":
         rating, sample, opponent = float(snap["home_elo"]), int(snap["home_games"]), home_name
     else:
         rating, sample, opponent = float(snap["away_elo"]), int(snap["away_games"]), away_name
@@ -156,22 +161,18 @@ def opponent_strength_for_matches(db, match_teams: Iterable[Tuple[int, str]]) ->
     for row in targets.itertuples(index=False):
         key = (str(row.match_date)[:10], team_core(row.home_team_name), team_core(row.away_team_name))
         target_map[int(row.match_id)] = (row.home_team_name, row.away_team_name, snapshots.get(key))
+    from src.data_hub.match_sides import match_sides
+
+    d = pd.DataFrame(pairs, columns=["mid", "team"])
+    sides = match_sides(d["mid"], d["team"], *(d["mid"].map({m: t[k] for m, t in target_map.items()}) for k in (0, 1)))
     out = {}
-    for mid, team in pairs:
+    for (mid, team), side in zip(pairs, sides):
         target = target_map.get(mid)
-        if target is None:
-            out[(mid, team)] = {"elo": None, "jogos_historicos": 0, "nivel": None, "ajuste": 0.0,
-                                "confianca": "sem dados", "adversario": None}
-        else:
-            home_name, away_name, snap = target
-            out[(mid, team)] = _from_snapshot(snap, home_name, away_name, team)
+        out[(mid, team)] = dict(NO_OPPONENT) if target is None else _from_snapshot(target[2], target[0], target[1], side)
     return out
 
 
 def opponent_strength_for_match(db, match_id: int, team_name: str = "") -> Dict[str, Any]:
     """Força do adversário ANTES da partida; sem usar o placar do próprio jogo."""
     return opponent_strength_for_matches(db, [(int(match_id), team_name)]).get(
-        (int(match_id), str(team_name or "")),
-        {"elo": None, "jogos_historicos": 0, "nivel": None, "ajuste": 0.0,
-         "confianca": "sem dados", "adversario": None},
-    )
+        (int(match_id), str(team_name or "")), dict(NO_OPPONENT))

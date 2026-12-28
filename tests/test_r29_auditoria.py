@@ -83,7 +83,7 @@ def test_alternativa_mais_barata_so_entre_recomendaveis():
 
 
 # ───────────────────────────── backtest ─────────────────────────────
-def test_backtest_minutos_depois_desconhecidos_quando_o_time_sai_da_base():
+def test_backtest_minutos_depois_desconhecidos_quando_o_time_sai_da_base(monkeypatch):
     """Antes: quem sumia da base depois do corte virava 0 min ('não jogou'), mesmo quando o TIME dele também sumiu
     (liga fora da cobertura) — ausência de dado virava zero na métrica 'sem sobrevivência'."""
     from src.validation import backtest as B
@@ -95,9 +95,15 @@ def test_backtest_minutos_depois_desconhecidos_quando_o_time_sai_da_base():
                        "nota_anterior": [7.0, 6.8]})
     games = pd.DataFrame({"core": ["a", "b"], "day": ["2024-01-10", "2024-01-10"], "team_name": ["Time Coberto",
                           "Time Sumido"], "minutes": [90, 90], "player_name": ["A", "B"], "match_id": [1, 2]})
+    # rodada 34: "o time jogou e ele não" exige jogos COM números por jogador (o colega "c" em 12 partidas); um placar
+    # solto não diz quem entrou em campo
+    games = pd.concat([games, pd.DataFrame({"core": "c", "day": [f"2024-09-{d:02d}" for d in range(1, 13)], "minutes": 90,
+                                            "team_name": "Time Coberto", "player_name": "C", "match_id": range(3, 15)})])
     matches = pd.DataFrame({"day": ["2024-01-10", "2024-01-10", "2024-09-01"], "comp": ["L", "L", "L"],
                             "home_team_name": ["Time Coberto", "Time Sumido", "Time Coberto"],
                             "away_team_name": ["X", "Y", "Z"]})
+    monkeypatch.setattr(B, "outcome_after", lambda *a, **k: pd.DataFrame({"core": ["c"], "minutos_depois": [1080.0],
+                                                                        "nota": [7.0], "producao": [50.0]}))
     out = B.cutoff_rows(games, matches, cut, B.config(), state=st)
     df = out["linhas"].set_index("core")
     assert df.loc["a", "minutos_depois"] == 0            # o time jogou e ele não: 0 é fato

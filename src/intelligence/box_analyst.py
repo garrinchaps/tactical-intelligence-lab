@@ -238,16 +238,17 @@ def build(db, sc, meta: Dict[str, Any], target_team: str, opp: str) -> Optional[
         sh = S[S["team_name"] == att] if not S.empty else S
         if sh.empty:
             return out
-        sit = sh.groupby("situation").agg(chutes=("xg", "size"), xg=("xg", "sum"),
+        sit = sh.groupby("situation").agg(chutes=("xg", "size"), xg=("xg", lambda v: pd.to_numeric(v, errors="coerce").sum(min_count=1)),
                                           gols=("outcome", lambda o: int((o == "Goal").sum()))).reset_index()
         inside = int((sh["x"] >= 102).sum())
         side = {"esquerda dele (direita de quem defende)": int((sh["y"] < 30).sum()), "meio": int(((sh["y"] >= 30) & (sh["y"] <= 50)).sum()),
                 "direita dele (esquerda de quem defende)": int((sh["y"] > 50).sum())}
         az = ((d["extra"].get("zonas_ataque") or {}).get("home" if teams and att == teams[0] else "away") or {}).get("total") or {}
-        out["como_sofreu"] = {"defensor": me, "atacante": att, "chutes": int(len(sh)), "xg": round(float(sh["xg"].fillna(0).sum()), 2),
+        out["como_sofreu"] = {"defensor": me, "atacante": att, "chutes": int(len(sh)), "xg": _xg_total(sh),
                               "dentro_da_area": inside, "fora_da_area": int(len(sh) - inside),
                               "por_situacao": [{"situacao": SIT_PT.get(r.situation, r.situation), "chutes": int(r.chutes),
-                                                "xg": round(float(r.xg), 2), "gols": int(r.gols)} for r in sit.sort_values("xg", ascending=False).itertuples()],
+                                                "xg": round(float(r.xg), 2) if pd.notna(r.xg) else None, "gols": int(r.gols)}
+                                               for r in sit.sort_values(["xg", "chutes"], ascending=False).itertuples()],
                               "por_lado": side, "corredores_do_atacante_pct": az,
                               "quem_finalizou": {k: int(v) for k, v in sh["player_name"].value_counts().head(3).items()}}
         return out
@@ -259,7 +260,7 @@ def build(db, sc, meta: Dict[str, Any], target_team: str, opp: str) -> Optional[
         agg = {}
         for tm in teams:
             sh = S[S["team_name"] == tm] if not S.empty else S
-            agg[tm] = {"chutes": int(len(sh)), "xg": round(float(sh["xg"].fillna(0).sum()), 2) if len(sh) else 0.0,
+            agg[tm] = {"chutes": int(len(sh)), "xg": _xg_total(sh),
                        "gols": int((sh["outcome"] == "Goal").sum()) if len(sh) else 0,
                        "chutes_dentro_da_area": int((sh["x"] >= 102).sum()) if len(sh) else 0}
         topx = P.sort_values("_rating", ascending=False).head(3)
@@ -272,6 +273,12 @@ def build(db, sc, meta: Dict[str, Any], target_team: str, opp: str) -> Optional[
                                              for _, r in topx.iterrows() if pd.notna(r["_rating"])]}
         return out
     return None
+
+
+def _xg_total(sh: pd.DataFrame) -> Optional[float]:
+    """Soma do xG dos chutes; None quando a fonte não o mede (narração da ESPN), nunca 0,00."""
+    x = pd.to_numeric(sh["xg"], errors="coerce").sum(min_count=1) if len(sh) else 0.0
+    return round(float(x), 2) if pd.notna(x) else None
 
 
 def _f(v) -> str:
@@ -342,7 +349,8 @@ def write(b: Dict[str, Any]) -> str:
         if b.get("criterio_criador"):
             steps.append(f"_O principal criador do lado deles foi **{p['jogador']}** ({p['equipe']}) — {b['criterio_criador']}._")
         if (f.get("chances_created") or 0) >= 2 or (f.get("xa") or 0) >= 0.3:
-            steps.append(f"**Cortar o último passe:** criou {_f(f.get('chances_created', 0))} chances (xA {_f(f.get('xa', 0))}). "
+            made = [f"{_f(f['chances_created'])} chances" if f.get("chances_created") is not None else "", f"xA {_f(f['xa'])}" if f.get("xa") is not None else ""]
+            steps.append(f"**Cortar o último passe:** criou {' · '.join(x for x in made if x)}. "
                          f"Pressionar no momento em que ele recebe de frente e fechar a linha de passe para a área.")
         if (f.get("passes_into_final_third") or 0) >= 4:
             steps.append(f"**Fechar a progressão:** {_f(f['passes_into_final_third'])} passes para o terço final. Marcação "
@@ -352,7 +360,7 @@ def write(b: Dict[str, Any]) -> str:
                          "Temporizar e esperar a dobra.")
         if (f.get("totalShots") or 0) >= 2:
             z = max(p["chutes_por_zona"].items(), key=lambda kv: kv[1]) if p["chutes_por_zona"] else None
-            steps.append(f"**Bloquear o chute:** {_f(f['totalShots'])} finalizações (xG {_f(f.get('xg', 0))})"
+            steps.append(f"**Bloquear o chute:** {_f(f['totalShots'])} finalizações" + (f" (xG {_f(f['xg'])})" if f.get("xg") is not None else "")
                          + (f", a maioria {z[0]} ({z[1]})" if z else "") + ".")
         if (f.get("accurate_crosses") or 0) >= 3:
             steps.append(f"**Impedir o cruzamento:** {_f(f['accurate_crosses'])} cruzamentos certos — lateral fechado e ponta voltando.")
@@ -368,10 +376,11 @@ def write(b: Dict[str, Any]) -> str:
     if "como_sofreu" in b:
         c = b["como_sofreu"]
         sit = c["por_situacao"]
-        lines = [f"**{c['defensor']} cedeu {c['chutes']} finalizações (xG {_f(c['xg'])}) a {c['atacante']}** — "
+        xg = "" if c["xg"] is None else f" (xG {_f(c['xg'])})"
+        lines = [f"**{c['defensor']} cedeu {c['chutes']} finalizações{xg} a {c['atacante']}** — "
                  f"{c['dentro_da_area']} de dentro da área e {c['fora_da_area']} de fora."]
         if sit:
-            lines.append("**De onde vieram:** " + "; ".join(f"{s['situacao']}: {s['chutes']} chutes, xG {_f(s['xg'])}"
+            lines.append("**De onde vieram:** " + "; ".join(f"{s['situacao']}: {s['chutes']} chutes" + ("" if s["xg"] is None else f", xG {_f(s['xg'])}")
                                                             + (f", {s['gols']} gol(s)" if s['gols'] else "") for s in sit) + ".")
         az = c.get("corredores_do_atacante_pct") or {}
         if az:
@@ -383,7 +392,7 @@ def write(b: Dict[str, Any]) -> str:
         if "contra-ataque" in top:
             tips.append("deixar dois jogadores fixos atrás da linha da bola ao atacar (o maior perigo veio de contra-ataque)")
         if "bola parada" in top or "escanteio" in top:
-            tips.append("rever a marcação na bola parada e ter alguém na segunda bola (foi de onde saiu mais xG)")
+            tips.append(f"rever a marcação na bola parada e ter alguém na segunda bola (foi de onde saiu mais {'chute' if sit[0]['xg'] is None else 'xG'})")
         if c["dentro_da_area"] >= max(6, 0.6 * c["chutes"]):
             tips.append("proteger a entrada da área: a maioria dos chutes foi de dentro dela, sinal de chegadas limpas")
         if az and max(az.get("left", 0), az.get("right", 0)) >= 40:
@@ -399,8 +408,9 @@ def write(b: Dict[str, Any]) -> str:
         lines = []
         if len(t) == 2:
             a, c = fz.get(t[0], {}), fz.get(t[1], {})
-            lines.append(f"**Chances:** {t[0]} xG {_f(a.get('xg'))} em {a.get('chutes')} chutes ({a.get('chutes_dentro_da_area')} de dentro da área) "
-                         f"× {t[1]} xG {_f(c.get('xg'))} em {c.get('chutes')} ({c.get('chutes_dentro_da_area')} de dentro da área).")
+            xg = lambda x: "" if x.get("xg") is None else f"xG {_f(x['xg'])} em "                                                          # noqa: E731
+            lines.append(f"**Chances:** {t[0]} {xg(a)}{a.get('chutes')} chutes ({a.get('chutes_dentro_da_area')} de dentro da área) "
+                         f"× {t[1]} {xg(c)}{c.get('chutes')} ({c.get('chutes_dentro_da_area')} de dentro da área).")
         if h.get("momentum_1t") is not None:
             def who(v):
                 return (t[0] if v > 0 else t[1]) if v else "equilíbrio"

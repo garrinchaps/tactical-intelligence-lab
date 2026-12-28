@@ -117,7 +117,7 @@ def render_events(ctx: MatchContext) -> None:
     with right:
         st.markdown(f"##### {team} × {opp}")
         stat_pill("xG", o_org["total_xg"], opp_o["total_xg"], f"{o_org['total_xg']:.2f}", f"{opp_o['total_xg']:.2f}",
-                  ctx.prov("xg", "xG", o_org["total_xg"], "soma do xG das finalizações (xG da fonte; Wyscout: modelo do laboratório)",
+                  ctx.prov("xg", "xG", o_org["total_xg"], "soma do xG das finalizações (xG da fonte; onde ela não publica, como no Wyscout, modelo do laboratório)",
                            team=team, sim_key="total_xg"))
         stat_pill("Finalizações", o_org["total_shots"], opp_o["total_shots"], f"{o_org['total_shots']}", f"{opp_o['total_shots']}",
                   ctx.prov("shots", "Finalizações", o_org["total_shots"], "contagem de eventos de finalização", raw=True,
@@ -271,7 +271,7 @@ def _fotmob_shots(ctx: MatchContext, home: str) -> None:
     official = _official_shots(ctx)
     shots = pd.DataFrame({"lado": ["h" if _same(team_core(t), team_core(hn)) else "a" for t in sh["team_name"]],
                           "x": sh["x"], "y": sh["y"],
-                          "xg": pd.to_numeric(sh["xg"], errors="coerce") if narr else pd.to_numeric(sh["xg"], errors="coerce").fillna(0),
+                          "xg": pd.to_numeric(sh["xg"], errors="coerce"),                  # rodada 34: sem medição, "xG não medido" no mapa, nunca 0,00
                           "minuto": sh["minute"], "jogador": sh["player_name"],
                           "resultado": sh["outcome"].map(OUT_PT).fillna(sh["outcome"]),
                           "situacao": sh["situation"].map(SIT_PT).fillna(sh["situation"]), "tipo": sh["shot_type"]})

@@ -33,6 +33,8 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 import pandas as pd
 
+from src.data_hub.comp_names import is_championship
+
 MAX_GOALS = 7
 MODEL_VERSION = "Poisson + Dixon-Coles · r28u"
 PENALTY_PREMISE = .5    # disputa de pênaltis 50% × 50%: PREMISSA (sem dado de cobradores e goleiros), não medida
@@ -232,7 +234,8 @@ def stage_info(competition: str, fixture: Optional[Dict[str, Any]] = None, leg: 
         if _has(stage, _STAGE_KO):
             return {"tipo": "unico", "metodo": src + " — mata-mata de jogo único (sem perna informada)",
                     "confianca": "média", "fase": stage}
-    mixed, cup = _has(c, MIXED_WORDS), _has(c, CUP_WORDS)
+    league = is_championship(competition)                    # rodada 34: "Championship" contém "champions"
+    mixed, cup = not league and _has(c, MIXED_WORDS), not league and _has(c, CUP_WORDS)
     if leg:
         gap = leg.get("dias_antes")
         close = gap is not None and (gap <= VOLTA_CLOSE_DAYS or (cup and not mixed and gap <= VOLTA_CUP_DAYS))

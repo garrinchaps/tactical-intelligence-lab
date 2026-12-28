@@ -13,15 +13,18 @@ mesma da página (mesmas funções do motor) — só muda QUANDO o cálculo roda
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 
-SNAP_PATH = Path("data/processed/scout_universe_v33.pkl")   # v33 (r27v): ajustes nominais do usuário (topo e Brasil)
+LOG = logging.getLogger(__name__)
+SNAP_PATH = Path("data/processed/scout_universe_v34.pkl")   # v34 (r34): pesos da nota fixos e versionados, porte do clube, motivo de quem fica sem nota
+V33 = Path("data/processed/scout_universe_v33.pkl")
 V32 = Path("data/processed/scout_universe_v32.pkl")
 V31 = Path("data/processed/scout_universe_v31.pkl")
 V30 = Path("data/processed/scout_universe_v30.pkl")
@@ -34,7 +37,7 @@ V24 = Path("data/processed/scout_universe_v24.pkl")
 V23 = Path("data/processed/scout_universe_v23.pkl")
 V22 = Path("data/processed/scout_universe_v22.pkl")
 META_PATH = Path("data/processed/scout_universe_v9.json")
-OLD_SNAPS = [V32, V31, V30, V29, V28, V27, V26, V25, V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
+OLD_SNAPS = [V33, V32, V31, V30, V29, V28, V27, V26, V25, V24, V23, V22, Path("data/processed/scout_universe_v21.pkl"), Path("data/processed/scout_universe_v20.pkl"), Path("data/processed/scout_universe_v19.pkl"), Path("data/processed/scout_universe_v18.pkl"), Path("data/processed/scout_universe_v17.pkl"), Path("data/processed/scout_universe_v16.pkl"), Path("data/processed/scout_universe_v15.pkl"), Path("data/processed/scout_universe_v14.pkl"), Path("data/processed/scout_universe_v13.pkl"), Path("data/processed/scout_universe_v12.pkl"), Path("data/processed/scout_universe_v11.pkl"), Path("data/processed/scout_universe_v10.pkl"), Path("data/processed/scout_universe_v9.pkl"), Path("data/processed/scout_universe_v8.pkl"), Path("data/processed/scout_universe_v7.pkl"), Path("data/processed/scout_universe_v6.pkl"), Path("data/processed/scout_universe_v5.pkl"), Path("data/processed/scout_universe_v4.pkl"), Path("data/processed/scout_universe_v3.pkl"), Path("data/processed/scout_universe_v2.pkl"),
              Path("data/processed/scout_universe.pkl")]
 
 
@@ -62,6 +65,7 @@ def build_universe(db) -> Dict[str, Any]:
     valuations = D.table("tm_valores", ["transfermarkt_id", "data", "valor_mercado_eur"])
     universe = E.build_market_universe(players, history, valuations)
     if not clubs.empty:
+        clubs = with_played_names(clubs, universe)
         universe = attach_club_metadata(universe, clubs)
     universe = E.fill_homonyms_from_club(db, universe)   # rodada 20: homônimos pelos jogos do próprio clube
     # rodada 10: a qualidade usa o nível do clube (valor do elenco), então vem DEPOIS de juntar os clubes
@@ -71,38 +75,34 @@ def build_universe(db) -> Dict[str, Any]:
     universe = E.fix_club_leagues(E.canonical_clubs(universe))   # r27k: liga nacional, nunca copa: um nome por clube ("Cruzeiro" × "Cruzeiro EC")
     caps = E.youth_caps(db)
     universe = E.merge_youth(universe, caps)  # rodada 20: seleções de base → potencial e característica
+    failed: List[str] = []
     try:                                       # rodada 27e: convocações para a seleção PRINCIPAL → potencial
         universe = E.merge_senior(universe, E.senior_caps(db))
-    except Exception:
-        pass
+    except Exception as exc:                             # noqa: BLE001 — segue sem a etapa, mas a falha fica registrada
+        failed.append(f"merge_senior: {type(exc).__name__}")
     try:                                       # rodada 22: quem só tem jogos de base entra com qualidade ESTIMADA
         extra = E.youth_only_players(universe, caps)
         if not extra.empty:
             universe = pd.concat([universe, extra], ignore_index=True, sort=False)
-    except Exception:
-        pass
+    except Exception as exc:                             # noqa: BLE001 — segue sem a etapa, mas a falha fica registrada
+        failed.append(f"youth_only_players: {type(exc).__name__}")
     try:                                                 # rodada 20: o mercado é masculino (jogadoras de mesmo clube fora)
         from src.data_hub.gender import drop_women_players
 
         universe = drop_women_players(universe, db)
-    except Exception:
-        pass
+    except Exception as exc:                             # noqa: BLE001 — segue sem a etapa, mas a falha fica registrada
+        failed.append(f"drop_women_players: {type(exc).__name__}")
     from src.scout.overall import finalize_overall
     from src.scout.traits import add_traits
 
-    try:                                                 # identidade de atleta: aliases locais + duplicatas verificadas entre clubes
-        universe = E.merge_club_aliases(universe)
-        universe = E.merge_identity_gaps(E.merge_verified_player_duplicates(E.merge_cross_source_duplicates(universe)))
-    except Exception:
-        pass
-    try:                                                 # rodada 27q: ficha conferida contra os jogos (homônimos)
-        universe = E.drop_stale_cadastro(E.identity_sanity(universe, clubs))
-    except Exception:
-        pass
+    universe, joined = join_identities(universe, clubs)
+    joined["falhas"] = failed + joined["falhas"]
     universe = add_traits(finalize_overall(universe))   # rodada 20: overall 0–100 calibrado com craques de referência
+    universe = E.own_contract(universe, E.active_loans(db))   # rodada 34: a data do contrato é do clube do cadastro
+    universe = E.with_club_size(universe)               # porte do clube para as regras de patamar (depois da nota: não a altera)
     universe = with_attributes(universe)                # rodada 23: atributos 1–20 estilo FM (medidos)
     stamp = pd.to_datetime(players.get("ingestao_utc"), errors="coerce").max() if "ingestao_utc" in players else None
-    out = {"universe": universe, "clubs": clubs, "status": "carregado", "identidade": IDENTITY_VERSION,
+    out = {"universe": universe, "clubs": clubs, "status": "carregado", "identidade": IDENTITY_VERSION, "montagem": joined,
            "atualizacao": str(stamp) if stamp is not None and pd.notna(stamp) else "sem carimbo"}
     try:                                                 # r28i: cobertura por competição (denominador da base)
         from src.scout import completeness as C
@@ -111,6 +111,29 @@ def build_universe(db) -> Dict[str, Any]:
     except Exception:
         pass
     return out
+
+
+def join_identities(universe: pd.DataFrame, clubs: Optional[pd.DataFrame]) -> tuple:
+    """As etapas que juntam (apelidos, duas fontes, mesmo id, lacunas do cadastro) e separam (ficha × jogos, cadastro velho) atletas. Rodada 34: cada uma
+    isolada; a que falha não desfaz as outras e fica no relatório `{falhas, etapas: {nome: [antes, depois]}, separados, ligados}`."""
+    from src.scout import engine as E
+
+    report: Dict[str, Any] = {"falhas": [], "etapas": {}, "separados": 0, "ligados": 0}
+    for name in ("merge_club_aliases", "merge_cross_source_duplicates", "merge_verified_player_duplicates", "merge_identity_gaps", "identity_sanity",
+                 "drop_stale_cadastro"):
+        if name == "identity_sanity" and {"transfermarkt_id", "minutos_12m"} <= set(universe.columns):
+            linked = universe["transfermarkt_id"].map(E._safe_str).ne("") & (pd.to_numeric(universe["minutos_12m"], errors="coerce") > 0)
+            report["ligados"] = int(linked.sum())
+        try:
+            out = getattr(E, name)(*((universe, clubs) if name == "identity_sanity" else (universe,)))
+        except Exception as exc:                          # noqa: BLE001
+            report["falhas"].append(f"{name}: {type(exc).__name__}")
+            LOG.warning("montagem do Scout: %s falhou (%s)", name, type(exc).__name__)
+            continue
+        report["etapas"][name] = [len(universe), len(out)]
+        universe = out
+    report["separados"] = max(0, -int(np.subtract(*report["etapas"].get("identity_sanity", [0, 0]))))
+    return universe, report
 
 
 def _evaluations():
@@ -173,6 +196,9 @@ def validate_candidate(data: Dict[str, Any], prev: Optional[Dict[str, Any]] = No
     if len(u) >= 1000 and ("qualidade" not in u.columns
                            or pd.to_numeric(u["qualidade"], errors="coerce").notna().mean() < .05):
         return "menos de 5% dos jogadores com nota"
+    split, linked = (int((data.get("montagem") or {}).get(k) or 0) for k in ("separados", "ligados"))
+    if pn and split > max(50, .01 * linked):              # rodada 34: 5 de 20 mil com a regra certa; 678 com uma transferência lida como homônimo
+        return f"a conferência da ficha leu {split} de {linked} atletas como outra pessoa: sinal de regra de identidade quebrada"
     return None
 
 
@@ -207,6 +233,8 @@ def save(data: Dict[str, Any]) -> Dict[str, Any]:
                 "parcial": bool(data.get("parcial", False))}
     if isinstance(data.get("cobertura"), list):
         meta_doc["cobertura"] = data["cobertura"]
+    if isinstance(data.get("montagem"), dict):
+        meta_doc["montagem"] = data["montagem"]
     _write_meta(meta_doc)
     return meta_doc
 
@@ -254,7 +282,33 @@ def newest_old() -> Optional[Path]:
 IDENTITY_VERSION = "r27r"          # muda quando as regras de "mesmo atleta" mudam
 
 
+def _today_cores(u: pd.DataFrame) -> pd.DataFrame:
+    """Rodada 34: o nome normalizado guardado na fotografia, com a regra de HOJE para quem tem "ı", "ł", "ø"… (antes viravam espaço)."""
+    from src.data_lake.ids import letters, player_core
+
+    if "_core" in u and "nome" in u:
+        names = u["nome"].fillna("").astype(str)
+        changed = names.map(letters).ne(names)
+        u.loc[changed, "_core"] = names[changed].map(player_core)
+    return u
+
+
 def load() -> Optional[Dict[str, Any]]:
+    """A fotografia do Scout, nova ou anterior, sempre com o porte do clube (as regras de patamar dependem dele)."""
+    return with_size(_load())
+
+
+def with_size(data: Any) -> Any:
+    """Fotografia lida do disco → a mesma, com `clube_valor_soma_eur` no universo."""
+    u = data.get("universe") if isinstance(data, dict) else None
+    if isinstance(u, pd.DataFrame) and "clube_valor_soma_eur" not in u:
+        from src.scout.engine import with_club_size
+
+        data["universe"] = with_club_size(u)
+    return data
+
+
+def _load() -> Optional[Dict[str, Any]]:
     if not SNAP_PATH.exists():
         # A mudança do motor exige recalcular as notas da fotografia anterior. A migração é feita uma única vez,
         # salva em SNAP_PATH e evita que a interface continue servindo OVR antigo indefinidamente.
@@ -277,10 +331,10 @@ def load() -> Optional[Dict[str, Any]]:
             try:
                 u = data.get("universe")
                 if isinstance(u, pd.DataFrame):
-                    from src.scout.engine import canonical_clubs, merge_club_aliases, merge_verified_player_duplicates
+                    from src.scout.engine import canonical_clubs, merge_club_aliases, merge_verified_player_duplicates, own_contract
 
-                    u = merge_club_aliases(canonical_clubs(u))
-                    data["universe"] = merge_verified_player_duplicates(u)   # a junção entre fontes fica para a nova
+                    u = merge_club_aliases(canonical_clubs(_today_cores(u)))
+                    data["universe"] = own_contract(merge_verified_player_duplicates(u))   # a junção entre fontes fica para a nova
             except Exception:
                 pass
         return data
@@ -303,7 +357,7 @@ def load() -> Optional[Dict[str, Any]]:
         if isinstance(u, pd.DataFrame) and data.get("identidade") != IDENTITY_VERSION:
             from src.scout.engine import canonical_clubs, fix_club_leagues, merge_club_aliases, merge_verified_player_duplicates
 
-            u = merge_club_aliases(fix_club_leagues(canonical_clubs(u)))   # r27k: grafias e liga do clube ANTES
+            u = merge_club_aliases(fix_club_leagues(canonical_clubs(_today_cores(u))))   # r27k: grafias e liga do clube ANTES
             from src.scout.engine import merge_cross_source_duplicates
 
             from src.scout.engine import merge_identity_gaps
@@ -328,10 +382,14 @@ def load() -> Optional[Dict[str, Any]]:
         if isinstance(u, pd.DataFrame):
             from src.scout.evaluation import canonical_league
 
+            _today_cores(u)
             for col in ("clube_liga", "liga", "liga_clube"):
                 if col in u:
                     m = {x: canonical_league(x) for x in u[col].dropna().unique()}
                     u[col] = u[col].map(lambda x, m=m: m.get(x, x))
+            from src.scout.engine import own_contract
+
+            data["universe"] = own_contract(u)         # rodada 34: fotografia feita antes da regra (sem a lista de empréstimos)
     except Exception:
         pass
     return data
@@ -554,8 +612,8 @@ def quality_map() -> Dict[str, Dict[str, float]]:
             values = aliases if isinstance(aliases, (list, tuple, set)) else str(aliases).split("|")
             for alias in values:
                 a = player_core(str(alias))
-                if a and a.casefold() not in {"nan", "none"}:
-                    k = f"{a}|{cmap.get(str(clubs.loc[i]), team_core(str(clubs.loc[i])))}"
+                k = f"{a}|{cmap.get(str(clubs.loc[i]), team_core(str(clubs.loc[i])))}"
+                if a and a.casefold() not in {"nan", "none"} and k not in out["a"]:                      # quem se chama assim vem antes
                     out["q"][k], out["p"][k] = qv.loc[i], pv.loc[i]
     # rodada 27: nome ÚNICO no universo (sem homônimo) também vale sem o clube — o Rankings mostra o clube da
     # competição (Salah no Liverpool) e o Scout o clube atual; antes a qualidade ficava vazia
@@ -862,6 +920,24 @@ def main() -> None:
         print(u["origem"].value_counts().to_string())
 
 
+def with_played_names(clubs: pd.DataFrame, universe: pd.DataFrame) -> pd.DataFrame:
+    """A tabela de clubes com o nome que os jogos dão a cada um (`nome_jogos`), só quando o oficial não é reconhecido. Vem do cadastro dos atletas, que
+    `engine.played_club_names` já renomeou."""
+    from src.data_lake.ids import team_core
+    from src.scout.engine import _boolean_mask, _club_like, _safe_str
+
+    if clubs is None or clubs.empty or not {"clube", "clube_id"} <= set(universe.columns) or not {"transfermarkt_id", "nome"} <= set(clubs.columns):
+        return clubs
+    moved = _boolean_mask(universe["clube_observado"]) if "clube_observado" in universe else pd.Series(False, index=universe.index)
+    name = universe["clube_tm"].where(moved, universe["clube"]) if "clube_tm" in universe else universe["clube"]
+    seen = pd.DataFrame({"id": universe["clube_id"].map(_safe_str), "nome": name.map(_safe_str)})
+    seen = seen[seen["id"].ne("") & seen["nome"].ne("")].groupby("id")["nome"].agg(lambda v: v.value_counts().sort_index(kind="stable").idxmax())
+    out = clubs.copy()
+    learned = out["transfermarkt_id"].map(_safe_str).map(seen)
+    out["nome_jogos"] = [b if isinstance(b, str) and not _club_like(team_core(_safe_str(a)), team_core(b)) else None for a, b in zip(out["nome"], learned)]
+    return out
+
+
 def attach_club_metadata(universe: pd.DataFrame, clubs: pd.DataFrame) -> pd.DataFrame:
     """Valor do elenco, liga e país do clube de cada jogador. Rodada 27x (crítica do ChatGPT, PR #26): o casamento
     era pelo NÚCLEO do nome com `drop_duplicates` ("Barcelona" e "Barcelona SC" viravam o mesmo clube) e o nome passava
@@ -880,6 +956,18 @@ def attach_club_metadata(universe: pd.DataFrame, clubs: pd.DataFrame) -> pd.Data
         by_id = rows.drop_duplicates("transfermarkt_id").set_index(rows.drop_duplicates("transfermarkt_id")[
             "transfermarkt_id"].astype(str))
         ids = u["clube_id"].astype(str)
+        if {"clube_tm", "clube_observado"} <= set(u.columns):        # rodada 34: o código é do clube do CADASTRO; quem já joga noutro usa o nome
+            from src.scout.engine import _boolean_mask, _club_like
+
+            old = u["clube_tm"].map(lambda x: team_core(x) if isinstance(x, str) and x.strip() else "")
+            pairs = pd.Series(list(zip(clube.map(team_core), old)), index=u.index)
+            same = pairs.map({p: not p[1] or _club_like(*p) for p in set(pairs)})
+            ids = ids.where(~_boolean_mask(u["clube_observado"]) | same.astype(bool), "")
+            # quem chegou a um clube de nome oficial diferente ("Lazio"): o código vem dos inscritos, que já trazem o nome dos jogos (`played_club_names`)
+            reg = pd.DataFrame({"core": old.where(_boolean_mask(u["clube_observado"]) & old.ne(""), clube.map(team_core)), "id": u["clube_id"].astype(str)})
+            reg = reg[reg["core"].ne("") & reg["id"].isin(by_id.index)].drop_duplicates()
+            reg = reg[~reg["core"].duplicated(keep=False)].set_index("core")["id"]
+            ids = ids.where(ids.isin(by_id.index), clube.map(team_core).map(reg).fillna(""))
     else:
         by_id, ids = None, None
     if "nome" in rows:

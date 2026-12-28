@@ -120,8 +120,10 @@ def possession_variants(lineup: List[Tuple[str, str]], dims: Dict[str, Dict[str,
         score = 50 + .45 * gap + .25 * (val(t(stay, "defesa")) - 50) + .2 * (val(t(go, "amplitude")) - 50)
         line2 = mids[:2] if len(mids) >= 2 else mids + ams[:1]
         wr, wev = wingers_text()
+        both = t(stay, "ofensivo") is not None and t(go, "ofensivo") is not None        # rodada 34: sem o número dos dois, não dá para dizer quem fica
         roles = [f"{stay} (lateral {s1}) fica atrás e forma a linha de 3 com {', '.join(cbs)}",
-                 f"{go} (lateral {s2}) sobe e dá a largura do lado {s2}"]
+                 f"{go} (lateral {s2}) sobe e dá a largura do lado {s2}"] if both else \
+            [f"um dos laterais ({f1} ou {f2}) fica atrás e forma a linha de 3 com {', '.join(cbs)}", "o outro sobe e dá a largura do lado dele"]
         if line2:
             roles.append(f"{' e '.join(line2)} formam a linha de 2 na frente da defesa, sempre como linha de passe")
         roles += wr
@@ -131,8 +133,9 @@ def possession_variants(lineup: List[Tuple[str, str]], dims: Dict[str, Dict[str,
                     "evidencia": [f"{stay}: ofensivo {_ev(t(stay, 'ofensivo'))} · defesa {_ev(t(stay, 'defesa'))}",
                                   f"{go}: ofensivo {_ev(t(go, 'ofensivo'))} · largura {_ev(t(go, 'amplitude'))}"] + wev,
                     "forca": _strength(score, known),
-                    "por_que": f"os dois laterais têm perfis diferentes (diferença ofensiva de {gap:.0f} pontos): o mais "
-                               f"defensivo segura a sobra e o outro vira ala"})
+                    "por_que": f"os dois laterais têm perfis {'diferentes' if gap >= 8 else 'parecidos'} (diferença ofensiva de {gap:.0f} pontos): o mais "
+                               f"defensivo segura a sobra e o outro vira ala" if both else
+                               "desenho possível com dois laterais; sem os números dos dois na temporada, não dá para dizer qual fica e qual sobe"})
 
     # ---------------------------------------------------------------- B. volante baixa entre os zagueiros (3-1-5-1)
     if len(cbs) == 2 and dms + cms:

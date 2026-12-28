@@ -47,6 +47,16 @@ def _date(v: Any) -> str:
     return "n/d" if pd.isna(d) else d.strftime("%d/%m/%Y")
 
 
+def key_line(row: Dict[str, Any]) -> str:
+    """Valor, contrato, minutos e nota média; o que não se sabe aparece como lacuna, nunca como zero."""
+    import html
+
+    rating = _num(row.get("rating_12m"))
+    mins, note = _num(row.get("minutos_12m")), html.escape(_txt(row.get("contrato_obs")) or "")
+    return (f'Valor {_money(row.get("valor_mercado_eur"))} · contrato até {_date(row.get("fim_contrato"))}{f" ({note})" if note else ""} · minutos no ano '
+            f'{"sem dado" if mins is None else int(mins)} · nota média {f"{rating:.2f}".replace(".", ",") if rating else "—"}')
+
+
 def header(row: Dict[str, Any]) -> None:
     from src.scout import attributes as AT
     from src.scout import snapshot as S
@@ -78,9 +88,7 @@ def header(row: Dict[str, Any]) -> None:
     with c1:
         fm.panel("Informação-chave", fm.CYAN)
         st.markdown(f'<div class="fm-stars"><div class="lb">{" · ".join(b for b in bits if b)}</div>'
-                    f'<div class="tx">Valor {_money(row.get("valor_mercado_eur"))} · contrato até '
-                    f'{_date(row.get("fim_contrato"))} · minutos no ano {int(_num(row.get("minutos_12m")) or 0)}'
-                    f' · nota média {row.get("rating_12m") if _num(row.get("rating_12m")) else "—"}</div></div>',
+                    f'<div class="tx">{key_line(row)}</div></div>',
                     unsafe_allow_html=True)
     with c2:
         fm.stars_line("Capacidade atual", AT.stars(ovr, ref), AT.level_label(ovr, ref, liga or "liga"),
@@ -88,6 +96,28 @@ def header(row: Dict[str, Any]) -> None:
     with c3:
         fm.stars_line("Capacidade potencial", AT.stars(pot, ref),
                       str(row.get("potencial_porque") or "")[:90], int(pot) if _num(pot) is not None else None)
+
+
+def note_panel(row: Dict[str, Any]) -> None:
+    """A nota por dentro: o que foi medido em campo e o que é mercado, separados; o peso de cada parte para este atleta e os avisos."""
+    from src.scout import note_method as M
+
+    e = M.explain(row)
+    if e["nota"] is None:
+        st.info(f"Sem nota: {e['sem_nota']}.")
+        return
+    fm.panel("A nota por dentro", fm.CYAN, "a nota geral mistura campo e mercado; aqui os dois aparecem separados")
+    dash = lambda v: "sem dado" if v is None else f"{v:.0f}"          # noqa: E731
+    a, b, c = st.columns(3)
+    a.metric("Nota geral", dash(e["nota"]))
+    b.metric("Qualidade esportiva medida", dash(e["qualidade_esportiva"]),
+             help="Só os números por 90 e percentuais da função, puxados para 50 quando há poucos minutos. Sem valor de mercado e sem nível da liga.")
+    c.metric("Índice de mercado", dash(e["indice_mercado"]), help="Colocação do valor de mercado dele (ajustado pela idade) entre os jogadores da mesma posição.")
+    if any(p["peso"] is not None for p in e["partes"]):
+        st.caption("Peso de cada parte nesta nota: " + " · ".join(f"{p['parte']} {p['peso']:.0f}%" if p["peso"] else f"{p['parte']} fora (sem dado)" for p in e["partes"])
+                   + f". Metodologia {e['versao']}.")
+    for w in e["avisos"]:
+        st.caption(f"⚠️ {w}")
 
 
 def overall_breakdown(row: Dict[str, Any]) -> None:
@@ -143,8 +173,11 @@ def overview(row: Dict[str, Any], key: str, form: Optional[pd.DataFrame] = None)
     from src.scout import attributes as AT
 
     header(row)
+    note_panel(row)
     overall_breakdown(row)
     roles_panel(row)
+    scout_report_panel(row)
+    reverse_panel(row)
     fam = str(row.get("_fam") or "")
     a, b = st.columns([1.6, 1])
     with a:
@@ -212,3 +245,68 @@ def squad_compare(row: Dict[str, Any], roster: pd.DataFrame, key: str) -> None:
     fm.panel(f"Comparação do elenco · {row.get('papel_alvo_label') or role}", fm.CYAN, "estrelas contra o titular típico do elenco")
     st.markdown(f'<table class="fm-facts"><thead><tr><th>#</th><th>Jogador</th><th>Capacidade</th><th>Potencial</th></tr></thead>'
                 f'<tbody>{rows}</tbody></table>', unsafe_allow_html=True)
+
+
+def reverse_panel(row: Dict[str, Any]) -> None:
+    """Rodada 31 — scout reverso: em quais clubes do mercado ele seria reforço (abre só quando pedido)."""
+    if not row.get("nome"):
+        return
+    with st.expander("🧭 Onde ele seria reforço — clubes em que melhora a posição", expanded=False):
+        if not st.toggle("Calcular agora", key=f"rv_{row.get('pid') or row.get('nome')}"):
+            st.caption("Compara a qualidade dele com o melhor da posição em cada clube do mercado, o patamar do "
+                       "elenco, a rivalidade e o fluxo real do mercado.")
+            return
+        try:
+            from src.recruitment import reverse as RV
+            from src.scout import snapshot as S
+
+            st.markdown(RV.to_text(RV.fits(S.cached_universe(), str(row.get("nome")), pid=row.get("pid"))))
+        except Exception as exc:                         # noqa: BLE001 — painel opcional
+            st.caption(f"Não deu para calcular agora ({type(exc).__name__}).")
+
+
+def scout_report_panel(row: Dict[str, Any]) -> None:
+    """Rodada 30 — relatório do olheiro: liga, nacionalidade+idade, mundo e a própria evolução; rótulo só com prova."""
+    try:
+        from src.scout import player_report as PR
+        from src.scout import snapshot as S
+
+        u = S.cached_universe()
+        if u is None or u.empty:
+            return
+        rep = PR.report(row, u)
+    except Exception:                                    # noqa: BLE001 — painel opcional
+        return
+    if not rep.get("ok"):
+        return
+    with st.expander("🔎 Relatório do olheiro — comparado com a liga, o país/idade e o mundo", expanded=False):
+        top = [f"**Nível hoje:** {rep['qualidade']:.0f}" if rep.get("qualidade") is not None else "**Nível hoje:** sem nota"]
+        if rep.get("projecao"):
+            top.append(f"**Projeção:** {rep['projecao']}")
+        ev = rep.get("evolucao") or {}
+        top.append(f"**Evolução:** {ev.get('texto')}")
+        st.markdown(" · ".join(top))
+        if rep["rotulos"]:
+            st.markdown("**O que os números provam**")
+            for c in rep["rotulos"][:8]:
+                st.markdown(f"- {c['texto']}")
+        else:
+            st.caption("Nenhuma característica chega aos cortes declarados (P90 na liga/país, P75 no mundo) — "
+                       "nenhum rótulo é dado sem prova.")
+        c1, c2 = st.columns(2)
+        with c1:
+            fm.icon_list([("▲", f"{f['rotulo']} — P{f['pct']:.0f} no mundo") for f in rep["fortes"][:5]], "pro",
+                         "Pontos fortes (≥ P80)")
+        with c2:
+            fm.icon_list([("▼", f"{f['rotulo']} — P{f['pct']:.0f} no mundo") for f in rep["fracos"][:5]], "con",
+                         "Pontos fracos (≤ P25)")
+        if rep["funcoes"]:
+            st.markdown("**Identidade (funções em que mais rende):** " + " · ".join(
+                f"{f['nome']} ({f['encaixe']:.0f})" + ("" if f["natural"] else " — fora da posição de origem")
+                for f in rep["funcoes"] if f.get("encaixe") is not None))
+        u = rep["universos"]
+        st.caption(f"Comparáveis: mundo {u['mundo']['n']} · liga ({u['liga']['nome'] or '—'}) {u['liga']['n']} · "
+                   f"{u['nacional']['nome'] or 'nacionalidade —'} da mesma idade {u['nacional']['n']}.")
+        for g in rep["lacunas"] + rep["riscos"]:
+            st.caption(f"⚠️ {g}")
+        st.caption(f"Não observável com dados abertos: {rep['nao_observavel']}.")

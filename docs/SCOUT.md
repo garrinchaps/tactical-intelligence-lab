@@ -40,7 +40,7 @@ A nota oficial do Scout (`qualidade`, mostrada como **Overall 0–100**) é feit
    - **reputação de mercado** — percentil do valor de mercado na função (o maior entre o valor atual e 80% do pico de
      3 anos), com peso de 30% (45% para jovem ≤ 23 no topo do mercado), proporcional aos minutos do ano.
 2. `overall.finalize_overall` — reescala para a régua 0–100 tipo FC combinando reputação ajustada pela idade (R),
-   desempenho (P), nota média da FotMob ajustada pela liga (T) e nível da liga (L), com pesos calibrados, ajustes por
+   desempenho (P), nota média da FotMob ajustada pela liga (T) e nível da liga (L), com pesos FIXOS (60/10/20/10, `docs/METODOLOGIA_DA_NOTA.md`), ajustes por
    liga/Brasil/idade/fase/seleção, teto pelos minutos e **âncora nas notas de referência** do usuário
    (`REFERENCE_TARGETS`, "Nome|Clube") para os jogadores listados. `python -m src.tools.por_que_nota "Nome"` mostra
    cada pedaço.
@@ -54,7 +54,7 @@ Desde a rodada 28v o universo do Scout tem também a coluna **`qualidade_desempe
 puxados para 50 pelos minutos e pela cobertura — **sem** valor de mercado, pico de valor, reputação, nível do clube ou
 da liga. Lacuna (vazio) com 0 minuto no último ano ou menos de 90 minutos. Limitação honesta: ela **não ajusta pelo
 nível da competição** (o único nível disponível hoje é medido pelo valor dos elencos, isto é, mercado); números de
-quem domina uma liga fraca aparecem altos. Ela ainda não aparece nas telas — é base para o experimento abaixo.
+quem domina uma liga fraca aparecem altos. Aparece no painel "A nota por dentro" (página do jogador e dossiê).
 
 Experimento reproduzível (TIL-SCOUT-086): `python scripts/scout_performance_only.py --saida relatorio.md --json r.json`
 compara as duas ordens por posição (Top 5/Top 20 que continuam, correlação de Spearman com o valor de mercado, quem

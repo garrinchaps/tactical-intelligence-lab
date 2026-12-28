@@ -5,6 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
+from src.data_hub.comp_names import is_championship
 from src.data_hub.registry import BADGES
 from src.ui import nav
 from src.ui.components import styled_dataframe, comparison_table, empty_state, result_card_html
@@ -29,7 +30,7 @@ def comp_format(name: str) -> str:
     n = str(name or "")
     if _KNOCKOUT.search(n):
         return "mata"
-    if _MIXED.search(n):
+    if _MIXED.search(n) and not is_championship(n):
         return "misto"
     return "liga"
 

@@ -244,13 +244,29 @@ def send(out_dir: Path = OUT_DIR, repo: Optional[str] = None, progress=print) ->
     progress(f"Enviado para {r.repo}/{PREFIX} — versão {man['versao']}.")
 
 
+def at_version(r, version: str) -> dict:
+    """Manifesto do pacote dessa versão, com `r` preso no envio em que ele foi publicado. Versão que não está no histórico é erro: medir
+    noutra base sem avisar seria comparar amostras diferentes."""
+    for rev in ["main", *r.revisions()]:
+        r.rev = rev
+        try:
+            man = json.loads(r.read_text(f"{PREFIX}/{MANIFEST}"))
+        except Exception:                                # noqa: BLE001 — envio anterior ao manifesto
+            continue
+        if man.get("versao") == version:
+            return man
+    r.rev = "main"
+    raise SystemExit(f"A versão {version} da base não está no histórico do repositório.")
+
+
 def fetch(repo: Optional[str] = None, dest_dir: Path = OUT_DIR, with_artifacts: bool = False,
-          progress=print) -> dict:
-    """Baixa o pacote publicado (usado pelo GitHub Actions na atualização diária)."""
+          progress=print, version: Optional[str] = None) -> dict:
+    """Baixa o pacote publicado (usado pelo GitHub Actions na atualização diária). `version`: um pacote antigo, só para medir de novo na
+    mesma amostra."""
     from src.tools.hf_http import HFRepo, sha256_file
 
     r = HFRepo(repo or repo_name())
-    man = json.loads(r.read_text(f"{PREFIX}/{MANIFEST}"))
+    man = at_version(r, version) if version else json.loads(r.read_text(f"{PREFIX}/{MANIFEST}"))
     dest_dir.mkdir(parents=True, exist_ok=True)
     # rodada 28f: o robô diário trabalha sobre a base CHEIA quando ela existe (o site tem só a do teto)
     base = WORK_GZ if WORK_GZ in man["arquivos"] else DB_GZ

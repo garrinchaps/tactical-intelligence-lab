@@ -17,6 +17,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from src.data_lake.ids import letters
+
 ON_TARGET = {"Goal", "Saved", "Saved To Post", "Saved to Post"}
 BODY_PT = {"Head": "cabeça", "Left Foot": "pé esquerdo", "Right Foot": "pé direito", "Other": "outro"}
 
@@ -132,7 +134,7 @@ def _same_player(name: str, candidates) -> str:
     import unicodedata
 
     def toks(x):
-        t = unicodedata.normalize("NFKD", str(x)).encode("ascii", "ignore").decode().lower()
+        t = unicodedata.normalize("NFKD", letters(x)).encode("ascii", "ignore").decode().lower()
         return set(t.replace("-", " ").split())
     if name in set(map(str, candidates)):
         return name

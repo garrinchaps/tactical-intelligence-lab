@@ -76,6 +76,8 @@ Ferramentas e workflows citados (nomes conferidos no repositório):
 
 ## 5. Rollback
 
+- **Fotografia do Scout:** quando a versão dela muda (`SNAP_PATH`), a `main` e o site mudam juntos. O robô diário só envia a versão da `main`; site com código
+  antigo fica sem Scout. Ao voltar o código do site, volte também o pacote de dados. Caso atual: v33 → v34.
 - **Código**: rode `site-branch.yml` com o SHA completo da última versão boa (o anterior aparece no `SITE_VERSION` dos
   commits antigos da branch `site` e no resumo dos runs anteriores). É um commit novo por cima — nada é forçado.
 - **Base (pacote de dados)**: não há rollback automático. Caminhos: (a) no Hugging Face, o dataset tem histórico de

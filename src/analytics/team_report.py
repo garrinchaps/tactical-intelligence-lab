@@ -22,6 +22,8 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 import pandas as pd
 
+from src.data_hub.comp_names import is_championship
+
 # (coluna f_/c_, maior é melhor?, ícone, nome, como dizer quando é FORTE, como dizer quando é FRACO)
 METRICS = [
     ("f_xg", True, "🎯", "Criação de chances", "cria muito perigo (xG alto)", "cria pouco perigo (xG baixo)"),
@@ -173,7 +175,7 @@ def team_games_with_players(db, names: Sequence[str], limit: int = 160) -> pd.Da
     other = [team_core(a) if team_core(h) in own else team_core(h) for h, a in zip(m["home_team_name"], m["away_team_name"])]
     day = pd.to_datetime(m["match_date"], errors="coerce").dt.normalize()
     m["_key"] = [f"{o}|{d.toordinal() // 2 if pd.notna(d) else i}" for i, (o, d) in enumerate(zip(other, day))]
-    m = m.sort_values("n_pl", ascending=False).drop_duplicates("_key").sort_values("match_date", ascending=False)
+    m = m.sort_values("n_pl", ascending=False, kind="stable").drop_duplicates("_key").sort_values("match_date", ascending=False)
     return m.head(int(limit))
 
 
@@ -227,14 +229,14 @@ def key_players(db, names: Sequence[str], n: int = 30, scope: str = "auto") -> D
     d["min"] = pd.to_numeric(d["minutes"], errors="coerce").fillna(0)
     d = d[d["min"] > 0]
     d["_core"] = d["player_name"].map(player_core)
-    d = d.sort_values("min", ascending=False).drop_duplicates(["match_id", "_core"])
+    d = d.sort_values("min", ascending=False, kind="stable").drop_duplicates(["match_id", "_core"])
     shown = d.groupby("_core")["player_name"].agg(lambda v: max(v.value_counts().index[:2], key=len))
     g = d.groupby("_core")
     agg = pd.DataFrame({"jogos": g["match_id"].nunique(), "gols": g["gols"].sum(), "assist": g["assist"].sum(),
                         "nota": g["nota"].mean(), "min": g["min"].sum(), "pc": g["pc"].sum(), "pt": g["pt"].sum()})
     agg.index = agg.index.map(shown)
     agg["passe_pct"] = (100 * agg["pc"] / agg["pt"].where(agg["pt"] >= 60))
-    best = d.dropna(subset=["nota"]).sort_values("nota", ascending=False).drop_duplicates("match_id")
+    best = d.dropna(subset=["nota"]).sort_values("nota", ascending=False, kind="stable").drop_duplicates("match_id")
     motm = best["_core"].map(shown).value_counts()
     n_games = int(d["match_id"].nunique())
 
@@ -309,7 +311,7 @@ def results_and_fixtures(db, names: Sequence[str], n: int = 4) -> Dict[str, Any]
     """Últimos resultados e próximos jogos do time (catálogo + calendário ESPN/FotMob)."""
     cat = db.catalog_memo(db.stable_version())
     mine = cat[(cat["home_team_name"].isin(names) | cat["away_team_name"].isin(names)) & cat["home_score"].notna()]
-    mine = unify_names(mine.sort_values("match_date", ascending=False).head(n * 3)).sort_values("match_date", ascending=False).head(n)
+    mine = unify_names(mine.sort_values("match_date", ascending=False, kind="stable").head(n * 3)).sort_values("match_date", ascending=False, kind="stable").head(n)
     res = []
     for r in mine.itertuples():
         home = r.home_team_name in names or r.home_team_name in {mine.attrs.get("rep", {}).get(x, x) for x in names}
@@ -417,6 +419,7 @@ def main_competition(db, names: Sequence[str], days: int = 400) -> str:
         return ""
     cups = c["comp"].astype(str).str.lower().str.contains("copa|cup|pokal|coupe|coppa|taça|libertadores|champions|europa|"
                                                              "sudamericana|super|amistos|friendl")
+    cups &= ~c["comp"].map(is_championship)                        # rodada 34: "Championship" contém "champions"
     league = c[~cups]
     return str((league if not league.empty else c).iloc[0]["comp"])
 
@@ -444,7 +447,7 @@ def league_rosters(db, competition: str, days: int = 400) -> pd.DataFrame:
 
     want = {team_core(str(t)) for t in teams["t"].dropna()}
     ro = ro[ro["team"].fillna("").map(lambda t: team_core(str(t)) in want)]
-    return ro.sort_values("fetched_at").drop_duplicates("player_id", keep="last")
+    return ro.sort_values("fetched_at", kind="stable").drop_duplicates("player_id", keep="last")
 
 
 def squad_facts(roster: pd.DataFrame, universe: Optional[pd.DataFrame], liga: str = "",
