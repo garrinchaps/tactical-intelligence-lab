@@ -6,7 +6,7 @@ Branch `claude/r34-pesos-fixos`. Nada foi juntado à `main`, publicado ou altera
 
 | ID | Causa | Correção | Prova |
 |---|---|---|---|
-| OPS-001, OPS-018 | Um código de saída com vários sentidos; bloqueio e desativação viravam 3. | A sincronização grava o estado de cada fonte em JSON e o código é só o resumo: 0 dado, 3 sem novidades, 4 bloqueada, 5 desativada, 1 falha. Cada comando tem o seu dicionário de códigos; código não declarado é falha. Token ausente passou de 3 para 8. No PC, só 0 e 3 marcam a etapa como feita. | `tests/test_robo_estado_das_etapas.py` |
+| OPS-001, OPS-018 | Um código de saída com vários sentidos; bloqueio e desativação viravam 3. | A sincronização grava o estado de cada fonte em JSON e o código é só o resumo: 0 dado, 3 sem novidades, 4 bloqueada, 5 desativada, 9 com erros demais, 1 falha. Cada comando tem o seu dicionário de códigos; código não declarado é falha. Token ausente passou de 3 para 8. No PC, só 0 e 3 marcam a etapa como feita. | `tests/test_robo_estado_das_etapas.py` |
 | OPS-002 | "Nada mudou" bastava para `NO_NEW_DATA`, mesmo com etapa que falhou. | Estados `PARTIAL` (saída 7, vermelho) e `PUBLISHED_PARTIAL` (saída 0, com aviso no Actions). `NO_NEW_DATA` exige todas as etapas concluídas ou desativadas. | idem |
 | OPS-019 | Recuperação dos dias perdidos, etapas semanais, apelidos, Rankings e manifesto não entravam no estado. | Um registro por etapa (estado, código, tempo, erros, motivo, fontes); o terminal, o resumo do Actions e o JSON saem do mesmo registro. Falha ao baixar ou montar o pacote também termina com estado. | falha simulada em cada etapa × falhou, bloqueada, tempo esgotado |
 | QA-020 | Não havia matriz de estados. | Testes sem rede, segredo ou base privada. | idem |
@@ -43,3 +43,30 @@ falha com o dado antigo e passa com o novo. O app não tinha defeito aqui.
 | UX-014 | Não reproduzido. Precisa da tela com a base real. |
 | WEB-015 | Confirmado: o React é casca, não substituto. |
 | OPS-017 | Site medido com um usuário na base de 29/12: pico de 1.726 MB. Falta medir várias sessões com a base real. |
+
+## Segunda revisão (sobre `6e0912c`): APROVADO COM RESSALVAS
+
+**OPS-023 — confirmado e corrigido.** O caminho era mais comum do que o parecer descrevia. Com a rede fora do ar, `live_tick` quase nunca lança exceção: captura
+o erro de cada liga e devolve `errors: N`. `refresh_recent_results` descartava as duas coisas, a exceção e a contagem. Com o conector de verdade e só o
+pedido HTTP simulado, rede caída e HTTP 403 saíam como SEM NOVIDADES; tudo desligado também.
+
+- Cada fonte da recuperação devolve o próprio registro (estado, erros, 1º motivo sem segredo, contagens). O pior estado manda na etapa.
+- 401/403 são contados à parte: maioria de recusas = BLOQUEADO; maioria de outros erros sem dado = FALHOU.
+- A falha continua no estado final (`PUBLISHED_PARTIAL`), no JSON e no resumo quando as etapas seguintes dão certo.
+- No app, a barra só diz "conferidos às…" quando a fonte respondeu, e o botão "Atualizar resultados agora" avisa a conferência incompleta.
+- Um dia da FotMob com erro deixa de ser marcado como conferido (a fonte está desligada hoje).
+
+**QA-024 — comportamento definido.** Erros são comparados com os pedidos respondidos, não com partidas ou atletas gravados.
+
+| Situação | Estado | Código |
+|---|---|---:|
+| Até 5% dos pedidos com erro | o normal (com dados ou sem novidades), com o número de erros e o motivo no relatório | 0 ou 3 |
+| Mais de 5% | CONCLUÍDO COM ERROS → `PUBLISHED_PARTIAL`; no PC a etapa não é marcada como feita e roda de novo | 9 |
+| Nada veio e a maioria falhou | FALHOU | 1 |
+| Maioria dos erros é recusa de acesso, acima dos 5% | BLOQUEADO | 4 |
+| A fonte não informa quantos pedidos fez e houve erro | CONCLUÍDO COM ERROS | 9 |
+
+O limite de 5% é uma decisão de produto (`sync.ERROR_LIMIT`), não um valor medido.
+
+**Primeira execução real:** ainda não feita. A falha de montagem e de envio, o Scout recusado e a falha parcial estão cobertos com dados simulados; a
+correspondência entre o manifesto e a versão enviada só se confere na execução real.

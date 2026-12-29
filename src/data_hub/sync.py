@@ -71,6 +71,8 @@ LOCAL_COVERAGE = Path("data/processed/cobertura_local.md")
 # rodada 28t (TIL-019): estado de cada etapa, sem confundir "não veio nada" com "deu certo".
 COM_DADOS, SEM_NOVIDADES, DESATIVADO, BLOQUEADO, FALHOU = (
     "CONCLUÍDO COM DADOS", "SEM NOVIDADES", "DESATIVADO", "BLOQUEADO", "FALHOU")
+COM_ERROS = "CONCLUÍDO COM ERROS"
+ERROR_LIMIT = 0.05                                       # acima disso a etapa sai como COM_ERROS (decisão de produto, não medida)
 _COUNT_KEYS = ("added", "updated", "downloaded", "detalhes", "clubes", "jogadores", "resultados", "jogos",
                "fichas", "linhas", "preenchidas", "partidas", "resumos", "narracoes")
 
@@ -85,11 +87,35 @@ def step_state(result: Dict[str, Any]) -> str:
     if status == "ERRO":
         return FALHOU
     num = {k: float(v) for k, v in (result or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
-    if sum(v for k, v in num.items() if k in _COUNT_KEYS) > 0:
-        return COM_DADOS
-    # nada veio e os pedidos deram erro (rede fora do ar): não é "sem novidades". `sem_…` = a fonte respondeu sem dado
-    answered = sum(v for k, v in num.items() if k.startswith("sem_"))
-    return FALHOU if step_errors(result) > answered else SEM_NOVIDADES
+    got = sum(v for k, v in num.items() if k in _COUNT_KEYS) > 0
+    err = step_errors(result)
+    if not err:
+        return COM_DADOS if got else SEM_NOVIDADES
+    # Mesa, TIL-35-OPS-023/QA-024: erro nunca some. Quase tudo recusado = bloqueio; nada veio e a maioria falhou = falha;
+    # mais de 5% dos pedidos com erro = "com erros" (a execução não é dada como saudável); até 5% = o estado normal, com os erros no relatório
+    answered = answered_requests(num)
+    if num.get("recusados", 0) * 2 > err and err > ERROR_LIMIT * (err + answered):
+        return BLOQUEADO
+    if not got and err > answered:
+        return FALHOU
+    if err > ERROR_LIMIT * (err + answered):
+        return COM_ERROS
+    return COM_DADOS if got else SEM_NOVIDADES
+
+
+def answered_requests(num: Dict[str, float]) -> float:
+    """Pedidos que a fonte respondeu, na unidade em que os erros são contados (pedido, não partida ou atleta gravado). Quem não informa fica em 0:
+    qualquer erro dela passa do limite, porque não se sabe de quantos pedidos foi."""
+    if "respondidos" in num:
+        return num["respondidos"]
+    return sum(v for k, v in num.items() if k in ("resumos", "narracoes", "jogos", "clubes", "detalhes", "files") or k.startswith("sem_"))
+
+
+def worst_state(states) -> str:
+    """O estado de um conjunto de fontes: o pior manda, para uma falha não sumir atrás de outra fonte que respondeu."""
+    order = (FALHOU, BLOQUEADO, COM_ERROS, COM_DADOS, SEM_NOVIDADES, DESATIVADO)
+    seen = set(states)
+    return next((s for s in order if s in seen), SEM_NOVIDADES)
 
 
 def step_errors(result: Dict[str, Any]) -> int:
@@ -100,11 +126,13 @@ def step_errors(result: Dict[str, Any]) -> int:
 
 def exit_code(results: Dict[str, Dict[str, Any]]) -> int:
     """0 = algo veio · 3 = as fontes responderam sem nada novo · 4 = a fonte recusou e nada veio · 5 = tudo desativado ·
-    1 = alguma etapa falhou. O complemento `prefetch_*` só conta quando trouxe dado: não decide o estado da fonte pedida."""
+    9 = veio, mas com erros acima do limite · 1 = alguma etapa falhou. O complemento `prefetch_*` só conta quando trouxe dado: não decide o estado da fonte pedida."""
     got = {k: step_state(r) for k, r in (results or {}).items() if isinstance(r, dict)}
     states = [s for k, s in got.items() if not k.startswith("prefetch_") or s == COM_DADOS] or list(got.values())
     if FALHOU in states:
         return 1
+    if COM_ERROS in states:
+        return 9
     if COM_DADOS in states:
         return 0
     if BLOQUEADO in states:
@@ -467,15 +495,18 @@ def _finish(results: Dict[str, Dict[str, Any]]) -> int:
     return exit_code(results)
 
 
+def source_record(r: Dict[str, Any]) -> Dict[str, Any]:
+    """O registro de uma fonte no relatório (estado, erros, 1º motivo sem segredo, contagens)."""
+    return {"estado": step_state(r), "erros": step_errors(r), "motivo": redact(str(r.get("message") or r.get("motivo") or ""))[:300],
+            "contagens": {k: v for k, v in r.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}}
+
+
 def write_state(results: Dict[str, Dict[str, Any]]) -> None:
     """Estado de cada fonte em JSON (`TIL_SYNC_ESTADO` = caminho) para quem chamou: o código de saída é só o resumo."""
     path = os.environ.get("TIL_SYNC_ESTADO")
     if not path:
         return
-    doc = {src: {"estado": step_state(r), "erros": step_errors(r),
-                 "motivo": redact(str(r.get("message") or r.get("motivo") or ""))[:300],
-                 "contagens": {k: v for k, v in r.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}}
-           for src, r in (results or {}).items() if isinstance(r, dict)}
+    doc = {src: source_record(r) for src, r in (results or {}).items() if isinstance(r, dict)}
     try:
         Path(path).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     except OSError as exc:                               # o relatório nunca derruba a sincronização

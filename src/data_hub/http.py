@@ -36,6 +36,14 @@ class AccessDenied(SourceUnavailable):
         self.status_code = status_code
 
 
+def count_error(tot: Dict[str, Any], exc: Exception) -> None:
+    """Conta um pedido que falhou no resultado da etapa: quantos, quantos foram recusa de acesso (401/403) e o 1º motivo (sem segredo)."""
+    tot["errors"] = tot.get("errors", 0) + 1
+    if getattr(exc, "status_code", None) in (401, 403):
+        tot["recusados"] = tot.get("recusados", 0) + 1
+    tot.setdefault("motivo", net.redact(f"{type(exc).__name__}: {exc}")[:200])
+
+
 class ClientRefused(SourceUnavailable):
     """A fonte recusou o pedido em si (HTTP 4xx, ex.: 400): repetir não adianta."""
 

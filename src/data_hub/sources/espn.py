@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.data_hub.boxscore import ESPN_MAP, stat_row
 from src.data_hub.db import DataHubDB
-from src.data_hub.http import ClientRefused, PoliteHttpClient, SourceUnavailable
+from src.data_hub.http import ClientRefused, PoliteHttpClient, SourceUnavailable, count_error
 from src.data_hub.registry import DataLevel, to_internal_id
 
 BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
@@ -281,16 +281,17 @@ class EspnProvider:
         """
         say = progress or (lambda m: None)
         years = years or [date.today().year - 1, date.today().year]
-        tot = {"added": 0, "updated": 0, "errors": 0, "fixtures": 0, "ligas": 0}
+        tot = {"added": 0, "updated": 0, "errors": 0, "fixtures": 0, "ligas": 0, "respondidos": 0}
         for lg in leagues or list(LEAGUES):
             done, fut = [], []
             for y in years:
                 try:
                     evs = self.season_events(lg, y)
                 except Exception as exc:
-                    tot["errors"] += 1
+                    count_error(tot, exc)
                     say(f"  espn {lg} {y}: {exc}")
                     continue
+                tot["respondidos"] += 1
                 for ev in evs:
                     r = self.parse_scoreboard_event(ev, lg)
                     if r:
@@ -340,7 +341,7 @@ class EspnProvider:
                 self.ingest_event(int(mid))
                 tot["resumos"] += 1
             except Exception as exc:
-                tot["errors"] += 1
+                count_error(tot, exc)
                 say(f"  espn resumo {mid}: {exc}")
             if i % 50 == 0:
                 say(f"  resumos: {i}/{min(limit, len(todo))}")
@@ -396,14 +397,14 @@ class EspnProvider:
             try:
                 ids = self.team_ids(lg)
             except Exception as exc:
-                tot["errors"] += 1
+                count_error(tot, exc)
                 say(f"  espn elencos {lg}: {exc}")
                 continue
             for team, tid in ids.items():
                 try:
                     data = self._get(f"{BASE}/{lg}/teams/{tid}/roster", {}, max_age_s=20 * 3600)
-                except Exception:
-                    tot["errors"] += 1
+                except Exception as exc:
+                    count_error(tot, exc)
                     continue
                 rows = []
                 for a in data.get("athletes", []) or []:
@@ -482,7 +483,7 @@ class EspnProvider:
                     conn.execute("INSERT OR REPLACE INTO source_state_narr VALUES (?, ?)", (mid, date.today().isoformat()))
                     conn.commit()
             except Exception as exc:
-                tot["errors"] += 1
+                count_error(tot, exc)
                 say(f"  espn narração {mid}: {exc}")
             if i % 50 == 0:
                 say(f"  narrações: {i}/{min(limit, len(todo))}")
@@ -707,14 +708,14 @@ class EspnProvider:
                 tot["jogadores"] += r["jogadores"]
             except (AccessDenied, ClientRefused) as exc:
                 refused += 1
-                tot["errors"] += 1
+                count_error(tot, exc)
                 say(f"  espn core {mid}: recusado ({exc})")
                 if refused >= 5:
                     tot["recusado"] = True                 # rodada 28t: etapa BLOQUEADA, não "concluída"
                     say("  a ESPN recusou 5 pedidos seguidos — parando (nada foi marcado como 'sem dado').")
                     break
             except Exception as exc:
-                tot["errors"] += 1
+                count_error(tot, exc)
                 say(f"  espn core {mid}: {exc}")
             if i % 20 == 0:
                 say(f"  detalhes ESPN: {i}/{min(limit, len(todo))} · com lances {tot['com_lances']}")
@@ -773,7 +774,7 @@ class EspnProvider:
                 try:
                     evs = self.season_events(lg, y)
                 except Exception as exc:
-                    tot["errors"] += 1
+                    count_error(tot, exc)
                     tot["janelas_falhas"] += 1
                     say(f"  espn {lg} {y}: {exc}")
                     continue
@@ -798,7 +799,7 @@ class EspnProvider:
                         self.ingest_event(int(x["match_id"]))
                         tot["resumos"] += 1
                     except Exception as exc:
-                        tot["errors"] += 1
+                        count_error(tot, exc)
                         say(f"  espn resumo {x['home_team_name']} x {x['away_team_name']}: {exc}")
         return tot
 
@@ -834,7 +835,7 @@ class EspnProvider:
         """
         from src.data_hub import sync_policy as P
 
-        out = {"ao_vivo": 0, "encerrados": 0, "errors": 0, "ligas_ao_vivo": []}
+        out = {"ao_vivo": 0, "encerrados": 0, "errors": 0, "respondidos": 0, "ligas_ao_vivo": []}
         today = date.today()
         # rodada 22: na varredura completa (a cada 15 min) olha também ONTEM — jogo da noite no Brasil termina depois da
         # meia-noite em UTC/ET e a ESPN o lista no dia anterior; antes ele só entrava na leitura da temporada (3 h)
@@ -846,8 +847,9 @@ class EspnProvider:
                     data = self._get(f"{BASE}/{lg}/scoreboard", {"dates": f"{d:%Y%m%d}"},
                                      max_age_s=50 if d == today else 900)
                     evs += data.get("events", []) or []
-                except Exception:
-                    out["errors"] += 1
+                    out["respondidos"] += 1
+                except Exception as exc:
+                    count_error(out, exc)
             recs = [r for r in (self.parse_scoreboard_event(ev, lg, include_live=True) for ev in evs) if r]
             if not recs:
                 continue
@@ -861,8 +863,8 @@ class EspnProvider:
                     try:
                         self.ingest_event(int(r["match_id"]))
                         out["encerrados"] += 1
-                    except Exception:
-                        out["errors"] += 1
+                    except Exception as exc:
+                        count_error(out, exc)
         return out
 
 

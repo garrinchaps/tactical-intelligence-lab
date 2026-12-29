@@ -53,6 +53,7 @@ function Step($title, [scriptblock]$cmd, [string]$name = "", [double]$every = 0)
     elseif ($code -eq 5) { $estado = "DESATIVADA"; Write-Host "    (fonte desligada na configuração — nada foi pedido)" -ForegroundColor DarkYellow }
     elseif ($code -eq 6) { $estado = "REJEITADA"; Write-Host "    (a fotografia nova não passou na validação — a anterior continua em uso)" -ForegroundColor DarkYellow }
     elseif ($code -eq 4) { $estado = "BLOQUEADA PELA FONTE"; Write-Host "    (a fonte recusou os pedidos — nada veio; tenta de novo na próxima vez)" -ForegroundColor DarkYellow }
+    elseif ($code -eq 9) { $estado = "CONCLUÍDA COM ERROS"; Write-Host "    (veio dado, mas muitos pedidos falharam — a etapa roda de novo na próxima vez)" -ForegroundColor DarkYellow }
     elseif ($code -and $code -ne 0) { $estado = "FALHOU (código $code)"; Write-Host "    FALHOU (código $code) — sigo para a próxima etapa independente" -ForegroundColor Red }
     else { $estado = "CONCLUÍDA" }
     if ($name -and ($code -eq 0 -or $code -eq 3)) { & $py -m src.tools.passos --feito $name | Out-Null }

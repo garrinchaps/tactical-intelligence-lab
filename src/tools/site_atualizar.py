@@ -31,7 +31,7 @@ from pathlib import Path
 import hashlib
 import re
 
-from src.data_hub.sync import BLOQUEADO, COM_DADOS, DESATIVADO, FALHOU, SEM_NOVIDADES
+from src.data_hub.sync import BLOQUEADO, COM_DADOS, COM_ERROS, DESATIVADO, FALHOU, SEM_NOVIDADES, worst_state
 
 # tabelas de controle das fontes (o que já foi tentado, estado do sync…) não são dado publicado
 _BOOKKEEPING = re.compile(r"(^sqlite_|state|tried|_log$|^sync|cache|_queue$)", re.I)
@@ -71,10 +71,9 @@ def _summary(fp: dict) -> tuple:
 
 # Estado de UMA etapa (Mesa, TIL-35-OPS-001/018/019): os da sincronização (`sync.step_state`) e mais dois.
 TIMEOUT, REJEITADO = "TEMPO ESGOTADO", "REJEITADO"
-BAD = (FALHOU, TIMEOUT, BLOQUEADO, REJEITADO)      # nunca aparecem como "sem novidades" nem como sucesso
-_WORST = (FALHOU, BLOQUEADO, COM_DADOS, SEM_NOVIDADES, DESATIVADO)
+BAD = (FALHOU, TIMEOUT, BLOQUEADO, REJEITADO, COM_ERROS)      # nunca aparecem como "sem novidades" nem como sucesso
 # cada comando tem o SEU dicionário de códigos de saída: o mesmo número não tem significado geral no projeto
-SYNC_CODES = {0: COM_DADOS, 3: SEM_NOVIDADES, 4: BLOQUEADO, 5: DESATIVADO}
+SYNC_CODES = {0: COM_DADOS, 3: SEM_NOVIDADES, 4: BLOQUEADO, 5: DESATIVADO, 9: COM_ERROS}
 SCOUT_CODES = {0: COM_DADOS, 6: REJEITADO}         # `snapshot.REJECTED_EXIT`
 
 
@@ -85,7 +84,7 @@ def step_result(args: list, code: int, sources: dict | None = None) -> str:
     if code not in SYNC_CODES:
         return FALHOU
     asked = [r.get("estado") for k, r in (sources or {}).items() if not k.startswith("prefetch_")]
-    return next((s for s in _WORST if s in asked), SYNC_CODES[code])
+    return worst_state(asked) if asked else SYNC_CODES[code]
 
 
 def _run(args: list, label: str, timeout_min: int) -> dict:
@@ -179,7 +178,7 @@ def finalize_db(db: Path, tries: int = 5, wait_s: float = 3.0) -> str:
 # rodada 28n (Issue #33): o resultado da execução tem estados distintos — um job verde não pode esconder "token ausente" nem
 # "todas as fontes falharam". Mesa, TIL-35-OPS-002/019: falha de UMA etapa também aparece (os dois estados parciais).
 PUBLISHED = "PUBLISHED"                     # base nova enviada ao dataset, todas as etapas concluídas
-PUBLISHED_PARTIAL = "PUBLISHED_PARTIAL"     # base nova enviada, mas alguma etapa falhou, foi bloqueada ou estourou o tempo
+PUBLISHED_PARTIAL = "PUBLISHED_PARTIAL"     # base nova enviada, mas alguma etapa falhou, foi bloqueada, estourou o tempo ou teve erros demais
 NO_NEW_DATA = "NO_NEW_DATA"                 # TODAS as fontes esperadas responderam, nada mudou, nada reenviado
 PARTIAL = "PARTIAL"                         # nada reenviado e alguma etapa não concluiu: não dá para dizer "sem novidade"
 SKIPPED_MISSING_TOKEN = "SKIPPED_MISSING_TOKEN"
@@ -350,7 +349,7 @@ def main(argv=None) -> int:
     try:
         r = catch_up(detail_limit=a.detalhes)
         print(f"Atualização (dias perdidos): {r}")
-        first["estado"] = r.get("estado") or SEM_NOVIDADES
+        first.update(estado=r.get("estado") or SEM_NOVIDADES, fontes=r.get("fontes") or {})
     except Exception as exc:                       # noqa: BLE001 — uma fonte fora do ar não derruba o resto
         print(f"Atualização parcial: {type(exc).__name__}: {exc}")
         first.update(estado=FALHOU, motivo=type(exc).__name__)
@@ -393,7 +392,7 @@ def main(argv=None) -> int:
                        "motivo": mf["erro"]})
     state = decide_state(True, steps, diff, scout_ok, needs_cut, others=[e["estado"] for e in etapas])
     bad = [f"{e['etapa']} ({e['estado']})" for e in etapas if e["estado"] in BAD]
-    missing = f" · não concluíram: {', '.join(bad)}" if bad else ""
+    missing = f" · com problema: {', '.join(bad)}" if bad else ""
     mf.update({"etapas": etapas, "tabelas_mudaram": diff, "partidas_novas": a0[0] - b0[0],
                "linhas_estatistica_novas": a0[1] - b0[1], "scout_idade_h": min(_scout_age_h(man), 1e6),
                "scout_refeito": scout_ok})

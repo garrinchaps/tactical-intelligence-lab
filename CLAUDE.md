@@ -1914,7 +1914,7 @@ código testado em 72be1ac; 2ª revisão do ChatGPT PENDENTE — não dizer que 
   não erro.
 
 Rodada 35 (29/12/2026; ramo `claude/r34-pesos-fixos`, SEM merge; resposta à Mesa em docs/RODADA_35_RESPOSTA.md):
-- ✅ Contrato de estados do robô do site e da sincronização: códigos 0 dado · 3 sem novidades · 4 bloqueada · 5 desativada · 6 Scout recusado · 1 falha
+- ✅ Contrato de estados do robô do site e da sincronização: códigos 0 dado · 3 sem novidades · 4 bloqueada · 5 desativada · 6 Scout recusado · 9 com erros acima de 5% dos pedidos · 1 falha
   (por comando, nunca gerais); JSON por fonte (`TIL_SYNC_ESTADO`); estados finais PUBLISHED_PARTIAL e PARTIAL; toda etapa entra no relatório.
 - ✅ Versões exatas do CI e do robô em `constraints/` (o PC e o site continuam no requirements.txt).
 

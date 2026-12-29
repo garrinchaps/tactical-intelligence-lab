@@ -360,19 +360,36 @@ def refresh_recent_results(db, progress=None) -> Dict[str, int]:
     from src.data_hub.service import MatchDataService
 
     svc = MatchDataService(db=db) if db is not None else MatchDataService()
+    from src.data_hub.sync import source_record
+
     out = {"fotmob": 0, "espn": 0, "dias": 0}
+    # Mesa, TIL-35-OPS-023: cada fonte diz o que aconteceu; antes a exceção e a contagem de erros da ESPN eram descartadas aqui
+    got: Dict[str, Dict[str, Any]] = {"fotmob": {"status": "DESATIVADA"}, "espn": {"status": "DESATIVADA"}}
     if fotmob_enabled():
         days = missing_days(svc.db)
         out["dias"] = len(days)
-        out["fotmob"] = int(svc.fotmob.sync_dates(days, progress=progress).get("partidas", 0))
-        P.mark_synced(svc.db, "fotmob", "_resultados_dia")
+        r = svc.fotmob.sync_dates(days, progress=progress)
+        got["fotmob"] = {"partidas": 0, **r, "respondidos": r.get("dias", 0)}
+        out["fotmob"] = int(r.get("partidas", 0))
+        if not r.get("errors"):                          # dia que falhou continua "a recuperar"
+            P.mark_synced(svc.db, "fotmob", "_resultados_dia")
     if svc.espn.enabled:
         try:
             r = svc.espn.live_tick(None)
+            got["espn"] = {**r, "partidas": r.get("encerrados", 0)}
             out["espn"] = int(r.get("encerrados", 0))
-        except Exception:
-            pass
+        except Exception as exc:                         # noqa: BLE001 — a outra fonte ainda vale; a falha vai no registro
+            got["espn"] = {"status": "ERRO", "message": f"{type(exc).__name__}: {exc}"}
+    out["fontes"] = {k: source_record(v) for k, v in got.items()}
     return out
+
+
+def results_problem(r: Dict[str, Any]) -> str:
+    """Motivo quando alguma fonte ligada não respondeu direito na conferência de resultados ("" = tudo certo)."""
+    from src.data_hub.sync import BLOQUEADO, COM_ERROS, FALHOU
+
+    return "; ".join(f"{k}: {v['estado'].lower()} ({v['erros']} erro(s)) {v['motivo']}".strip()
+                     for k, v in (r.get("fontes") or {}).items() if v["estado"] in (FALHOU, BLOQUEADO, COM_ERROS))
 
 
 def _results_loop(db=None) -> None:
@@ -382,8 +399,10 @@ def _results_loop(db=None) -> None:
         while enabled():
             try:
                 r = refresh_recent_results(db)
-                _results.update(ultimo=datetime.now(timezone.utc), partidas=r.get("fotmob", 0) + r.get("espn", 0),
-                                dias=r.get("dias", 0), erro=None)
+                problem = results_problem(r)
+                _results.update(partidas=r.get("fotmob", 0) + r.get("espn", 0), dias=r.get("dias", 0), erro=problem or None)
+                if not problem:                      # a barra só diz "conferidos às…" quando a fonte respondeu
+                    _results["ultimo"] = datetime.now(timezone.utc)
             except Exception as exc:             # sem internet: tenta de novo na próxima volta
                 _results["erro"] = f"{type(exc).__name__}: {exc}"
             time.sleep(RESULTS_EVERY_MIN * 60)

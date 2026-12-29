@@ -310,7 +310,9 @@ def _refresh_results_button() -> None:
             try:
                 r = _A.refresh_recent_results(db)
                 db.stable_version(force=True)
-                _RESULTS_JOB["msg"] = (f"✅ Resultados conferidos: {r.get('fotmob', 0)} da FotMob e {r.get('espn', 0)} da ESPN "
+                problem = _A.results_problem(r)
+                _RESULTS_JOB["msg"] = (f"⚠️ Conferência incompleta — {problem}. Vieram" if problem else "✅ Resultados conferidos:") + (
+                                       f" {r.get('fotmob', 0)} da FotMob e {r.get('espn', 0)} da ESPN "
                                        "— abra a busca de novo para ver.")
             except Exception as exc:
                 _RESULTS_JOB["msg"] = f"Não consegui atualizar agora ({type(exc).__name__}). Tente em alguns minutos."

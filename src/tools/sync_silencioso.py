@@ -53,9 +53,12 @@ def catch_up(detail_limit: int = 400) -> dict:
         det = svc.fotmob.fetch_details(None, since=(days[0] - timedelta(days=1)).isoformat(), limit=detail_limit)
     res = {"dias": len(days), "resultados": r.get("fotmob", 0) + r.get("espn", 0), "detalhes": det.get("detalhes", 0)}
     # rodada 28t (TIL-019): "0 resultados" não é "concluído" — diz o estado e o porquê
-    from src.data_hub.sync import step_state
+    from src.data_hub.sync import source_record, worst_state
 
-    res["estado"] = step_state({"status": "OK", **res})
+    res["fontes"] = dict(r.get("fontes") or {})
+    if det:
+        res["fontes"]["fotmob_detalhes"] = source_record(det)
+    res["estado"] = worst_state(f["estado"] for f in res["fontes"].values())
     if not A.fotmob_enabled():
         res["fotmob"] = "desativada (API fechada pela fonte em 12/2026); resultados só pela ESPN"
     return res
