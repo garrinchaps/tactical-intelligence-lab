@@ -50,6 +50,7 @@ function Step($title, [scriptblock]$cmd, [string]$name = "", [double]$every = 0)
     & $cmd
     $code = $LASTEXITCODE
     if ($code -eq 3) { $estado = "SEM NOVIDADES / DESATIVADA"; Write-Host "    (nada novo veio desta etapa — não aumentou a cobertura)" -ForegroundColor DarkYellow }
+    elseif ($code -eq 4) { $estado = "BLOQUEADA PELA FONTE"; Write-Host "    (a fonte recusou os pedidos — nada veio; tenta de novo na próxima vez)" -ForegroundColor DarkYellow }
     elseif ($code -and $code -ne 0) { $estado = "FALHOU (código $code)"; Write-Host "    FALHOU (código $code) — sigo para a próxima etapa independente" -ForegroundColor Red }
     else { $estado = "CONCLUÍDA" }
     if ($name -and ($code -eq 0 -or $code -eq 3)) { & $py -m src.tools.passos --feito $name | Out-Null }

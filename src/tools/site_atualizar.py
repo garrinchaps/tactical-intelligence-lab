@@ -72,14 +72,17 @@ def _run(args: list, label: str, timeout_min: int) -> bool:
     import subprocess
 
     t = time.time()
+    quiet = False
     print(f"→ {label}", flush=True)
     try:
         r = subprocess.run([sys.executable, *args], timeout=timeout_min * 60)
-        ok = r.returncode == 0
+        # a sincronização sai com 3 quando nada novo chegou (`sync.exit_code`): não é falha
+        quiet = r.returncode == 3 and "src.data_hub.sync" in args
+        ok = r.returncode == 0 or quiet
     except subprocess.TimeoutExpired:
         ok = False
         print(f"  {label}: passou de {timeout_min} min — interrompido", flush=True)
-    print(f"  {label}: {'ok' if ok else 'falhou'} ({time.time() - t:.0f} s)", flush=True)
+    print(f"  {label}: {'sem novidades' if quiet else 'ok' if ok else 'falhou'} ({time.time() - t:.0f} s)", flush=True)
     return ok
 
 

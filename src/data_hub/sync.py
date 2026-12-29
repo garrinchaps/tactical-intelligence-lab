@@ -71,7 +71,7 @@ LOCAL_COVERAGE = Path("data/processed/cobertura_local.md")
 COM_DADOS, SEM_NOVIDADES, DESATIVADO, BLOQUEADO, FALHOU = (
     "CONCLUÍDO COM DADOS", "SEM NOVIDADES", "DESATIVADO", "BLOQUEADO", "FALHOU")
 _COUNT_KEYS = ("added", "updated", "downloaded", "detalhes", "clubes", "jogadores", "resultados", "jogos",
-               "fichas", "linhas", "preenchidas", "partidas")
+               "fichas", "linhas", "preenchidas", "partidas", "resumos", "narracoes")
 
 
 def step_state(result: Dict[str, Any]) -> str:
@@ -89,11 +89,13 @@ def step_state(result: Dict[str, Any]) -> str:
 
 
 def exit_code(results: Dict[str, Dict[str, Any]]) -> int:
-    """0 = algo veio · 3 = nada novo (ou só desativado/bloqueado) · 1 = alguma etapa falhou."""
+    """0 = algo veio · 3 = nada novo (ou só desativado) · 4 = a fonte recusou e nada veio · 1 = alguma etapa falhou."""
     states = [step_state(r) for r in (results or {}).values() if isinstance(r, dict)]
     if FALHOU in states:
         return 1
-    return 0 if COM_DADOS in states else 3
+    if COM_DADOS in states:
+        return 0
+    return 4 if BLOQUEADO in states else 3
 
 
 def run_sync(
