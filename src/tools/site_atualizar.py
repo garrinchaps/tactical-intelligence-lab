@@ -31,6 +31,8 @@ from pathlib import Path
 import hashlib
 import re
 
+from src.data_hub.sync import BLOQUEADO, COM_DADOS, DESATIVADO, FALHOU, SEM_NOVIDADES
+
 # tabelas de controle das fontes (o que já foi tentado, estado do sync…) não são dado publicado
 _BOOKKEEPING = re.compile(r"(^sqlite_|state|tried|_log$|^sync|cache|_queue$)", re.I)
 
@@ -67,23 +69,48 @@ def _summary(fp: dict) -> tuple:
     return (fp.get("matches", (0,))[0], fp.get("match_team_stats", (0,))[0])
 
 
-def _run(args: list, label: str, timeout_min: int) -> bool:
-    """Uma etapa num processo próprio (uma fonte fora do ar ou um erro não derruba o resto)."""
+# Estado de UMA etapa (Mesa, TIL-35-OPS-001/018/019): os da sincronização (`sync.step_state`) e mais dois.
+TIMEOUT, REJEITADO = "TEMPO ESGOTADO", "REJEITADO"
+BAD = (FALHOU, TIMEOUT, BLOQUEADO, REJEITADO)      # nunca aparecem como "sem novidades" nem como sucesso
+_WORST = (FALHOU, BLOQUEADO, COM_DADOS, SEM_NOVIDADES, DESATIVADO)
+# cada comando tem o SEU dicionário de códigos de saída: o mesmo número não tem significado geral no projeto
+SYNC_CODES = {0: COM_DADOS, 3: SEM_NOVIDADES, 4: BLOQUEADO, 5: DESATIVADO}
+SCOUT_CODES = {0: COM_DADOS, 6: REJEITADO}         # `snapshot.REJECTED_EXIT`
+
+
+def step_result(args: list, code: int, sources: dict | None = None) -> str:
+    """Estado da etapa: código que o comando não declara é falha; o JSON da sincronização (por fonte) manda no resumo."""
+    if "src.data_hub.sync" not in args:
+        return (SCOUT_CODES if "src.scout.snapshot" in args else {0: COM_DADOS}).get(code, FALHOU)
+    if code not in SYNC_CODES:
+        return FALHOU
+    asked = [r.get("estado") for k, r in (sources or {}).items() if not k.startswith("prefetch_")]
+    return next((s for s in _WORST if s in asked), SYNC_CODES[code])
+
+
+def _run(args: list, label: str, timeout_min: int) -> dict:
+    """Uma etapa num processo próprio (uma fonte fora do ar ou um erro não derruba o resto). Devolve o registro dela."""
+    import json
     import subprocess
+    import tempfile
 
     t = time.time()
-    quiet = False
     print(f"→ {label}", flush=True)
-    try:
-        r = subprocess.run([sys.executable, *args], timeout=timeout_min * 60)
-        # a sincronização sai com 3 quando nada novo chegou (`sync.exit_code`): não é falha
-        quiet = r.returncode == 3 and "src.data_hub.sync" in args
-        ok = r.returncode == 0 or quiet
-    except subprocess.TimeoutExpired:
-        ok = False
-        print(f"  {label}: passou de {timeout_min} min — interrompido", flush=True)
-    print(f"  {label}: {'sem novidades' if quiet else 'ok' if ok else 'falhou'} ({time.time() - t:.0f} s)", flush=True)
-    return ok
+    code, sources = None, {}
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "estado.json"
+        try:
+            code = subprocess.run([sys.executable, *args], timeout=timeout_min * 60,
+                                  env={**os.environ, "TIL_SYNC_ESTADO": str(out)}).returncode
+        except subprocess.TimeoutExpired:
+            print(f"  {label}: passou de {timeout_min} min — interrompido", flush=True)
+        try:
+            sources = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    state = TIMEOUT if code is None else step_result(args, code, sources)
+    print(f"  {label}: {state} ({time.time() - t:.0f} s)", flush=True)
+    return {"etapa": label, "estado": state, "codigo": code, "segundos": round(time.time() - t), "fontes": sources}
 
 
 def _scout_age_h(man: dict) -> float:
@@ -149,27 +176,29 @@ def finalize_db(db: Path, tries: int = 5, wait_s: float = 3.0) -> str:
     return "copia"
 
 
-# rodada 28n (Issue #33, achado MÉDIO): o resultado da execução tem QUATRO estados distintos — um job verde não pode
-# esconder "token ausente" nem "todas as fontes falharam". Escritos no resumo do GitHub e em site_estado.json.
-PUBLISHED = "PUBLISHED"                     # base nova enviada ao dataset
-NO_NEW_DATA = "NO_NEW_DATA"                 # fontes responderam, nada mudou, nada reenviado
+# rodada 28n (Issue #33): o resultado da execução tem estados distintos — um job verde não pode esconder "token ausente" nem
+# "todas as fontes falharam". Mesa, TIL-35-OPS-002/019: falha de UMA etapa também aparece (os dois estados parciais).
+PUBLISHED = "PUBLISHED"                     # base nova enviada ao dataset, todas as etapas concluídas
+PUBLISHED_PARTIAL = "PUBLISHED_PARTIAL"     # base nova enviada, mas alguma etapa falhou, foi bloqueada ou estourou o tempo
+NO_NEW_DATA = "NO_NEW_DATA"                 # TODAS as fontes esperadas responderam, nada mudou, nada reenviado
+PARTIAL = "PARTIAL"                         # nada reenviado e alguma etapa não concluiu: não dá para dizer "sem novidade"
 SKIPPED_MISSING_TOKEN = "SKIPPED_MISSING_TOKEN"
 FAILED = "FAILED"
-EXIT_CODES = {PUBLISHED: 0, NO_NEW_DATA: 0, SKIPPED_MISSING_TOKEN: 3, FAILED: 1}
+EXIT_CODES = {PUBLISHED: 0, PUBLISHED_PARTIAL: 0, NO_NEW_DATA: 0, FAILED: 1, SKIPPED_MISSING_TOKEN: 8, PARTIAL: 7}
 
 
-def decide_state(token_ok: bool, steps_ok: list, diff: list, scout_ok: bool, needs_cut: bool,
-                 sent: bool | None = None) -> str:
-    """Estado final pela evidência (passos, tabelas que mudaram, envio) — nunca pelo simples término do script."""
+def decide_state(token_ok: bool, steps: list, diff: list, scout_ok: bool, needs_cut: bool,
+                 sent: bool | None = None, others: list | None = None) -> str:
+    """Estado final pela evidência (etapas, tabelas que mudaram, envio) — nunca pelo simples término do script.
+    `steps` = estados das etapas que buscam nas fontes; `others` = os das demais (minutos, Rankings, Scout, manifesto…)."""
     if not token_ok:
         return SKIPPED_MISSING_TOKEN
-    if steps_ok and not any(steps_ok) and not diff:
-        return FAILED                       # todas as etapas de coleta falharam e nada mudou: não é "sem novidade"
+    if sent is False or (steps and all(s in BAD for s in steps) and not diff):
+        return FAILED                       # envio falhou, ou toda a coleta falhou e nada mudou
+    bad = any(s in BAD for s in [*steps, *(others or [])])
     if not diff and not scout_ok and not needs_cut:
-        return NO_NEW_DATA
-    if sent is False:
-        return FAILED
-    return PUBLISHED
+        return PARTIAL if bad else NO_NEW_DATA
+    return PUBLISHED_PARTIAL if bad else PUBLISHED
 
 
 def coverage_manifest(db: Path, days: int = 30, top: int = 25, today: str | None = None) -> dict:
@@ -217,7 +246,7 @@ def manifest_markdown(m: dict) -> str:
         return ""
     lines = [f"### Frescor e cobertura (últimos {m.get('janela_dias')} dias até {m.get('ate')})", ""]
     if m.get("erro"):
-        return "\n".join(lines + [f"Manifesto indisponível: {m['erro']}", ""])
+        lines += [f"Manifesto indisponível: {m['erro']}", ""]
     lines += ["| Fonte | Partidas com placar | Última partida |", "|---|---:|---|"]
     lines += [f"| {r['fonte']} | {r['partidas']} | {r['ultima'] or '—'} |" for r in m.get("por_fonte", [])]
     lines += ["", "| Competição | Última | Jogos na janela | Com estatísticas | Com números por jogador | Com lances |",
@@ -227,8 +256,13 @@ def manifest_markdown(m: dict) -> str:
         lines.append(f"| {r['competicao']} | {r['ultima']} | {r['jogos_janela']} | {r['com_estatisticas']} ({pct}) | "
                      f"{r['com_numeros_por_jogador']} | {r['com_lances']} |")
     if m.get("etapas"):
-        lines += ["", "| Etapa | Resultado |", "|---|---|"]
-        lines += [f"| {k} | {'ok' if v else 'falhou'} |" for k, v in m["etapas"].items()]
+        lines += ["", "| Etapa | Resultado | Código | Tempo | Erros nos pedidos | Motivo |", "|---|---|---:|---:|---:|---|"]
+        for e in m["etapas"]:
+            src = list((e.get("fontes") or {}).values())
+            why = e.get("motivo") or "; ".join(r["motivo"] for r in src if r.get("motivo")) or "—"
+            code = "—" if e.get("codigo") is None else e["codigo"]
+            lines.append(f"| {e['etapa']} | {e['estado']} | {code} | {e.get('segundos', 0)} s | "
+                         f"{sum(r.get('erros', 0) for r in src)} | " + why.replace("|", "/").replace("\n", " ") + " |")
     if m.get("scout_idade_h") is not None:
         lines += ["", f"Fotografia do Scout: {m['scout_idade_h']:.0f} h de idade antes desta execução"
                       + (" (refeita agora)" if m.get("scout_refeito") else "")]
@@ -240,6 +274,8 @@ def report_state(state: str, detail: str = "", out_dir=None, manifest: dict | No
 
     line = f"Estado da atualização: {state}" + (f" — {detail}" if detail else "")
     print(line, flush=True)
+    if state in (PUBLISHED_PARTIAL, PARTIAL) and os.getenv("GITHUB_ACTIONS"):
+        print(f"::warning::{line}", flush=True)
     summ = os.getenv("GITHUB_STEP_SUMMARY")
     if summ:
         try:
@@ -279,8 +315,11 @@ def main(argv=None) -> int:
     t0 = time.time()
     work = SP.OUT_DIR
     if not a.sem_enviar and not (os.getenv("HF_TOKEN") or "").strip():
-        return report_state(SKIPPED_MISSING_TOKEN, "segredo HF_TOKEN ausente — nada foi baixado nem enviado")
-    man = SP.fetch(dest_dir=work, with_artifacts=True)
+        return report_state(SKIPPED_MISSING_TOKEN, "segredo HF_TOKEN ausente — nada foi baixado nem enviado", work)
+    try:
+        man = SP.fetch(dest_dir=work, with_artifacts=True)
+    except Exception as exc:                       # noqa: BLE001 — sem a base publicada não há o que atualizar
+        return report_state(FAILED, f"a base publicada não pôde ser baixada: {type(exc).__name__}", work)
     db = work / "nucleo.db"
     if str(man.get("perfil") or "B").upper() == "A":
         # rodada 27y (licenças): o site PÚBLICO só leva fontes abertas; a recuperação diária usa FotMob/ESPN, que não
@@ -306,11 +345,16 @@ def main(argv=None) -> int:
     os.environ["AUTO_SYNC"] = "0"
     from src.tools.sync_silencioso import catch_up
 
+    first = {"etapa": "Recuperação dos dias perdidos", "codigo": None, "fontes": {}}
+    t1 = time.time()
     try:
         r = catch_up(detail_limit=a.detalhes)
         print(f"Atualização (dias perdidos): {r}")
+        first["estado"] = r.get("estado") or SEM_NOVIDADES
     except Exception as exc:                       # noqa: BLE001 — uma fonte fora do ar não derruba o resto
         print(f"Atualização parcial: {type(exc).__name__}: {exc}")
+        first.update(estado=FALHOU, motivo=type(exc).__name__)
+    first["segundos"] = round(time.time() - t1)
     # rodada 28f: a FotMob fechou a API (HTTP 401) — a ESPN traz resultados, calendário, estatísticas por jogo,
     # escalações e números por jogador (sem xG). Cada etapa em processo próprio.
     sync = ["-m", "src.data_hub.sync", "--only"]
@@ -322,46 +366,60 @@ def main(argv=None) -> int:
             (sync + ["espn_detalhes", "--limite", str(a.core)], "ESPN: números completos (Opta), xG e lances", 100),
             # rodada 28r: o resumo da ESPN não traz minutos — sem eles o jogador some do Scout e dos Rankings
             (["-m", "src.data_hub.minutes"], "Minutos pela súmula (titular, entrada, saída, vermelho)", 30)]
-    etapas: dict = {}
-    for args, label, tmin in plan:
-        etapas[label] = _run(args, label, tmin)
-    steps: list = list(etapas.values())
     if a.semanal or time.gmtime().tm_wday == 0:
-        _run(sync + ["espn_elencos"], "ESPN: elencos atuais e lesões (semanal)", 40)
-        _run(sync + ["transfermarkt"], "Transfermarkt: valores, clubes e transferências (semanal)", 40)
+        plan += [(sync + ["espn_elencos"], "ESPN: elencos atuais e lesões (semanal)", 40),
+                 (sync + ["transfermarkt"], "Transfermarkt: valores, clubes e transferências (semanal)", 40)]
+    etapas = [first]                               # um registro por etapa: nenhuma falha fica só no texto do registro
+    steps: list = []
+    for args, label, tmin in plan:
+        etapas.append(_run(args, label, tmin))
+        if "src.data_hub.sync" in args:
+            steps.append(etapas[-1]["estado"])
     after = fingerprint(db)
     a0 = _summary(after)
     diff = changed_tables(before, after)
     print(f"Agora: {a0[0]} partidas (+{a0[0] - b0[0]}) · {a0[1]} linhas de estatística (+{a0[1] - b0[1]})")
     scout_ok = False
     if a.scout == "sempre" or (a.scout == "auto" and (diff or _scout_age_h(man) >= 20)):
-        _run(["-m", "src.data_hub.team_alias"], "Apelidos de times entre fontes", 20)
-        _run(["-m", "src.scout.evaluation"], "Rankings (avaliação de jogadores)", 60)
-        scout_ok = _run(["-m", "src.scout.snapshot"], "Scout: fotografia completa do mercado (notas e potencial)", 120)
+        etapas.append(_run(["-m", "src.data_hub.team_alias"], "Apelidos de times entre fontes", 20))
+        etapas.append(_run(["-m", "src.scout.evaluation"], "Rankings (avaliação de jogadores)", 60))
+        etapas.append(_run(["-m", "src.scout.snapshot"], "Scout: fotografia completa do mercado (notas e potencial)", 120))
+        scout_ok = etapas[-1]["estado"] == COM_DADOS        # recusada na validação = a anterior continua publicada
     needs_cut = not man.get("teto_mb")            # rodada 28f: pacote antigo (base de 3,4 GB) → refaz com teto já
-    state = decide_state(True, steps, diff, scout_ok, needs_cut)
     # rodada 28p: manifesto de frescor/cobertura em TODO estado final (antes só a linha do estado)
     mf = coverage_manifest(db)
+    if mf.get("erro"):
+        etapas.append({"etapa": "Manifesto de cobertura", "estado": FALHOU, "codigo": None, "segundos": 0, "fontes": {},
+                       "motivo": mf["erro"]})
+    state = decide_state(True, steps, diff, scout_ok, needs_cut, others=[e["estado"] for e in etapas])
+    bad = [f"{e['etapa']} ({e['estado']})" for e in etapas if e["estado"] in BAD]
+    missing = f" · não concluíram: {', '.join(bad)}" if bad else ""
     mf.update({"etapas": etapas, "tabelas_mudaram": diff, "partidas_novas": a0[0] - b0[0],
                "linhas_estatistica_novas": a0[1] - b0[1], "scout_idade_h": min(_scout_age_h(man), 1e6),
                "scout_refeito": scout_ok})
     if state == FAILED:
-        return report_state(FAILED, "todas as etapas de coleta falharam e nenhuma tabela mudou", work, mf)
-    if state == NO_NEW_DATA:
+        return report_state(FAILED, "todas as etapas de coleta falharam e nenhuma tabela mudou" + missing, work, mf)
+    if state in (NO_NEW_DATA, PARTIAL):
         print("Nada novo (nenhuma tabela publicada mudou e o Scout não foi refeito) — não reenviei.")
-        return report_state(NO_NEW_DATA, f"{sum(bool(x) for x in steps)} de {len(steps)} etapas ok", work, mf)
+        return report_state(state, f"{len(etapas) - len(bad)} de {len(etapas)} etapas concluídas{missing}", work, mf)
     if diff:
         print("Tabelas que mudaram: " + ", ".join(diff))
-    finalize_db(db)
-    SP.build(None, man.get("anos_com_detalhes", 3), with_artifacts=scout_ok, out_dir=work, origin="github-actions",
-             nucleo_ready=db, profile=str(man.get("perfil") or "B"), max_mb=man.get("teto_mb"))
+    try:
+        finalize_db(db)
+        SP.build(None, man.get("anos_com_detalhes", 3), with_artifacts=scout_ok, out_dir=work, origin="github-actions",
+                 nucleo_ready=db, profile=str(man.get("perfil") or "B"), max_mb=man.get("teto_mb"))
+    except Exception as exc:                       # noqa: BLE001 — nada foi enviado: o pacote anterior continua valendo
+        import traceback
+
+        traceback.print_exc()
+        return report_state(FAILED, f"montagem do pacote falhou: {type(exc).__name__}{missing}", work, mf)
     if not a.sem_enviar:
         try:
             SP.send(work)
         except Exception as exc:                   # noqa: BLE001 — o envio falhou: estado FAILED, job vermelho
-            return report_state(FAILED, f"envio ao dataset falhou: {type(exc).__name__}", work, mf)
+            return report_state(FAILED, f"envio ao dataset falhou: {type(exc).__name__}{missing}", work, mf)
     print(f"Concluído em {time.time() - t0:.0f} s.")
-    return report_state(PUBLISHED, f"+{a0[0] - b0[0]} partidas, tabelas: {', '.join(diff) or 'Scout refeito'}", work, mf)
+    return report_state(state, f"+{a0[0] - b0[0]} partidas, tabelas: {', '.join(diff) or 'Scout refeito'}{missing}", work, mf)
 
 
 if __name__ == "__main__":

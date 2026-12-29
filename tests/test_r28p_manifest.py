@@ -41,7 +41,7 @@ def test_manifest_goes_to_summary_and_json(tmp_path, monkeypatch):
     summ = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summ))
     m = SA.coverage_manifest(_db(tmp_path), today="2026-12-15")
-    m["etapas"] = {"ESPN: resultados": True, "ESPN: Opta": False}
+    m["etapas"] = [{"etapa": "ESPN: resultados", "estado": "ok"}, {"etapa": "ESPN: Opta", "estado": "falhou"}]
     code = SA.report_state(SA.NO_NEW_DATA, "teste", tmp_path / "out", m)
     assert code == 0
     md = summ.read_text(encoding="utf-8")

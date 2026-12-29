@@ -39,7 +39,7 @@ jobs:
             echo "ok=0" >> "$GITHUB_OUTPUT"
             echo "## Estado da atualização: SKIPPED_MISSING_TOKEN — HF_TOKEN não configurado, nada foi atualizado (veja docs/PUBLICAR_SITE.md)" >> "$GITHUB_STEP_SUMMARY"
             echo "::error::SKIPPED_MISSING_TOKEN: segredo HF_TOKEN ausente"
-            exit 3
+            exit 8
           fi
       - uses: actions/checkout@v4
         if: steps.tok.outputs.ok == '1'
@@ -50,7 +50,7 @@ jobs:
           cache: pip
       - name: Dependências
         if: steps.tok.outputs.ok == '1'
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt -c constraints/py313.txt
       - name: Atualizar e publicar
         if: steps.tok.outputs.ok == '1'
         env:

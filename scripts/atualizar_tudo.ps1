@@ -49,7 +49,9 @@ function Step($title, [scriptblock]$cmd, [string]$name = "", [double]$every = 0)
     $global:LASTEXITCODE = 0
     & $cmd
     $code = $LASTEXITCODE
-    if ($code -eq 3) { $estado = "SEM NOVIDADES / DESATIVADA"; Write-Host "    (nada novo veio desta etapa — não aumentou a cobertura)" -ForegroundColor DarkYellow }
+    if ($code -eq 3) { $estado = "SEM NOVIDADES"; Write-Host "    (nada novo veio desta etapa — não aumentou a cobertura)" -ForegroundColor DarkYellow }
+    elseif ($code -eq 5) { $estado = "DESATIVADA"; Write-Host "    (fonte desligada na configuração — nada foi pedido)" -ForegroundColor DarkYellow }
+    elseif ($code -eq 6) { $estado = "REJEITADA"; Write-Host "    (a fotografia nova não passou na validação — a anterior continua em uso)" -ForegroundColor DarkYellow }
     elseif ($code -eq 4) { $estado = "BLOQUEADA PELA FONTE"; Write-Host "    (a fonte recusou os pedidos — nada veio; tenta de novo na próxima vez)" -ForegroundColor DarkYellow }
     elseif ($code -and $code -ne 0) { $estado = "FALHOU (código $code)"; Write-Host "    FALHOU (código $code) — sigo para a próxima etapa independente" -ForegroundColor Red }
     else { $estado = "CONCLUÍDA" }

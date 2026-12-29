@@ -901,7 +901,10 @@ def rebuild_if_stale(db) -> Optional[Dict[str, Any]]:
     return None
 
 
-def main() -> None:
+REJECTED_EXIT = 6                            # a fotografia nova não passou na validação: a anterior continua em uso
+
+
+def main() -> int:
     """python -m src.scout.snapshot  → refaz a fotografia COMPLETA do Scout (com o app fechado é mais rápido)."""
     import time
 
@@ -912,12 +915,13 @@ def main() -> None:
     m = rebuild(DataHubDB())
     if m.get("ultima_rejeicao"):
         print("A fotografia nova NÃO foi promovida (a anterior continua em uso): " + m["ultima_rejeicao"]["motivo"])
-        return
+        return REJECTED_EXIT
     data = load() or {}
     u = data.get("universe")
     print(f"Pronto em {time.time() - t0:.0f} s: {m['jogadores']:,} jogadores.".replace(",", "."))
     if u is not None and "origem" in u:
         print(u["origem"].value_counts().to_string())
+    return 0
 
 
 def with_played_names(clubs: pd.DataFrame, universe: pd.DataFrame) -> pd.DataFrame:
@@ -1006,9 +1010,9 @@ if __name__ == "__main__":
         t0 = time.time()
         r = _upgrade_old()
         if r is None:
-            main()
+            sys.exit(main())
         else:
             print(f"Notas recalculadas em {time.time() - t0:.0f} s ({len(r['universe']):,} jogadores)."
                   .replace(",", "."))
     else:
-        main()
+        sys.exit(main())

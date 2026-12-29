@@ -28,7 +28,7 @@ def season(teams=6, rounds=10, seed=1, comp="Liga X", src="fotmob", only=None, e
         order = [(i + r) % teams for i in range(teams)]
         for k in range(teams // 2):
             pair = (order[k], order[-1 - k])
-            pub = set((only or {}).get(r, tuple(FULL) + tuple(extra)))
+            pub = sorted(set((only or {}).get(r, tuple(FULL) + tuple(extra))))        # ordem fixa: a de um `set` muda a cada processo, e com ela o sorteio
             for t, o in (pair, pair[::-1]):
                 for j in range(11):
                     gk = j == 10

@@ -228,7 +228,8 @@ def _daily(monkeypatch, tmp_path, man, run_ok=True):
 
     monkeypatch.setattr(SS, "catch_up", lambda **k: {"dias": 0})
     calls, built, sent = [], [], []
-    monkeypatch.setattr(SA, "_run", lambda args, label, t: calls.append(args[1]) or run_ok)
+    monkeypatch.setattr(SA, "_run", lambda args, label, t: calls.append(args[1]) or {
+        "etapa": label, "estado": SA.COM_DADOS if run_ok else SA.FALHOU, "codigo": 0 if run_ok else 1})
     monkeypatch.setattr(SP, "build", lambda *a, **k: built.append(k))
     monkeypatch.setattr(SP, "send", lambda *a, **k: sent.append(1))
     monkeypatch.setenv("GITHUB_ACTIONS", "true")

@@ -1913,6 +1913,11 @@ código testado em 72be1ac; 2ª revisão do ChatGPT PENDENTE — não dizer que 
 - Conferido (`sondagem=34`): Ferran Torres no PSG e Álex Jiménez na Fiorentina são transferências na base (ESPN/FotMob),
   não erro.
 
+Rodada 35 (29/12/2026; ramo `claude/r34-pesos-fixos`, SEM merge; resposta à Mesa em docs/RODADA_35_RESPOSTA.md):
+- ✅ Contrato de estados do robô do site e da sincronização: códigos 0 dado · 3 sem novidades · 4 bloqueada · 5 desativada · 6 Scout recusado · 1 falha
+  (por comando, nunca gerais); JSON por fonte (`TIL_SYNC_ESTADO`); estados finais PUBLISHED_PARTIAL e PARTIAL; toda etapa entra no relatório.
+- ✅ Versões exatas do CI e do robô em `constraints/` (o PC e o site continuam no requirements.txt).
+
 Pendente / limitações honestas:
 - Espanhol trava e páginas não traduzem inteiras (usuário pediu para deixar para depois).
 - "Prováveis escalações por notícia" não existe em fonte aberta acessível: a provável vem dos últimos jogos; a oficial

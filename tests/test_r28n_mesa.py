@@ -37,11 +37,14 @@ def test_flag_explicito_vence():
 
 def test_estados_do_robo_diario(tmp_path, monkeypatch):
     from src.tools import site_atualizar as S
-    assert S.decide_state(False, [True], ["matches"], True, False) == S.SKIPPED_MISSING_TOKEN
-    assert S.decide_state(True, [False, False, False, False], [], False, False) == S.FAILED
-    assert S.decide_state(True, [True, False, True, True], [], False, False) == S.NO_NEW_DATA
-    assert S.decide_state(True, [True, True], ["matches"], False, False) == S.PUBLISHED
-    assert S.decide_state(True, [True], ["matches"], False, False, sent=False) == S.FAILED
+    ok, bad = S.COM_DADOS, S.FALHOU
+    assert S.decide_state(False, [ok], ["matches"], True, False) == S.SKIPPED_MISSING_TOKEN
+    assert S.decide_state(True, [bad] * 4, [], False, False) == S.FAILED
+    # Mesa, TIL-35-OPS-002: com uma etapa que falhou, "nada mudou" não prova que não havia novidade (antes: NO_NEW_DATA)
+    assert S.decide_state(True, [ok, bad, ok, ok], [], False, False) == S.PARTIAL
+    assert S.decide_state(True, [ok, S.SEM_NOVIDADES], [], False, False) == S.NO_NEW_DATA
+    assert S.decide_state(True, [ok, ok], ["matches"], False, False) == S.PUBLISHED
+    assert S.decide_state(True, [ok], ["matches"], False, False, sent=False) == S.FAILED
     summ = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summ))
     assert S.report_state(S.SKIPPED_MISSING_TOKEN, "x", tmp_path) != 0       # token ausente nunca termina verde
@@ -60,7 +63,7 @@ def test_sem_token_main_para_antes_de_baixar(monkeypatch):
 
 def test_workflow_sem_token_fica_vermelho():
     wf = Path(".github/workflows/site-atualizar.yml").read_text(encoding="utf-8")
-    assert "SKIPPED_MISSING_TOKEN" in wf and "exit 3" in wf
+    assert "SKIPPED_MISSING_TOKEN" in wf and "exit 8" in wf
 
 
 def test_champions_2026_27_junta_espn_e_fotmob():

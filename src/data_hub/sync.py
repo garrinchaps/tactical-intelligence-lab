@@ -21,6 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import argparse
+import json
 import os
 import traceback
 from datetime import date, timedelta
@@ -83,19 +84,32 @@ def step_state(result: Dict[str, Any]) -> str:
         return BLOQUEADO
     if status == "ERRO":
         return FALHOU
-    got = sum(float(v) for k, v in (result or {}).items()
-              if k in _COUNT_KEYS and isinstance(v, (int, float)) and not isinstance(v, bool))
-    return COM_DADOS if got > 0 else SEM_NOVIDADES
+    num = {k: float(v) for k, v in (result or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    if sum(v for k, v in num.items() if k in _COUNT_KEYS) > 0:
+        return COM_DADOS
+    # nada veio e os pedidos deram erro (rede fora do ar): não é "sem novidades". `sem_…` = a fonte respondeu sem dado
+    answered = sum(v for k, v in num.items() if k.startswith("sem_"))
+    return FALHOU if step_errors(result) > answered else SEM_NOVIDADES
+
+
+def step_errors(result: Dict[str, Any]) -> int:
+    """Pedidos com erro dentro da etapa (as fontes escrevem "errors" ou "erros")."""
+    return sum(int(v) for k, v in (result or {}).items()
+               if k in ("errors", "erros") and isinstance(v, (int, float)) and not isinstance(v, bool))
 
 
 def exit_code(results: Dict[str, Dict[str, Any]]) -> int:
-    """0 = algo veio · 3 = nada novo (ou só desativado) · 4 = a fonte recusou e nada veio · 1 = alguma etapa falhou."""
-    states = [step_state(r) for r in (results or {}).values() if isinstance(r, dict)]
+    """0 = algo veio · 3 = as fontes responderam sem nada novo · 4 = a fonte recusou e nada veio · 5 = tudo desativado ·
+    1 = alguma etapa falhou. O complemento `prefetch_*` só conta quando trouxe dado: não decide o estado da fonte pedida."""
+    got = {k: step_state(r) for k, r in (results or {}).items() if isinstance(r, dict)}
+    states = [s for k, s in got.items() if not k.startswith("prefetch_") or s == COM_DADOS] or list(got.values())
     if FALHOU in states:
         return 1
     if COM_DADOS in states:
         return 0
-    return 4 if BLOQUEADO in states else 3
+    if BLOQUEADO in states:
+        return 4
+    return 5 if states and set(states) == {DESATIVADO} else 3
 
 
 def run_sync(
@@ -449,7 +463,23 @@ def _finish(results: Dict[str, Dict[str, Any]]) -> int:
     for src, res in (results or {}).items():
         if isinstance(res, dict):
             print(f"  {src}: {step_state(res)}", flush=True)
+    write_state(results)
     return exit_code(results)
+
+
+def write_state(results: Dict[str, Dict[str, Any]]) -> None:
+    """Estado de cada fonte em JSON (`TIL_SYNC_ESTADO` = caminho) para quem chamou: o código de saída é só o resumo."""
+    path = os.environ.get("TIL_SYNC_ESTADO")
+    if not path:
+        return
+    doc = {src: {"estado": step_state(r), "erros": step_errors(r),
+                 "motivo": redact(str(r.get("message") or r.get("motivo") or ""))[:300],
+                 "contagens": {k: v for k, v in r.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}}
+           for src, r in (results or {}).items() if isinstance(r, dict)}
+    try:
+        Path(path).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    except OSError as exc:                               # o relatório nunca derruba a sincronização
+        print(f"  estado em JSON não gravado: {type(exc).__name__}", flush=True)
 
 
 if __name__ == "__main__":
